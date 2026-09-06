@@ -29,4 +29,11 @@ public class DepartmentService {
     public void deleteDepartment(String departmentCode) {
         departmentRepository.deleteById(departmentCode);
     }
+
+    public Department updateDepartmentName(String departmentCode, String newName) {
+        Department department = departmentRepository.findById(departmentCode)
+                .orElseThrow(() -> new RuntimeException("Department not found"));
+        department.setDepartmentName(newName);
+        return departmentRepository.save(department);
+    }
 }

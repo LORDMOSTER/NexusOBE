@@ -16,6 +16,10 @@ const CollegeSettings = ({ currentUser }) => {
   const [newDeptCode, setNewDeptCode] = useState('');
   const [newDeptName, setNewDeptName] = useState('');
 
+  // Edit Department State
+  const [editingDeptCode, setEditingDeptCode] = useState(null);
+  const [editDeptName, setEditDeptName] = useState('');
+
   const fetchData = async () => {
     try {
       const [colRes, depRes] = await Promise.all([
@@ -27,7 +31,6 @@ const CollegeSettings = ({ currentUser }) => {
       
       setColleges(colData);
       
-      // If we have a current user, only show their college's departments
       if (currentUser?.college) {
         setDepartments(depData.filter(d => d.college?.collegeCode === currentUser.college.collegeCode));
       } else {
@@ -82,6 +85,22 @@ const CollegeSettings = ({ currentUser }) => {
       }
     } catch (err) {
       console.error("Error adding department", err);
+    }
+  };
+
+  const handleUpdateDepartment = async (deptCode) => {
+    try {
+      const response = await fetch(`http://localhost:8080/api/department/update/${deptCode}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ departmentName: editDeptName })
+      });
+      if (response.ok) {
+        setEditingDeptCode(null);
+        fetchData();
+      }
+    } catch (err) {
+      console.error("Error updating department", err);
     }
   };
 
@@ -183,11 +202,30 @@ const CollegeSettings = ({ currentUser }) => {
                 departments.map(dept => (
                   <tr key={dept.departmentCode} style={{ borderBottom: '1px solid var(--border-color)' }}>
                     <td style={{ padding: '16px', fontWeight: '700', color: 'var(--text-primary)' }}>{dept.departmentCode}</td>
-                    <td style={{ padding: '16px', color: 'var(--text-primary)' }}>{dept.departmentName}</td>
+                    <td style={{ padding: '16px', color: 'var(--text-primary)' }}>
+                      {editingDeptCode === dept.departmentCode ? (
+                        <input 
+                          className="neo-input" 
+                          value={editDeptName} 
+                          onChange={e => setEditDeptName(e.target.value)}
+                          style={{ padding: '8px 12px', fontSize: '14px', width: '100%', maxWidth: '300px' }}
+                        />
+                      ) : (
+                        dept.departmentName
+                      )}
+                    </td>
                     <td style={{ padding: '16px', textAlign: 'right' }}>
-                      <button className="neo-button" style={{ padding: '8px 12px', fontSize: '12px', color: 'var(--accent-danger)' }} onClick={() => handleDeleteDepartment(dept.departmentCode)}>
-                        Remove
-                      </button>
+                      {editingDeptCode === dept.departmentCode ? (
+                        <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+                          <button className="neo-button" style={{ padding: '8px 12px', fontSize: '12px', color: 'var(--accent-success)' }} onClick={() => handleUpdateDepartment(dept.departmentCode)}>Save</button>
+                          <button className="neo-button" style={{ padding: '8px 12px', fontSize: '12px' }} onClick={() => setEditingDeptCode(null)}>Cancel</button>
+                        </div>
+                      ) : (
+                        <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+                          <button className="neo-button" style={{ padding: '8px 12px', fontSize: '12px' }} onClick={() => { setEditingDeptCode(dept.departmentCode); setEditDeptName(dept.departmentName); }}>Edit</button>
+                          <button className="neo-button" style={{ padding: '8px 12px', fontSize: '12px', color: 'var(--accent-danger)' }} onClick={() => handleDeleteDepartment(dept.departmentCode)}>Remove</button>
+                        </div>
+                      )}
                     </td>
                   </tr>
                 ))

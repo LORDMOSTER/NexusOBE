@@ -31,4 +31,9 @@ public class DepartmentController {
     public void deleteDepartment(@PathVariable String departmentCode) {
         departmentService.deleteDepartment(departmentCode);
     }
+
+    @PutMapping("/update/{departmentCode}")
+    public Department updateDepartment(@PathVariable String departmentCode, @RequestBody java.util.Map<String, String> payload) {
+        return departmentService.updateDepartmentName(departmentCode, payload.get("departmentName"));
+    }
 }
