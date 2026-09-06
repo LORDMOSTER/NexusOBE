@@ -9,10 +9,15 @@ const Dashboard = () => {
       try {
         const response = await fetch('http://localhost:8080/api/faculty/all');
         const data = await response.json();
-        const depts = new Set(data.map(u => u.department?.departmentCode));
-        setStats({ totalFaculty: data.length, departments: depts.size });
+        
+        const totalFaculty = data.length;
+        const uniqueDepartments = new Set(
+          data.map(user => user.department?.departmentCode).filter(Boolean)
+        ).size;
+
+        setStats({ totalFaculty, departments: uniqueDepartments });
       } catch (err) {
-        console.error('Error fetching stats:', err);
+        console.error('Error fetching dashboard stats:', err);
       } finally {
         setLoading(false);
       }
@@ -22,40 +27,62 @@ const Dashboard = () => {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '32px' }}>
-      <h2 style={{ margin: 0, fontSize: '28px', color: '#2d3748' }}>Admin Overview</h2>
+      <h2 style={{ margin: 0, fontSize: '28px', color: 'var(--text-primary)' }}>Overview Dashboard</h2>
       
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '32px' }}>
-        <div className="neo-surface" style={{ padding: '32px', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-          <div style={{ fontSize: '16px', color: '#718096', fontWeight: '600', marginBottom: '16px' }}>Total Faculty</div>
-          <div style={{ fontSize: '48px', fontWeight: '800', color: '#3182ce' }}>
-            {loading ? '...' : stats.totalFaculty}
-          </div>
-        </div>
+      <div style={{ display: 'flex', gap: '32px' }}>
         
-        <div className="neo-surface" style={{ padding: '32px', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-          <div style={{ fontSize: '16px', color: '#718096', fontWeight: '600', marginBottom: '16px' }}>Departments</div>
-          <div style={{ fontSize: '48px', fontWeight: '800', color: '#3182ce' }}>
-            {loading ? '...' : stats.departments}
+        {/* Total Faculty Card */}
+        <div className="neo-surface" style={{ flex: 1, padding: '32px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
+          <div style={{ fontSize: '14px', color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.1em', fontWeight: '600' }}>
+            Total Faculty
+          </div>
+          {loading ? (
+            <div style={{ fontSize: '48px', fontWeight: '800', color: 'var(--text-primary)', marginTop: '8px' }}>...</div>
+          ) : (
+            <div style={{ fontSize: '48px', fontWeight: '800', color: 'var(--accent-primary)', marginTop: '8px' }}>
+              {stats.totalFaculty}
+            </div>
+          )}
+        </div>
+
+        {/* Departments Card */}
+        <div className="neo-surface" style={{ flex: 1, padding: '32px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
+          <div style={{ fontSize: '14px', color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.1em', fontWeight: '600' }}>
+            Departments
+          </div>
+          {loading ? (
+            <div style={{ fontSize: '48px', fontWeight: '800', color: 'var(--text-primary)', marginTop: '8px' }}>...</div>
+          ) : (
+            <div style={{ fontSize: '48px', fontWeight: '800', color: 'var(--accent-success)', marginTop: '8px' }}>
+              {stats.departments}
+            </div>
+          )}
+        </div>
+
+        {/* System Health Card */}
+        <div className="neo-surface" style={{ flex: 1, padding: '32px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
+          <div style={{ fontSize: '14px', color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.1em', fontWeight: '600' }}>
+            System Health
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginTop: '16px' }}>
+            <div style={{ width: '16px', height: '16px', borderRadius: '50%', backgroundColor: 'var(--accent-success)', boxShadow: '0 0 12px var(--accent-success)' }} />
+            <span style={{ fontSize: '24px', fontWeight: '700', color: 'var(--text-primary)' }}>Online</span>
           </div>
         </div>
-        
-        <div className="neo-surface" style={{ padding: '32px', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-          <div style={{ fontSize: '16px', color: '#718096', fontWeight: '600', marginBottom: '16px' }}>System Health</div>
-          <div style={{ fontSize: '32px', fontWeight: '800', color: '#38a169', display: 'flex', alignItems: 'center', gap: '12px', marginTop: '8px' }}>
-            <span style={{ fontSize: '24px' }}>●</span> Online
-          </div>
-        </div>
+
       </div>
 
       <div className="neo-surface" style={{ padding: '32px' }}>
-        <h3 style={{ margin: '0 0 24px 0', fontSize: '20px', color: '#2d3748' }}>Admin Capabilities</h3>
-        <ul style={{ margin: 0, paddingLeft: '24px', color: '#4a5568', display: 'flex', flexDirection: 'column', gap: '12px', fontSize: '16px' }}>
-          <li>Seamless Role Management and Assignment</li>
-          <li>Instant Password Resets for Security</li>
-          <li>New College and Department Onboarding</li>
+        <h3 style={{ margin: '0 0 16px 0', color: 'var(--text-primary)' }}>Admin Capabilities</h3>
+        <ul style={{ color: 'var(--text-secondary)', lineHeight: '1.8', margin: 0, paddingLeft: '24px' }}>
+          <li><strong>Role Management:</strong> Assign HOD or Faculty roles dynamically.</li>
+          <li><strong>Password Resets:</strong> Securely reset faculty passwords to department defaults.</li>
+          <li><strong>College Onboarding:</strong> Add new departments and onboard entire institutions.</li>
+          <li><strong>Curriculum Control:</strong> Build subject lists and nested syllabus modules seamlessly.</li>
         </ul>
       </div>
     </div>
   );
 };
+
 export default Dashboard;

@@ -36,4 +36,19 @@ public class FacultyController {
     public List<Faculty> getAll() {
         return facultyService.getAllFaculties();
     }
+
+    @PutMapping("/updateRole/{facultyId}")
+    public Faculty updateRole(@PathVariable String facultyId, @RequestBody java.util.Map<String, String> payload) {
+        return facultyService.updateRole(facultyId, payload.get("role"));
+    }
+
+    @PutMapping("/resetPassword/{facultyId}")
+    public Faculty resetPassword(@PathVariable String facultyId) {
+        return facultyService.resetPassword(facultyId);
+    }
+
+    @DeleteMapping("/delete/{facultyId}")
+    public void deleteFaculty(@PathVariable String facultyId) {
+        facultyService.deleteFaculty(facultyId);
+    }
 }

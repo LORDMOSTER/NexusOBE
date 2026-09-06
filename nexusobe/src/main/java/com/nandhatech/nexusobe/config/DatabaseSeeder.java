@@ -62,14 +62,14 @@ public class DatabaseSeeder {
                     new Faculty("7321ECE008", "Mrs. K. Gayathri Devi", "gayathri.ece@nandha.edu.in", nct, ece, "1067321ECE008", "ROLE_FACULTY"),
 
                     // IT (Top 8)
-                    new Faculty("7321ITT001", "Dr. M. Karmak", "karmak.it@nandha.edu.in", nct, it, "1077321ITT001", "ROLE_ADMIN"),
-                    new Faculty("7321ITT002", "Dr. C. Anam", "anam.it@nandha.edu.in", nct, it, "1077321ITT002", "ROLE_FACULTY"),
-                    new Faculty("7321ITT003", "Dr. C. S. Thiruva", "thiruva.it@nandha.edu.in", nct, it, "1077321ITT003", "ROLE_FACULTY"),
-                    new Faculty("7321ITT004", "Mr. Rajkumar", "rajkumar.it@nandha.edu.in", nct, it, "1077321ITT004", "ROLE_FACULTY"),
-                    new Faculty("7321ITT005", "Mr. T. Kainakaarthik", "kainakaarthik.it@nandha.edu.in", nct, it, "1077321ITT005", "ROLE_FACULTY"),
-                    new Faculty("7321ITT006", "Mr. C. Rajaveewwwan", "rajaveewwwan.it@nandha.edu.in", nct, it, "1077321ITT006", "ROLE_FACULTY"),
-                    new Faculty("7321ITT007", "Mr. Mohankumar", "mohankumar.it@nandha.edu.in", nct, it, "1077321ITT007", "ROLE_FACULTY"),
-                    new Faculty("7321ITT008", "Mr. N. Senthilumur", "senthilumur.it@nandha.edu.in", nct, it, "1077321ITT008", "ROLE_FACULTY"),
+                    new Faculty("7321IT001", "Dr. M. Karmak", "karmak.it@nandha.edu.in", nct, it, "1077321IT001", "ROLE_ADMIN"),
+                    new Faculty("7321IT002", "Dr. C. Anam", "anam.it@nandha.edu.in", nct, it, "1077321IT002", "ROLE_FACULTY"),
+                    new Faculty("7321IT003", "Dr. C. S. Thiruva", "thiruva.it@nandha.edu.in", nct, it, "1077321IT003", "ROLE_FACULTY"),
+                    new Faculty("7321IT004", "Mr. Rajkumar", "rajkumar.it@nandha.edu.in", nct, it, "1077321IT004", "ROLE_FACULTY"),
+                    new Faculty("7321IT005", "Mr. T. Kainakaarthik", "kainakaarthik.it@nandha.edu.in", nct, it, "1077321IT005", "ROLE_FACULTY"),
+                    new Faculty("7321IT006", "Mr. C. Rajaveewwwan", "rajaveewwwan.it@nandha.edu.in", nct, it, "1077321IT006", "ROLE_FACULTY"),
+                    new Faculty("7321IT007", "Mr. Mohankumar", "mohankumar.it@nandha.edu.in", nct, it, "1077321IT007", "ROLE_FACULTY"),
+                    new Faculty("7321IT008", "Mr. N. Senthilumur", "senthilumur.it@nandha.edu.in", nct, it, "1077321IT008", "ROLE_FACULTY"),
 
                     // AI & DS (Top 4)
                     new Faculty("7321AID001", "Dr. A. P. Gopu", "gopu.aids@nandha.edu.in", nct, aids, "1057321AID001", "ROLE_ADMIN"),

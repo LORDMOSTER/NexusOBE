@@ -29,4 +29,21 @@ public class FacultyService {
         }
         return null;
     }
+
+    public Faculty updateRole(String facultyId, String role) {
+        Faculty faculty = facultyRepository.findById(facultyId).orElseThrow(() -> new RuntimeException("Faculty not found"));
+        faculty.setRole(role);
+        return facultyRepository.save(faculty);
+    }
+
+    public Faculty resetPassword(String facultyId) {
+        Faculty faculty = facultyRepository.findById(facultyId).orElseThrow(() -> new RuntimeException("Faculty not found"));
+        String defaultPassword = faculty.getDepartment().getDepartmentCode() + facultyId;
+        faculty.setPasswordHash(defaultPassword);
+        return facultyRepository.save(faculty);
+    }
+
+    public void deleteFaculty(String facultyId) {
+        facultyRepository.deleteById(facultyId);
+    }
 }
