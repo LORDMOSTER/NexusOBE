@@ -1,0 +1,45 @@
+package com.nandhatech.nexusobe.model;
+
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import jakarta.persistence.*;
+import java.util.List;
+
+@Entity
+@Table(name = "courses")
+public class Course {
+
+    @Id
+    @Column(name = "course_id", length = 20, nullable = false, unique = true)
+    private String courseId;
+
+    @Column(name = "course_name", nullable = false)
+    private String courseName;
+
+    @ManyToOne
+    @JoinColumn(name = "college_code", nullable = false)
+    private College college;
+
+    @OneToMany(mappedBy = "course", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
+    @JsonIgnoreProperties("course")
+    private List<SyllabusUnit> syllabusUnits;
+
+    public Course() {}
+
+    public Course(String courseId, String courseName, College college) {
+        this.courseId = courseId;
+        this.courseName = courseName;
+        this.college = college;
+    }
+
+    public String getCourseId() { return courseId; }
+    public void setCourseId(String courseId) { this.courseId = courseId; }
+
+    public String getCourseName() { return courseName; }
+    public void setCourseName(String courseName) { this.courseName = courseName; }
+
+    public College getCollege() { return college; }
+    public void setCollege(College college) { this.college = college; }
+
+    public List<SyllabusUnit> getSyllabusUnits() { return syllabusUnits; }
+    public void setSyllabusUnits(List<SyllabusUnit> syllabusUnits) { this.syllabusUnits = syllabusUnits; }
+}

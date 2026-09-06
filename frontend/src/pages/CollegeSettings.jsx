@@ -1,7 +1,10 @@
 import React, { useContext, useState, useEffect } from 'react';
 import { SettingsContext } from '../context/SettingsContext';
+import { useToast, useConfirm } from '../components/Notifications';
 
 const CollegeSettings = ({ currentUser }) => {
+  const toast   = useToast();
+  const confirm = useConfirm();
   const { headerText, setHeaderText } = useContext(SettingsContext);
   
   const [colleges, setColleges] = useState([]);
@@ -81,7 +84,7 @@ const CollegeSettings = ({ currentUser }) => {
         setNewDeptName('');
         fetchData();
       } else {
-        alert("Failed to add department. Code may already exist.");
+        toast('Failed to add department. Code may already exist.', 'error');
       }
     } catch (err) {
       console.error("Error adding department", err);
@@ -105,18 +108,21 @@ const CollegeSettings = ({ currentUser }) => {
   };
 
   const handleDeleteDepartment = async (deptCode) => {
-    if (!window.confirm(`Are you sure you want to delete department ${deptCode}? This may fail if it has faculty assigned.`)) return;
+    const ok = await confirm({ title: 'Delete Department', message: `Delete department ${deptCode}? This will fail if faculty are still assigned to it.` });
+    if (!ok) return;
     try {
       const response = await fetch(`http://localhost:8080/api/department/delete/${deptCode}`, {
         method: 'DELETE'
       });
       if (response.ok) {
         fetchData();
+        toast('Department deleted.', 'success');
       } else {
-        alert("Failed to delete department. Ensure no faculty are assigned to it.");
+        toast('Failed to delete department. Ensure no faculty are assigned to it.', 'error');
       }
     } catch (err) {
       console.error("Error deleting department", err);
+      toast('Network error.', 'error');
     }
   };
 

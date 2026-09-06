@@ -1,6 +1,9 @@
 import React, { useState, useEffect } from 'react';
+import { useToast, useConfirm } from '../components/Notifications';
 
 const UserManagement = ({ currentUser }) => {
+  const toast   = useToast();
+  const confirm = useConfirm();
   const [users, setUsers] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -118,7 +121,7 @@ const UserManagement = ({ currentUser }) => {
         method: 'PUT'
       });
       if (response.ok) {
-        alert('Password successfully reset to default format.');
+        toast('Password successfully reset to default format.', 'success');
         setIsResetModalOpen(false);
       }
     } catch (err) {
@@ -127,16 +130,21 @@ const UserManagement = ({ currentUser }) => {
   };
 
   const handleDeleteUser = async (facultyId) => {
-    if (!window.confirm(`Are you sure you want to permanently delete user ${facultyId}?`)) return;
+    const ok = await confirm({ title: 'Delete User', message: `Permanently delete user ${facultyId}? This cannot be undone.` });
+    if (!ok) return;
     try {
       const response = await fetch(`http://localhost:8080/api/faculty/delete/${facultyId}`, {
         method: 'DELETE'
       });
       if (response.ok) {
-        fetchData(); 
+        fetchData();
+        toast('User deleted.', 'success');
+      } else {
+        toast('Failed to delete user.', 'error');
       }
     } catch (err) {
       console.error('Error deleting user:', err);
+      toast('Network error.', 'error');
     }
   };
 
@@ -162,8 +170,9 @@ const UserManagement = ({ currentUser }) => {
         fetchData();
         setIsAddModalOpen(false);
         setAddFacultyId(''); setAddFullName(''); setAddEmail('');
+        toast('User added successfully.', 'success');
       } else {
-        alert('Failed to add user. Ensure Faculty ID is unique.');
+        toast('Failed to add user. Ensure Faculty ID is unique.', 'error');
       }
     } catch (err) {
       console.error('Error adding user:', err);
