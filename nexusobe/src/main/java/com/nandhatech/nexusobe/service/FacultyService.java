@@ -21,4 +21,12 @@ public class FacultyService {
     public List<Faculty> getAllFaculties() {
         return facultyRepository.findAll();
     }
+
+    public Faculty authenticate(String facultyId, String password) {
+        Faculty faculty = facultyRepository.findById(facultyId).orElse(null);
+        if (faculty != null && faculty.getPasswordHash().equals(password)) {
+            return faculty;
+        }
+        return null;
+    }
 }
