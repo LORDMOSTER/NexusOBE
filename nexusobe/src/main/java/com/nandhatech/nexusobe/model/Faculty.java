@@ -5,8 +5,14 @@ import jakarta.persistence.*;
 @Table(name = "faculties")
 public class Faculty {
     @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
     @Column(name = "faculty_id", length = 30, nullable = false, unique = true)
     private String facultyId;
+
+    @Column(name = "is_active", nullable = false)
+    private boolean isActive = true;
 
     @Column(name = "full_name", nullable = false)
     private String fullName;
@@ -40,6 +46,8 @@ public class Faculty {
         this.role = role;
     }
 
+    public Long getId() { return id; }
+    public void setId(Long id) { this.id = id; }
     public String getFacultyId() { return facultyId; }
     public void setFacultyId(String facultyId) { this.facultyId = facultyId; }
     public String getFullName() { return fullName; }
@@ -54,4 +62,6 @@ public class Faculty {
     public void setPasswordHash(String passwordHash) { this.passwordHash = passwordHash; }
     public String getRole() { return role; }
     public void setRole(String role) { this.role = role; }
+    public boolean isActive() { return isActive; }
+    public void setActive(boolean active) { isActive = active; }
 }

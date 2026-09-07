@@ -27,8 +27,22 @@ public class FacultyController {
         return faculty;
     }
 
+    public static class AddFacultyDTO {
+        public String fullName;
+        public String email;
+        public String role;
+        public com.nandhatech.nexusobe.model.College college;
+        public com.nandhatech.nexusobe.model.Department department;
+    }
+
     @PostMapping("/add")
-    public Faculty addFaculty(@RequestBody Faculty faculty) {
+    public Faculty addFaculty(@RequestBody AddFacultyDTO dto) {
+        Faculty faculty = new Faculty();
+        faculty.setFullName(dto.fullName);
+        faculty.setEmail(dto.email);
+        faculty.setRole(dto.role);
+        faculty.setCollege(dto.college);
+        faculty.setDepartment(dto.department);
         return facultyService.createFaculty(faculty);
     }
 
@@ -50,5 +64,10 @@ public class FacultyController {
     @DeleteMapping("/delete/{facultyId}")
     public void deleteFaculty(@PathVariable String facultyId) {
         facultyService.deleteFaculty(facultyId);
+    }
+
+    @PutMapping("/{id}/transfer")
+    public Faculty transferDepartment(@PathVariable Long id, @RequestParam String newDeptCode) {
+        return facultyService.transferDepartment(id, newDeptCode);
     }
 }
