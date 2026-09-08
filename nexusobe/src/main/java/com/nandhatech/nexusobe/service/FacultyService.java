@@ -20,7 +20,16 @@ public class FacultyService {
 
     public Faculty createFaculty(Faculty faculty) {
         String deptCode = faculty.getDepartment().getDepartmentCode();
-        String deptAbbrev = deptCode.length() > 3 ? deptCode.substring(0, 3).toUpperCase() : deptCode.toUpperCase();
+        String deptAbbrev = switch (deptCode) {
+            case "104" -> "CSE";
+            case "103" -> "EEE";
+            case "106" -> "ECE";
+            case "107" -> "IT";
+            case "105" -> "AID";
+            case "108" -> "SNH";
+            default -> deptCode.length() > 3 ? deptCode.substring(0, 3).toUpperCase() : deptCode.toUpperCase();
+        };
+        
         String newId = facultyIdGeneratorService.generateNextFacultyId(
             faculty.getCollege().getCollegeCode(), 
             deptCode, 
