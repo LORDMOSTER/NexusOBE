@@ -213,7 +213,7 @@ const UserManagement = ({ currentUser }) => {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '32px', position: 'relative' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <h2 style={{ margin: 0, fontSize: '28px', color: 'var(--text-primary)' }}>Manage Users</h2>
+        <h2 style={{ margin: 0, fontSize: '28px',  }}>Manage Users</h2>
         <button className="neo-button" style={{ color: 'var(--accent-primary)' }} onClick={() => setIsAddModalOpen(true)}>+ Add New User</button>
       </div>
 
@@ -242,35 +242,35 @@ const UserManagement = ({ currentUser }) => {
         <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
           <thead>
             <tr>
-              <th onClick={() => handleSort('facultyId')} style={{ cursor: 'pointer', padding: '16px', color: 'var(--text-secondary)', fontSize: '13px', textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: '2px solid var(--border-color)' }}>
+              <th onClick={() => handleSort('facultyId')} style={{ cursor: 'pointer', padding: '16px', color: 'var(--text-muted)', fontSize: '13px', textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: '2px solid var(--border-color)' }}>
                 Faculty ID <SortIcon columnKey="facultyId" />
               </th>
-              <th onClick={() => handleSort('fullName')} style={{ cursor: 'pointer', padding: '16px', color: 'var(--text-secondary)', fontSize: '13px', textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: '2px solid var(--border-color)' }}>
+              <th onClick={() => handleSort('fullName')} style={{ cursor: 'pointer', padding: '16px', color: 'var(--text-muted)', fontSize: '13px', textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: '2px solid var(--border-color)' }}>
                 Full Name <SortIcon columnKey="fullName" />
               </th>
-              <th onClick={() => handleSort('department')} style={{ cursor: 'pointer', padding: '16px', color: 'var(--text-secondary)', fontSize: '13px', textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: '2px solid var(--border-color)' }}>
+              <th onClick={() => handleSort('department')} style={{ cursor: 'pointer', padding: '16px', color: 'var(--text-muted)', fontSize: '13px', textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: '2px solid var(--border-color)' }}>
                 Department <SortIcon columnKey="department" />
               </th>
-              <th onClick={() => handleSort('role')} style={{ cursor: 'pointer', padding: '16px', color: 'var(--text-secondary)', fontSize: '13px', textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: '2px solid var(--border-color)' }}>
+              <th onClick={() => handleSort('role')} style={{ cursor: 'pointer', padding: '16px', color: 'var(--text-muted)', fontSize: '13px', textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: '2px solid var(--border-color)' }}>
                 Role <SortIcon columnKey="role" />
               </th>
-              <th style={{ padding: '16px', color: 'var(--text-secondary)', fontSize: '13px', textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: '2px solid var(--border-color)', textAlign: 'right' }}>Actions</th>
+              <th style={{ padding: '16px', color: 'var(--text-muted)', fontSize: '13px', textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: '2px solid var(--border-color)', textAlign: 'right' }}>Actions</th>
             </tr>
           </thead>
           <tbody>
             {loading ? (
-              <tr><td colSpan="5" style={{ padding: '32px', textAlign: 'center', color: 'var(--text-secondary)' }}>Loading users...</td></tr>
+              <tr><td colSpan="5" style={{ padding: '32px', textAlign: 'center', color: 'var(--text-muted)' }}>Loading users...</td></tr>
             ) : filteredUsers.length === 0 ? (
-              <tr><td colSpan="5" style={{ padding: '32px', textAlign: 'center', color: 'var(--text-secondary)' }}>No users found matching filters.</td></tr>
+              <tr><td colSpan="5" style={{ padding: '32px', textAlign: 'center', color: 'var(--text-muted)' }}>No users found matching filters.</td></tr>
             ) : (
               filteredUsers.map((user) => (
                 <tr key={user.facultyId} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                  <td style={{ padding: '16px', fontWeight: '600', color: 'var(--text-primary)' }}>{user.facultyId}</td>
+                  <td style={{ padding: '16px', fontWeight: '600',  }}>{user.facultyId}</td>
                   <td style={{ padding: '16px' }}>
-                    <div style={{ fontWeight: '600', color: 'var(--text-primary)' }}>{user.fullName}</div>
-                    <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '4px' }}>{user.email}</div>
+                    <div style={{ fontWeight: '600',  }}>{user.fullName}</div>
+                    <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>{user.email}</div>
                   </td>
-                  <td style={{ padding: '16px', color: 'var(--text-secondary)' }}>{user.department?.departmentName || user.department?.departmentCode || 'N/A'}</td>
+                  <td style={{ padding: '16px', color: 'var(--text-muted)' }}>{user.department?.departmentName || user.department?.departmentCode || 'N/A'}</td>
                   <td style={{ padding: '16px' }}>
                     <span style={{ 
                       padding: '4px 10px', borderRadius: '12px', fontSize: '11px', fontWeight: '700',
@@ -300,7 +300,7 @@ const UserManagement = ({ currentUser }) => {
       {isAddModalOpen && (
         <div style={modalOverlayStyle}>
           <form className="neo-surface" style={modalContentStyle} onSubmit={handleAddUser}>
-            <h3 style={{ margin: '0 0 24px 0', color: 'var(--text-primary)' }}>Add New Faculty</h3>
+            <h3 style={{ margin: '0 0 24px 0',  }}>Add New Faculty</h3>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', marginBottom: '24px' }}>
               <div>
                 <label style={labelStyle}>Faculty ID</label>
@@ -346,8 +346,8 @@ const UserManagement = ({ currentUser }) => {
       {isRoleModalOpen && (
         <div style={modalOverlayStyle}>
           <div className="neo-surface" style={modalContentStyle}>
-            <h3 style={{ margin: '0 0 16px 0', color: 'var(--text-primary)' }}>Change Role</h3>
-            <p style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: '24px' }}>
+            <h3 style={{ margin: '0 0 16px 0',  }}>Change Role</h3>
+            <p style={{ fontSize: '14px', color: 'var(--text-muted)', marginBottom: '24px' }}>
               Update role for <strong>{selectedUser?.fullName}</strong>.
             </p>
             <select 
@@ -372,7 +372,7 @@ const UserManagement = ({ currentUser }) => {
         <div style={modalOverlayStyle}>
           <div className="neo-surface" style={modalContentStyle}>
             <h3 style={{ margin: '0 0 16px 0', color: 'var(--accent-danger)' }}>Reset Password</h3>
-            <p style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: '24px', lineHeight: '1.5' }}>
+            <p style={{ fontSize: '14px', color: 'var(--text-muted)', marginBottom: '24px', lineHeight: '1.5' }}>
               Are you sure you want to reset the password for <strong>{selectedUser?.fullName}</strong>? 
               <br/><br/>
               It will be reset to the default format: <code>DepartmentCode + FacultyID</code>.
@@ -388,8 +388,8 @@ const UserManagement = ({ currentUser }) => {
       {isTransferModalOpen && (
         <div style={modalOverlayStyle}>
           <div className="neo-surface" style={modalContentStyle}>
-            <h3 style={{ margin: '0 0 16px 0', color: 'var(--text-primary)' }}>Transfer Department</h3>
-            <p style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: '24px' }}>
+            <h3 style={{ margin: '0 0 16px 0',  }}>Transfer Department</h3>
+            <p style={{ fontSize: '14px', color: 'var(--text-muted)', marginBottom: '24px' }}>
               Transfer <strong>{selectedUser?.fullName}</strong> to a new department. A new ID and password will be generated.
             </p>
             <select 
@@ -449,7 +449,7 @@ const labelStyle = {
   marginLeft: '4px', 
   display: 'block', 
   marginBottom: '8px', 
-  color: 'var(--text-secondary)' 
+  color: 'var(--text-muted)' 
 };
 
 export default UserManagement;

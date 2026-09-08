@@ -2,6 +2,9 @@ package com.nandhatech.nexusobe.controller;
 
 import com.nandhatech.nexusobe.model.Faculty;
 import com.nandhatech.nexusobe.service.FacultyService;
+import com.nandhatech.nexusobe.repository.QuestionRepository;
+import com.nandhatech.nexusobe.repository.ExamRepository;
+import com.nandhatech.nexusobe.dto.FacultyStatsDTO;
 import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
@@ -11,9 +14,13 @@ import java.util.List;
 public class FacultyController {
 
     private final FacultyService facultyService;
+    private final QuestionRepository questionRepository;
+    private final ExamRepository examRepository;
 
-    public FacultyController(FacultyService facultyService) {
+    public FacultyController(FacultyService facultyService, QuestionRepository questionRepository, ExamRepository examRepository) {
         this.facultyService = facultyService;
+        this.questionRepository = questionRepository;
+        this.examRepository = examRepository;
     }
 
     @PostMapping("/login")
@@ -69,5 +76,12 @@ public class FacultyController {
     @PutMapping("/{id}/transfer")
     public Faculty transferDepartment(@PathVariable Long id, @RequestParam String newDeptCode) {
         return facultyService.transferDepartment(id, newDeptCode);
+    }
+
+    @GetMapping("/{id}/stats")
+    public FacultyStatsDTO getStats(@PathVariable Long id) {
+        long questionsCount = questionRepository.countByFaculty_Id(id);
+        long examsCount = examRepository.countByFaculty_Id(id);
+        return new FacultyStatsDTO(0, questionsCount, examsCount);
     }
 }

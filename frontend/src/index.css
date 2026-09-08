@@ -1,4 +1,181 @@
-#root {
+/* ============================================================
+   Nexus OBE — index.css
+   ============================================================ */
+
+:root {
+  --bg-color: #F8FAFC !important; 
+  --surface-color: #FFFFFF !important;
+  --primary-accent: #6366F1 !important; /* Electric Indigo */
+  --text-main: #0F172A !important;
+  --text-muted: #64748B !important;
+  --border-subtle: 1px solid rgba(0, 0, 0, 0.06) !important;
+}
+
+[data-theme='dark'], .dark {
+  --bg-color: #0B0F19 !important; /* Deep Space/Slate */
+  --surface-color: #111827 !important; /* Elevated Slate */
+  --primary-accent: #818CF8 !important; /* Soft Luminous Violet */
+  --text-main: #F1F5F9 !important; /* High-contrast white/slate */
+  --text-muted: #94A3B8 !important; /* Readable gray */
+  --border-subtle: 1px solid rgba(255, 255, 255, 0.08) !important;
+}
+
+body { 
+  background-color: var(--bg-color) !important; 
+  color: var(--text-main) !important; 
+}
+
+/* Fix text selection highlight color to match the theme */
+::selection {
+  background: rgba(99, 102, 241, 0.3);
+  color: inherit;
+}
+
+/* ── BENTO CARD (Phase 2 component) ── */
+.bento-card {
+  background-color: var(--surface-color) !important; 
+  border: var(--border-subtle) !important; 
+  border-radius: 16px !important; 
+  padding: 24px !important; 
+  box-shadow: none !important; 
+  color: var(--text-main) !important; /* Forces text to inherit the correct color */
+}
+
+/* ── btn-primary / btn-ghost utility overrides ── */
+/* (These aliases from Phase 1 now inherit from Academic Ledger tokens) */
+.btn-primary {
+  background-color: var(--brass);
+  color: #fff;
+  border: none;
+  border-radius: var(--radius-btn, 6px);
+  padding: 10px 20px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: 'IBM Plex Sans', inherit;
+  transition: background 0.2s ease, transform 0.15s ease;
+}
+.btn-primary:hover { background-color: var(--accent-hover); transform: translateY(-1px); }
+.btn-primary:active { transform: translateY(0); }
+
+.btn-ghost {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-main, var(--text-primary));
+  border-radius: var(--radius-btn, 6px);
+  padding: 10px 20px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: 'IBM Plex Sans', inherit;
+  transition: background 0.2s ease;
+}
+.btn-ghost:hover { background: var(--brass-light); }
+
+/* ============================================================
+   UIverse – FColombati neumorphic pill button
+   Preserved for potential reuse (not currently active on Login)
+   ============================================================ */
+.login-btn {
+  all: unset;
+  cursor: pointer;
+  -webkit-tap-highlight-color: rgba(0, 0, 0, 0);
+  position: relative;
+  border-radius: 100em;
+  background-color: rgba(0, 0, 0, 0.75);
+  box-shadow:
+    -0.15em -0.15em 0.15em -0.075em rgba(5, 5, 5, 0.25),
+    0.0375em 0.0375em 0.0675em 0 rgba(5, 5, 5, 0.1);
   width: 100%;
-  height: 100%;
+  display: block;
+  margin-top: 16px;
+}
+.login-btn::after {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  width: calc(100% + 0.3em);
+  height: calc(100% + 0.3em);
+  top: -0.15em;
+  left: -0.15em;
+  border-radius: inherit;
+  background: linear-gradient(-135deg, rgba(5, 5, 5, 0.5), transparent 20%, transparent 100%);
+  filter: blur(0.0125em);
+  opacity: 0.25;
+  mix-blend-mode: multiply;
+}
+.login-btn .button-outer {
+  position: relative; z-index: 1; border-radius: inherit;
+  transition: box-shadow 300ms ease;
+  box-shadow:
+    0 0.05em 0.05em -0.01em rgba(5, 5, 5, 1),
+    0 0.01em 0.01em -0.01em rgba(5, 5, 5, 0.5),
+    0.15em 0.3em 0.1em -0.01em rgba(5, 5, 5, 0.25);
+}
+.login-btn:hover .button-outer {
+  box-shadow: 0 0 0 0 rgba(5,5,5,1), 0 0 0 0 rgba(5,5,5,.5), 0 0 0 0 rgba(5,5,5,.25);
+}
+.login-btn .button-inner {
+  position: relative; z-index: 1; border-radius: inherit;
+  padding: 1em 1.5em;
+  background-image: linear-gradient(135deg, rgba(230,230,230,1), rgba(180,180,180,1));
+  transition: box-shadow 300ms ease, clip-path 250ms ease, transform 250ms ease;
+  overflow: clip;
+  clip-path: inset(0 0 0 0 round 100em);
+  box-shadow:
+    0 0 0 0 inset rgba(5,5,5,.1),
+    -0.05em -0.05em 0.05em 0 inset rgba(5,5,5,.25),
+    0 0 0 0 inset rgba(5,5,5,.1),
+    0 0 0.05em 0.2em inset rgba(255,255,255,.25),
+    0.025em 0.05em 0.1em 0 inset rgba(255,255,255,1),
+    0.12em 0.12em 0.12em inset rgba(255,255,255,.25),
+    -0.075em -0.25em 0.25em 0.1em inset rgba(5,5,5,.25);
+}
+.login-btn:hover .button-inner {
+  clip-path: inset(clamp(1px,.0625em,2px) clamp(1px,.0625em,2px) clamp(1px,.0625em,2px) clamp(1px,.0625em,2px) round 100em);
+  box-shadow:
+    0.1em 0.15em 0.05em 0 inset rgba(5,5,5,.75),
+    -0.025em -0.03em 0.05em 0.025em inset rgba(5,5,5,.5),
+    0.25em 0.25em 0.2em 0 inset rgba(5,5,5,.5),
+    0 0 0.05em 0.5em inset rgba(255,255,255,.15),
+    0 0 0 0 inset rgba(255,255,255,1),
+    0.12em 0.12em 0.12em inset rgba(255,255,255,.25),
+    -0.075em -0.12em 0.2em 0.1em inset rgba(5,5,5,.25);
+}
+.login-btn .button-inner span {
+  position: relative; z-index: 4;
+  font-family: 'IBM Plex Sans', sans-serif;
+  letter-spacing: -0.05em; font-weight: 500;
+  color: rgba(0,0,0,0);
+  background-image: linear-gradient(135deg, rgba(25,25,25,1), rgba(75,75,75,1));
+  -webkit-background-clip: text; background-clip: text;
+  transition: transform 250ms ease;
+  display: block; text-align: center; font-size: 15px;
+  -webkit-user-select: none; user-select: none;
+}
+.login-btn:hover .button-inner span { transform: scale(0.975); }
+.login-btn:active .button-inner { transform: scale(0.975); }
+.login-btn:disabled { opacity: 0.6; cursor: not-allowed; pointer-events: none; }
+
+/* ============================================================
+   PORTAL BENTO GRID (75% Neumorphism / 25% Glassmorphism)
+   ============================================================ */
+.bento-grid {
+  display: grid;
+  gap: 24px;
+}
+
+.portal-card {
+  background-color: rgba(255, 255, 255, 0.8) !important;
+  backdrop-filter: blur(20px) !important;
+  -webkit-backdrop-filter: blur(20px) !important;
+  border: 1px solid rgba(0, 0, 0, 0.06) !important;
+  border-radius: 20px !important;
+  padding: 24px !important;
+  box-shadow: none !important;
+  transition: all 0.3s ease;
+}
+
+[data-theme='dark'] .portal-card, .dark .portal-card {
+  background-color: rgba(25, 33, 48, 0.6) !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  box-shadow: none !important;
 }
