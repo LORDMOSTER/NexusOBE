@@ -11,7 +11,7 @@ public class Faculty {
     @Column(name = "faculty_id", length = 30, nullable = false, unique = true)
     private String facultyId;
 
-    @Column(name = "is_active", nullable = false)
+    @Column(name = "is_active", nullable = false, columnDefinition = "boolean default true")
     private boolean isActive = true;
 
     @Column(name = "full_name", nullable = false)

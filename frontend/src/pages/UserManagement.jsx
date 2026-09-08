@@ -17,9 +17,11 @@ const UserManagement = ({ currentUser }) => {
   const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
   
   const [selectedUser, setSelectedUser] = useState(null);
   const [newRole, setNewRole] = useState('ROLE_FACULTY');
+  const [transferDeptCode, setTransferDeptCode] = useState('');
 
   // Add User State
   const [addFacultyId, setAddFacultyId] = useState('');
@@ -97,6 +99,31 @@ const UserManagement = ({ currentUser }) => {
     setIsResetModalOpen(true);
   };
 
+  const openTransferModal = (user) => {
+    setSelectedUser(user);
+    setTransferDeptCode(user.department?.departmentCode || departments[0]?.departmentCode);
+    setIsTransferModalOpen(true);
+  };
+
+  const handleTransfer = async () => {
+    if (!selectedUser || !transferDeptCode) return;
+    try {
+      const response = await fetch(`http://localhost:8080/api/faculty/${selectedUser.id}/transfer?newDeptCode=${transferDeptCode}`, {
+        method: 'PUT'
+      });
+      if (response.ok) {
+        const updatedUser = await response.json();
+        fetchData();
+        setIsTransferModalOpen(false);
+        toast(`Transferred! New ID: ${updatedUser.facultyId}, Password: ${updatedUser.passwordHash}`, 'success');
+      } else {
+        toast('Failed to transfer user.', 'error');
+      }
+    } catch (err) {
+      console.error('Error transferring user:', err);
+    }
+  };
+
   const handleUpdateRole = async () => {
     if (!selectedUser) return;
     try {
@@ -151,10 +178,8 @@ const UserManagement = ({ currentUser }) => {
   const handleAddUser = async (e) => {
     e.preventDefault();
     const newUser = {
-      facultyId: addFacultyId,
       fullName: addFullName,
       email: addEmail,
-      passwordHash: addDepartment + addFacultyId, 
       role: addRole,
       college: { collegeCode: currentUser.college.collegeCode },
       department: { departmentCode: addDepartment }
@@ -167,12 +192,13 @@ const UserManagement = ({ currentUser }) => {
         body: JSON.stringify(newUser)
       });
       if (response.ok) {
+        const createdUser = await response.json();
         fetchData();
         setIsAddModalOpen(false);
-        setAddFacultyId(''); setAddFullName(''); setAddEmail('');
-        toast('User added successfully.', 'success');
+        setAddFullName(''); setAddEmail('');
+        toast(`User added successfully. ID: ${createdUser.facultyId}, Password: ${createdUser.passwordHash}`, 'success');
       } else {
-        toast('Failed to add user. Ensure Faculty ID is unique.', 'error');
+        toast('Failed to add user.', 'error');
       }
     } catch (err) {
       console.error('Error adding user:', err);
@@ -258,6 +284,7 @@ const UserManagement = ({ currentUser }) => {
                     <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
                       <button className="neo-button" style={{ padding: '8px 12px', fontSize: '12px' }} onClick={() => openRoleModal(user)}>Role</button>
                       <button className="neo-button" style={{ padding: '8px 12px', fontSize: '12px', color: 'var(--accent-warning)' }} onClick={() => openResetModal(user)}>Reset</button>
+                      <button className="neo-button" style={{ padding: '8px 12px', fontSize: '12px', color: 'var(--accent-primary)' }} onClick={() => openTransferModal(user)}>Transfer</button>
                       <button className="neo-button" style={{ padding: '8px 12px', fontSize: '12px', color: 'var(--accent-danger)' }} onClick={() => handleDeleteUser(user.facultyId)}>
                         Delete
                       </button>
@@ -277,7 +304,9 @@ const UserManagement = ({ currentUser }) => {
             <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', marginBottom: '24px' }}>
               <div>
                 <label style={labelStyle}>Faculty ID</label>
-                <input className="neo-input" placeholder="e.g. 7321CSE010" required value={addFacultyId} onChange={e => setAddFacultyId(e.target.value)} />
+                <div style={{ padding: '10px 12px', background: 'var(--surface-hover)', borderRadius: 'var(--radius-sm)', fontSize: '13px', color: 'var(--text-muted)' }}>
+                  Auto-generated upon creation (e.g., 7321CSE001)
+                </div>
               </div>
               <div>
                 <label style={labelStyle}>Full Name</label>
@@ -351,6 +380,31 @@ const UserManagement = ({ currentUser }) => {
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '16px' }}>
               <button className="neo-button" onClick={() => setIsResetModalOpen(false)}>Cancel</button>
               <button className="neo-button" style={{ color: 'var(--accent-danger)' }} onClick={handleResetPassword}>Confirm Reset</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {isTransferModalOpen && (
+        <div style={modalOverlayStyle}>
+          <div className="neo-surface" style={modalContentStyle}>
+            <h3 style={{ margin: '0 0 16px 0', color: 'var(--text-primary)' }}>Transfer Department</h3>
+            <p style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: '24px' }}>
+              Transfer <strong>{selectedUser?.fullName}</strong> to a new department. A new ID and password will be generated.
+            </p>
+            <select 
+              className="neo-input"
+              value={transferDeptCode}
+              onChange={(e) => setTransferDeptCode(e.target.value)}
+              style={{ ...selectStyle, marginBottom: '24px' }}
+            >
+              {departments.map(d => (
+                <option key={d.departmentCode} value={d.departmentCode}>{d.departmentName}</option>
+              ))}
+            </select>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '16px' }}>
+              <button className="neo-button" onClick={() => setIsTransferModalOpen(false)}>Cancel</button>
+              <button className="neo-button" style={{ color: 'var(--accent-primary)' }} onClick={handleTransfer}>Transfer User</button>
             </div>
           </div>
         </div>
