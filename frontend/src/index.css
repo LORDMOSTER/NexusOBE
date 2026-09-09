@@ -11,14 +11,6 @@
   --border-subtle: 1px solid rgba(0, 0, 0, 0.06) !important;
 }
 
-[data-theme='dark'], .dark {
-  --bg-color: #0B0F19 !important; /* Deep Space/Slate */
-  --surface-color: #111827 !important; /* Elevated Slate */
-  --primary-accent: #818CF8 !important; /* Soft Luminous Violet */
-  --text-main: #F1F5F9 !important; /* High-contrast white/slate */
-  --text-muted: #94A3B8 !important; /* Readable gray */
-  --border-subtle: 1px solid rgba(255, 255, 255, 0.08) !important;
-}
 
 body { 
   background-color: var(--bg-color) !important; 
@@ -174,8 +166,3 @@ body {
   transition: all 0.3s ease;
 }
 
-[data-theme='dark'] .portal-card, .dark .portal-card {
-  background-color: rgba(25, 33, 48, 0.6) !important;
-  border: 1px solid rgba(255, 255, 255, 0.08) !important;
-  box-shadow: none !important;
-}

@@ -1,7 +1,7 @@
 import React, { useState, useContext } from 'react';
 import { SettingsContext } from '../context/SettingsContext';
 import FacultyDashboard from '../pages/faculty/FacultyDashboard';
-import ExamGenerator from '../pages/faculty/ExamGenerator';
+import ExamWizard from '../pages/faculty/ExamWizard';
 
 /* ── Minimal line icons ── */
 const Icon = ({ type }) => {
@@ -33,15 +33,14 @@ const NAV = [
 
 const FacultyLayout = ({ onLogout, currentUser }) => {
   const [activeTab, setActiveTab] = useState('dashboard');
-  const { theme, setTheme, headerText } = useContext(SettingsContext);
-  const toggleTheme = () => setTheme(t => t === 'light' ? 'dark' : 'light');
+  const { headerText } = useContext(SettingsContext);
 
   const initial = currentUser?.fullName?.charAt(0)?.toUpperCase() || 'F';
 
   const renderContent = () => {
     switch (activeTab) {
       case 'dashboard': return <FacultyDashboard onNavigate={setActiveTab} currentUser={currentUser} />;
-      case 'generate':  return <ExamGenerator />;
+      case 'generate':  return <ExamWizard />;
       case 'questions': return <div style={{ padding: '24px' }}><h2>Question Bank <span style={{ fontSize: '14px', fontWeight: 400, color: 'var(--text-muted)', fontFamily: "'IBM Plex Sans', sans-serif" }}>— coming soon</span></h2></div>;
       case 'courses':   return <div style={{ padding: '24px' }}><h2>My Courses <span style={{ fontSize: '14px', fontWeight: 400, color: 'var(--text-muted)', fontFamily: "'IBM Plex Sans', sans-serif" }}>— coming soon</span></h2></div>;
       default:          return <FacultyDashboard onNavigate={setActiveTab} currentUser={currentUser} />;
@@ -179,15 +178,7 @@ const FacultyLayout = ({ onLogout, currentUser }) => {
           </span>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            {/* Theme toggle */}
-            <button
-              id="btn-theme-toggle-faculty"
-              className="theme-toggle-btn"
-              onClick={toggleTheme}
-              title={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
-            >
-              <Icon type={theme === 'light' ? 'moon' : 'sun'} />
-            </button>
+
           </div>
         </header>
 

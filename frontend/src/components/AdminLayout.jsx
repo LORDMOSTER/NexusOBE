@@ -3,6 +3,7 @@ import Dashboard from '../pages/Dashboard';
 import UserManagement from '../pages/UserManagement';
 import CourseBuilder from '../pages/CourseBuilder';
 import CollegeSettings from '../pages/CollegeSettings';
+import HeaderConfig from '../pages/admin/HeaderConfig';
 import { SettingsContext } from '../context/SettingsContext';
 
 /* ── Minimal line icons (single-colour, no emoji) ── */
@@ -30,13 +31,13 @@ const NAV = [
   { id: 'overview',   label: 'Overview',        icon: 'overview'  },
   { id: 'users',      label: 'Manage Users',     icon: 'users'     },
   { id: 'curriculum', label: 'Curriculum',       icon: 'curriculum'},
+  { id: 'header-config', label: 'Exam Header',   icon: 'settings'  },
   { id: 'settings',   label: 'College Settings', icon: 'settings'  },
 ];
 
 const AdminLayout = ({ onLogout, currentUser }) => {
   const [activeTab, setActiveTab] = useState('overview');
-  const { headerText, theme, setTheme } = useContext(SettingsContext);
-  const toggleTheme = () => setTheme(prev => prev === 'light' ? 'dark' : 'light');
+  const { headerText } = useContext(SettingsContext);
 
   const initial = currentUser?.fullName?.charAt(0)?.toUpperCase() || 'A';
 
@@ -176,15 +177,7 @@ const AdminLayout = ({ onLogout, currentUser }) => {
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
 
 
-            {/* Theme toggle */}
-            <button
-              id="btn-theme-toggle-admin"
-              className="theme-toggle-btn"
-              onClick={toggleTheme}
-              title={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
-            >
-              <Icon type={theme === 'light' ? 'moon' : 'sun'} />
-            </button>
+
           </div>
         </header>
 
@@ -194,6 +187,7 @@ const AdminLayout = ({ onLogout, currentUser }) => {
             {activeTab === 'overview'   && <Dashboard />}
             {activeTab === 'users'      && <UserManagement currentUser={currentUser} />}
             {activeTab === 'curriculum' && <CourseBuilder currentUser={currentUser} />}
+            {activeTab === 'header-config' && <HeaderConfig />}
             {activeTab === 'settings'   && <CollegeSettings currentUser={currentUser} />}
           </div>
         </main>

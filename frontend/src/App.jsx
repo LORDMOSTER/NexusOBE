@@ -148,49 +148,7 @@ function AppContent() {
           --radius-btn:    var(--radius-sm);
         }
 
-        /* ── DARK THEME ── */
-        body.dark {
-          --ink:                #020302;
-          --paper:              #020302;
-          --surface:            #0A0C0A;
-          --paper-text:         #EDE9DD;
-          --brass:              #0CF80C;
-          --brass-light:        rgba(12,248,12,0.14);
-          --archive-teal:       #5C9C8E;
-          --archive-teal-light: rgba(92,156,142,0.14);
-          --ledger-red:         #C25C51;
-          --ledger-red-light:   rgba(194,92,81,0.14);
-          --ink-muted:          #8A8FA8;
-          --ink-faint:          #5A5F78;
-          --ledger-rule:        rgba(5,90,5,0.3);
-          --border:             #055A05;
-          --border-strong:      rgba(5,90,5,0.6);
-          --shadow-sm: 0 1px 3px rgba(0,0,0,0.35);
-          --shadow-md: 0 4px 8px rgba(0,0,0,0.35);
-          --shadow-lg: 0 12px 24px rgba(0,0,0,0.5);
 
-          --bg:            var(--ink);
-          --sidebar-bg:    var(--surface);
-          --surface-hover: rgba(5,90,5,0.25);
-          --text-primary:  var(--paper-text);
-          --text-secondary: var(--ink-muted);
-          --accent:        var(--brass);
-          --accent-hover:  #055A05;
-          --accent-light:  var(--brass-light);
-          --success:       var(--archive-teal);
-          --success-light: var(--archive-teal-light);
-          --danger:        var(--ledger-red);
-          --danger-light:  var(--ledger-red-light);
-          --warning:       #D4903A;
-          --warning-light: rgba(212,144,58,0.14);
-
-          --bg-color:      var(--ink);
-          --surface-color: var(--surface);
-          --primary-accent: var(--brass);
-          --text-main:     var(--paper-text);
-          --text-muted:    var(--ink-muted);
-          --border-subtle: 1px solid rgba(237,233,221,0.10);
-        }
 
         /* ── BASE ── */
         * { box-sizing: border-box; margin: 0; padding: 0; font-family: Arial, Helvetica, sans-serif !important; }
@@ -273,9 +231,7 @@ function AppContent() {
 
         /* Login page */
         .login-submit-btn { background: var(--ink); color: var(--paper); border: none; border-radius: 8px; padding: 13px 24px; font-family: 'IBM Plex Sans', sans-serif; font-weight: 500; font-size: 15px; cursor: pointer; width: 100%; transition: background 0.2s ease, color 0.2s ease; letter-spacing: 0.01em; }
-        body.dark .login-submit-btn { background: var(--surface); color: var(--paper-text); border: 1px solid rgba(217,169,75,0.3); }
         .login-submit-btn:hover:not(:disabled) { background: var(--primary-accent); color: #fff; }
-        body.dark .login-submit-btn:hover:not(:disabled) { background: var(--primary-accent); color: #fff; border-color: var(--primary-accent); }
         .login-submit-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 
         .ledger-input { width: 100%; padding: 11px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text-primary); font-size: 14px; font-family: 'IBM Plex Sans', inherit; transition: border-color 0.18s ease, box-shadow 0.18s ease; outline: none; }
@@ -289,13 +245,10 @@ function AppContent() {
 
         /* Portal selector */
         .portal-admin-card { background: var(--ink); border: 1px solid rgba(185,134,47,0.2); border-radius: 16px; cursor: pointer; transition: transform 0.25s cubic-bezier(0.34,1.56,0.64,1), box-shadow 0.25s ease; }
-        body.dark .portal-admin-card { background: #1F2A4F; border-color: rgba(217,169,75,0.25); }
         .portal-admin-card:hover { transform: scale(1.03); box-shadow: 0 0 0 2px var(--brass), 0 16px 40px rgba(27,35,64,0.25); }
-        body.dark .portal-admin-card:hover { box-shadow: 0 0 0 2px var(--brass), 0 16px 40px rgba(0,0,0,0.5); }
 
         .portal-faculty-card { background: var(--surface); background-image: repeating-linear-gradient(to bottom, transparent, transparent 27px, var(--ledger-rule) 27px, var(--ledger-rule) 28px); border: 1px solid var(--border); border-radius: 16px; cursor: pointer; transition: transform 0.25s cubic-bezier(0.34,1.56,0.64,1), box-shadow 0.25s ease; overflow: hidden; position: relative; }
         .portal-faculty-card:hover { transform: scale(1.03); box-shadow: 0 16px 40px rgba(27,35,64,0.12); }
-        body.dark .portal-faculty-card:hover { box-shadow: 0 16px 40px rgba(0,0,0,0.4); }
         .portal-faculty-card .bookmark-ribbon { position: absolute; top: 0; right: 28px; width: 20px; height: 44px; background: var(--brass); clip-path: polygon(0 0, 100% 0, 100% 82%, 50% 100%, 0 82%); transition: height 0.25s ease; }
         .portal-faculty-card:hover .bookmark-ribbon { height: 54px; }
 
@@ -321,11 +274,6 @@ function AppContent() {
           transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
           display: inline-flex; align-items: center; gap: 6px;
           white-space: nowrap;
-        }
-        body.dark .action-primary-btn {
-          background: var(--surface);
-          color: var(--paper-text);
-          border-color: rgba(217,169,75,0.3);
         }
         .action-primary-btn:hover { background: var(--brass); color: #fff; border-color: transparent; }
         .action-secondary-btn {
@@ -369,7 +317,6 @@ function AppContent() {
           font-weight: 600;
           background: transparent;
         }
-        body.dark .ledger-rail-item.active { color: var(--paper-text); }
         .ledger-rail-item.active::before {
           content: '';
           position: absolute; left: 0; top: 50%;

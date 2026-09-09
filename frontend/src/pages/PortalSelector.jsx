@@ -1,29 +1,12 @@
-import React, { useContext } from 'react';
-import { SettingsContext } from '../context/SettingsContext';
+import React from 'react';
 import LightRays from '../components/LightRays';
 
 const PortalSelector = ({ onNavigate }) => {
-  const { theme, setTheme } = useContext(SettingsContext);
+
 
   return (
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '24px', backgroundColor: 'var(--bg-color)', color: 'var(--text-main)', position: 'relative', overflow: 'hidden' }}>
-      {theme === 'dark' && (
-        <LightRays
-          raysOrigin="top-center"
-          raysColor="#A855F7"
-          raysSpeed={1}
-          lightSpread={0.5}
-          rayLength={1.4}
-          followMouse={true}
-          mouseInfluence={0}
-          noiseAmount={0}
-          distortion={0}
-          className="custom-rays"
-          pulsating={false}
-          fadeDistance={1}
-          saturation={1}
-        />
-      )}
+
       
       {/* Header Section */}
       <div style={{ textAlign: 'center', marginBottom: '48px', position: 'relative', zIndex: 1 }}>
@@ -45,9 +28,9 @@ const PortalSelector = ({ onNavigate }) => {
         <div 
           onClick={() => onNavigate('admin')}
           className="bento-card"
-          style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', cursor: 'pointer', transition: 'all 0.3s ease', border: '1px solid rgba(255, 255, 255, 0.1)', borderRadius: '16px', padding: '48px 32px', backgroundColor: theme === 'dark' ? 'rgba(17, 24, 39, 0.4)' : 'rgba(255, 255, 255, 0.6)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', boxShadow: '0 4px 30px rgba(0, 0, 0, 0.1)' }}
-          onMouseEnter={(e) => { e.currentTarget.style.borderColor = 'var(--primary-accent)'; e.currentTarget.style.backgroundColor = theme === 'dark' ? 'rgba(17, 24, 39, 0.6)' : 'rgba(255, 255, 255, 0.8)'; e.currentTarget.style.boxShadow = theme === 'dark' ? '0 8px 32px rgba(99, 102, 241, 0.2)' : '0 8px 32px rgba(31, 38, 135, 0.15)'; e.currentTarget.querySelector('.icon-container').style.transform = 'scale(1.1)'; }}
-          onMouseLeave={(e) => { e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.1)'; e.currentTarget.style.backgroundColor = theme === 'dark' ? 'rgba(17, 24, 39, 0.4)' : 'rgba(255, 255, 255, 0.6)'; e.currentTarget.style.boxShadow = '0 4px 30px rgba(0, 0, 0, 0.1)'; e.currentTarget.querySelector('.icon-container').style.transform = 'scale(1)'; }}
+          style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', cursor: 'pointer', transition: 'all 0.3s ease', border: '1px solid rgba(255, 255, 255, 0.1)', borderRadius: '16px', padding: '48px 32px', backgroundColor: 'rgba(255, 255, 255, 0.6)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', boxShadow: '0 4px 30px rgba(0, 0, 0, 0.1)' }}
+          onMouseEnter={(e) => { e.currentTarget.style.borderColor = 'var(--primary-accent)'; e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.8)'; e.currentTarget.style.boxShadow = '0 8px 32px rgba(31, 38, 135, 0.15)'; e.currentTarget.querySelector('.icon-container').style.transform = 'scale(1.1)'; }}
+          onMouseLeave={(e) => { e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.1)'; e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.6)'; e.currentTarget.style.boxShadow = '0 4px 30px rgba(0, 0, 0, 0.1)'; e.currentTarget.querySelector('.icon-container').style.transform = 'scale(1)'; }}
         >
           <div className="icon-container" style={{ width: '64px', height: '64px', borderRadius: '50%', marginBottom: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'transform 0.3s ease', backgroundColor: 'rgba(99, 102, 241, 0.1)', color: 'var(--primary-accent)' }}>
             <svg style={{ width: '32px', height: '32px' }} fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -67,9 +50,9 @@ const PortalSelector = ({ onNavigate }) => {
         <div 
           onClick={() => onNavigate('faculty')}
           className="bento-card"
-          style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', cursor: 'pointer', transition: 'all 0.3s ease', border: '1px solid rgba(255, 255, 255, 0.1)', borderRadius: '16px', padding: '48px 32px', backgroundColor: theme === 'dark' ? 'rgba(17, 24, 39, 0.4)' : 'rgba(255, 255, 255, 0.6)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', boxShadow: '0 4px 30px rgba(0, 0, 0, 0.1)' }}
-          onMouseEnter={(e) => { e.currentTarget.style.borderColor = 'var(--primary-accent)'; e.currentTarget.style.backgroundColor = theme === 'dark' ? 'rgba(17, 24, 39, 0.6)' : 'rgba(255, 255, 255, 0.8)'; e.currentTarget.style.boxShadow = theme === 'dark' ? '0 8px 32px rgba(99, 102, 241, 0.2)' : '0 8px 32px rgba(31, 38, 135, 0.15)'; e.currentTarget.querySelector('.icon-container').style.transform = 'scale(1.1)'; }}
-          onMouseLeave={(e) => { e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.1)'; e.currentTarget.style.backgroundColor = theme === 'dark' ? 'rgba(17, 24, 39, 0.4)' : 'rgba(255, 255, 255, 0.6)'; e.currentTarget.style.boxShadow = '0 4px 30px rgba(0, 0, 0, 0.1)'; e.currentTarget.querySelector('.icon-container').style.transform = 'scale(1)'; }}
+          style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', cursor: 'pointer', transition: 'all 0.3s ease', border: '1px solid rgba(255, 255, 255, 0.1)', borderRadius: '16px', padding: '48px 32px', backgroundColor: 'rgba(255, 255, 255, 0.6)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', boxShadow: '0 4px 30px rgba(0, 0, 0, 0.1)' }}
+          onMouseEnter={(e) => { e.currentTarget.style.borderColor = 'var(--primary-accent)'; e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.8)'; e.currentTarget.style.boxShadow = '0 8px 32px rgba(31, 38, 135, 0.15)'; e.currentTarget.querySelector('.icon-container').style.transform = 'scale(1.1)'; }}
+          onMouseLeave={(e) => { e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.1)'; e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.6)'; e.currentTarget.style.boxShadow = '0 4px 30px rgba(0, 0, 0, 0.1)'; e.currentTarget.querySelector('.icon-container').style.transform = 'scale(1)'; }}
         >
           <div className="icon-container" style={{ width: '64px', height: '64px', borderRadius: '50%', marginBottom: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'transform 0.3s ease', backgroundColor: 'rgba(99, 102, 241, 0.1)', color: 'var(--primary-accent)' }}>
             <svg style={{ width: '32px', height: '32px' }} fill="none" stroke="currentColor" viewBox="0 0 24 24">
