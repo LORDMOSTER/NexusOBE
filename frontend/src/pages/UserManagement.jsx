@@ -18,10 +18,13 @@ const UserManagement = ({ currentUser }) => {
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
+  const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false);
   
   const [selectedUser, setSelectedUser] = useState(null);
   const [newRole, setNewRole] = useState('ROLE_FACULTY');
   const [transferDeptCode, setTransferDeptCode] = useState('');
+  const [updateFullName, setUpdateFullName] = useState('');
+  const [updateEmail, setUpdateEmail] = useState('');
 
   // Add User State
   const [addFacultyId, setAddFacultyId] = useState('');
@@ -103,6 +106,34 @@ const UserManagement = ({ currentUser }) => {
     setSelectedUser(user);
     setTransferDeptCode(user.department?.departmentCode || departments[0]?.departmentCode);
     setIsTransferModalOpen(true);
+  };
+
+  const openUpdateModal = (user) => {
+    setSelectedUser(user);
+    setUpdateFullName(user.fullName);
+    setUpdateEmail(user.email);
+    setIsUpdateModalOpen(true);
+  };
+
+  const handleUpdateUser = async (e) => {
+    e.preventDefault();
+    if (!selectedUser) return;
+    try {
+      const response = await fetch(`http://localhost:8080/api/faculty/update/${selectedUser.facultyId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fullName: updateFullName, email: updateEmail })
+      });
+      if (response.ok) {
+        fetchData();
+        setIsUpdateModalOpen(false);
+        toast('User updated successfully.', 'success');
+      } else {
+        toast('Failed to update user.', 'error');
+      }
+    } catch (err) {
+      console.error('Error updating user:', err);
+    }
   };
 
   const handleTransfer = async () => {
@@ -282,12 +313,26 @@ const UserManagement = ({ currentUser }) => {
                   </td>
                   <td style={{ padding: '16px', textAlign: 'right' }}>
                     <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
-                      <button className="neo-button" style={{ padding: '8px 12px', fontSize: '12px' }} onClick={() => openRoleModal(user)}>Role</button>
-                      <button className="neo-button" style={{ padding: '8px 12px', fontSize: '12px', color: 'var(--accent-warning)' }} onClick={() => openResetModal(user)}>Reset</button>
-                      <button className="neo-button" style={{ padding: '8px 12px', fontSize: '12px', color: 'var(--accent-primary)' }} onClick={() => openTransferModal(user)}>Transfer</button>
-                      <button className="neo-button" style={{ padding: '8px 12px', fontSize: '12px', color: 'var(--accent-danger)' }} onClick={() => handleDeleteUser(user.facultyId)}>
-                        Delete
-                      </button>
+                      <select 
+                        className="neo-input" 
+                        style={{ ...selectStyle, padding: '6px 30px 6px 12px', fontSize: '12px', height: '32px', width: 'auto' }}
+                        value=""
+                        onChange={(e) => {
+                          const action = e.target.value;
+                          if (action === 'update') openUpdateModal(user);
+                          else if (action === 'role') openRoleModal(user);
+                          else if (action === 'reset') openResetModal(user);
+                          else if (action === 'transfer') openTransferModal(user);
+                          else if (action === 'delete') handleDeleteUser(user.facultyId);
+                        }}
+                      >
+                        <option value="" disabled>Actions</option>
+                        <option value="update">Update</option>
+                        <option value="role">Role</option>
+                        <option value="reset">Reset</option>
+                        <option value="transfer">Transfer</option>
+                        <option value="delete">Delete</option>
+                      </select>
                     </div>
                   </td>
                 </tr>
@@ -407,6 +452,28 @@ const UserManagement = ({ currentUser }) => {
               <button className="neo-button" style={{ color: 'var(--accent-primary)' }} onClick={handleTransfer}>Transfer User</button>
             </div>
           </div>
+        </div>
+      )}
+
+      {isUpdateModalOpen && (
+        <div style={modalOverlayStyle}>
+          <form className="neo-surface" style={modalContentStyle} onSubmit={handleUpdateUser}>
+            <h3 style={{ margin: '0 0 24px 0' }}>Update Faculty</h3>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', marginBottom: '24px' }}>
+              <div>
+                <label style={labelStyle}>Full Name</label>
+                <input className="neo-input" placeholder="e.g. John Doe" required value={updateFullName} onChange={e => setUpdateFullName(e.target.value)} />
+              </div>
+              <div>
+                <label style={labelStyle}>Email</label>
+                <input className="neo-input" type="email" placeholder="john@nandha.edu.in" required value={updateEmail} onChange={e => setUpdateEmail(e.target.value)} />
+              </div>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '16px' }}>
+              <button type="button" className="neo-button" onClick={() => setIsUpdateModalOpen(false)}>Cancel</button>
+              <button type="submit" className="neo-button" style={{ color: 'var(--accent-primary)' }}>Save Changes</button>
+            </div>
+          </form>
         </div>
       )}
     </div>

@@ -58,6 +58,17 @@ public class FacultyService {
         return facultyRepository.save(faculty);
     }
 
+    public Faculty updateFaculty(String facultyId, String fullName, String email) {
+        Faculty faculty = facultyRepository.findByFacultyId(facultyId).orElseThrow(() -> new RuntimeException("Faculty not found"));
+        if (fullName != null && !fullName.trim().isEmpty()) {
+            faculty.setFullName(fullName);
+        }
+        if (email != null && !email.trim().isEmpty()) {
+            faculty.setEmail(email);
+        }
+        return facultyRepository.save(faculty);
+    }
+
     public Faculty resetPassword(String facultyId) {
         Faculty faculty = facultyRepository.findByFacultyId(facultyId).orElseThrow(() -> new RuntimeException("Faculty not found"));
         String defaultPassword = faculty.getDepartment().getDepartmentCode() + facultyId;

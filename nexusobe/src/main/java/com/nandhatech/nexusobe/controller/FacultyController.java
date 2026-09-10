@@ -63,6 +63,11 @@ public class FacultyController {
         return facultyService.updateRole(facultyId, payload.get("role"));
     }
 
+    @PutMapping("/update/{facultyId}")
+    public Faculty updateFaculty(@PathVariable String facultyId, @RequestBody java.util.Map<String, String> payload) {
+        return facultyService.updateFaculty(facultyId, payload.get("fullName"), payload.get("email"));
+    }
+
     @PutMapping("/resetPassword/{facultyId}")
     public Faculty resetPassword(@PathVariable String facultyId) {
         return facultyService.resetPassword(facultyId);
