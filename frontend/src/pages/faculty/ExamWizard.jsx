@@ -1,7 +1,15 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { Editor } from '@tinymce/tinymce-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { useEditor, EditorContent } from '@tiptap/react';
+import StarterKit from '@tiptap/starter-kit';
+import { Table } from '@tiptap/extension-table';
+import { TableRow } from '@tiptap/extension-table-row';
+import { TableCell } from '@tiptap/extension-table-cell';
+import { TableHeader } from '@tiptap/extension-table-header';
+import { TextAlign } from '@tiptap/extension-text-align';
+import { Color } from '@tiptap/extension-color';
+import { TextStyle } from '@tiptap/extension-text-style';
 
-/* ── Aurora spin keyframes injected once ── */
+/* ── Aurora spin keyframes & TipTap styles injected once ── */
 const STYLES = `
 @keyframes aurora-spin { to { transform: rotate(360deg); } }
 @keyframes aurora-orb-glow {
@@ -27,6 +35,51 @@ const STYLES = `
 @keyframes float-pulse {
   0%, 100% { transform: translateY(0) scale(1); }
   50% { transform: translateY(-6px) scale(1.02); }
+}
+
+.tiptap-editor-container .ProseMirror {
+  outline: none;
+  min-height: 100%;
+  font-family: 'Times New Roman', serif;
+  font-size: 14px;
+  color: black;
+}
+.tiptap-editor-container .ProseMirror table {
+  border-collapse: collapse;
+  table-layout: fixed;
+  width: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+.tiptap-editor-container .ProseMirror table td,
+.tiptap-editor-container .ProseMirror table th {
+  min-width: 1em;
+  border: 1px solid black;
+  padding: 3px 5px;
+  vertical-align: top;
+  box-sizing: border-box;
+  position: relative;
+}
+.tiptap-editor-container .ProseMirror table th {
+  font-weight: bold;
+  text-align: left;
+}
+.tiptap-editor-container .ProseMirror .selectedCell:after {
+  z-index: 2;
+  position: absolute;
+  content: "";
+  left: 0; right: 0; top: 0; bottom: 0;
+  background: rgba(200, 200, 255, 0.4);
+  pointer-events: none;
+}
+.tiptap-editor-container .ProseMirror .column-resize-handle {
+  position: absolute;
+  right: -2px;
+  top: 0;
+  bottom: -2px;
+  width: 4px;
+  background-color: #adf;
+  pointer-events: none;
 }
 `;
 
@@ -123,12 +176,37 @@ const AuroraOrb = ({ part }) => (
   </div>
 );
 
+/* ── TipTap Toolbar ── */
+const MenuBar = ({ editor }) => {
+  if (!editor) return null;
+
+  return (
+    <div style={{ padding: '8px 16px', borderBottom: '1px solid rgba(163,177,198,0.40)', display: 'flex', gap: '8px', flexWrap: 'wrap', background: '#F4F7FB' }}>
+      <button onClick={() => editor.chain().focus().toggleBold().run()} disabled={!editor.can().chain().focus().toggleBold().run()} className={`neo-button ${editor.isActive('bold') ? 'active' : ''}`}>Bold</button>
+      <button onClick={() => editor.chain().focus().toggleItalic().run()} disabled={!editor.can().chain().focus().toggleItalic().run()} className={`neo-button ${editor.isActive('italic') ? 'active' : ''}`}>Italic</button>
+      <button onClick={() => editor.chain().focus().setTextAlign('left').run()} className={`neo-button ${editor.isActive({ textAlign: 'left' }) ? 'active' : ''}`}>Left</button>
+      <button onClick={() => editor.chain().focus().setTextAlign('center').run()} className={`neo-button ${editor.isActive({ textAlign: 'center' }) ? 'active' : ''}`}>Center</button>
+      <button onClick={() => editor.chain().focus().setTextAlign('right').run()} className={`neo-button ${editor.isActive({ textAlign: 'right' }) ? 'active' : ''}`}>Right</button>
+      
+      <div style={{ width: '1px', background: 'rgba(163,177,198,0.40)', margin: '0 4px' }}></div>
+      
+      <button onClick={() => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} className="neo-button">Insert Table</button>
+      <button onClick={() => editor.chain().focus().addColumnBefore().run()} disabled={!editor.can().addColumnBefore()} className="neo-button">Add Col Before</button>
+      <button onClick={() => editor.chain().focus().addColumnAfter().run()} disabled={!editor.can().addColumnAfter()} className="neo-button">Add Col After</button>
+      <button onClick={() => editor.chain().focus().deleteColumn().run()} disabled={!editor.can().deleteColumn()} className="neo-button">Delete Col</button>
+      <button onClick={() => editor.chain().focus().addRowBefore().run()} disabled={!editor.can().addRowBefore()} className="neo-button">Add Row Before</button>
+      <button onClick={() => editor.chain().focus().addRowAfter().run()} disabled={!editor.can().addRowAfter()} className="neo-button">Add Row After</button>
+      <button onClick={() => editor.chain().focus().deleteRow().run()} disabled={!editor.can().deleteRow()} className="neo-button">Delete Row</button>
+      <button onClick={() => editor.chain().focus().deleteTable().run()} disabled={!editor.can().deleteTable()} className="neo-button">Delete Table</button>
+    </div>
+  );
+};
+
 /* ─────────────────────────────────────────────────────────────
    MAIN COMPONENT
    ───────────────────────────────────────────────────────────── */
 const ExamWizard = () => {
-  const [step, setStep] = useState(1);
-  const [loading, setLoading] = useState(false);
+  const [isSessionActive, setIsSessionActive] = useState(false);
 
   const [config, setConfig] = useState({
     subject: '', examType: 'CAT-1', pattern: 1,
@@ -143,15 +221,28 @@ const ExamWizard = () => {
   const [showDropdown, setShowDropdown]     = useState(false);
   const [departments, setDepartments]       = useState([]);
   const [showDeptDropdown, setShowDeptDropdown] = useState(false);
-  const [editorContent, setEditorContent]   = useState('');
   const [partAHtml, setPartAHtml]           = useState('');
   const [partBHtml, setPartBHtml]           = useState('');
   const [partCHtml, setPartCHtml]           = useState('');
   const [generatingPart, setGeneratingPart] = useState(null);
 
-  const editorRef    = useRef(null);
   const wrapperRef   = useRef(null);
   const deptWrapperRef = useRef(null);
+
+  // Initialize TipTap
+  const editor = useEditor({
+    extensions: [
+      StarterKit,
+      TextAlign.configure({ types: ['heading', 'paragraph'] }),
+      TextStyle,
+      Color,
+      Table.configure({ resizable: true }),
+      TableRow,
+      TableHeader,
+      TableCell,
+    ],
+    content: '',
+  });
 
   useEffect(() => {
     fetch('http://localhost:8080/api/settings').then(r => r.json()).then(setSettings).catch(console.error);
@@ -222,36 +313,96 @@ const ExamWizard = () => {
     const affText = st?.affiliationText || 'Affiliation Text';
     const qpCode = generateQPCode(cfg);
     const fmtDate = formatDate(cfg.date);
+    const logoHtml = st?.logoUrl ? `<img src="${st.logoUrl}" alt="Logo" style="height: 60px; object-fit: contain;" />` : '';
     return `
-      <div style="border: 1px solid black; padding: 2rem; background: white; margin-bottom: 2rem;">
-        <div style="text-align: center; margin-bottom: 2rem; font-family: 'Times New Roman', serif;">
-          <h1 style="font-size: 1.25rem; font-weight: bold; margin: 0 0 0.5rem 0;">${instName}</h1>
-          <p style="font-size: 1rem; margin: 0;">${affText}</p>
-        </div>
-        <table style="width: 100%; font-family: 'Times New Roman', serif; font-size: 14px; font-weight: bold; border-collapse: separate; border-spacing: 0 10px;">
-          <tr><td style="width:15%">REGISTER No. :</td><td style="width:35%"><div style="display:flex;gap:2px">${[...Array(12)].map(()=>'<div style="width:20px;height:24px;border:1px solid black"></div>').join('')}</div></td>
-          <td style="width:15%">CODE :</td><td style="width:35%"><div style="display:flex;gap:2px">${qpCode.length>0?qpCode.split('').map(c=>`<div style="width:20px;height:24px;border:1px solid black;display:flex;align-items:center;justify-content:center">${c}</div>`).join(''):''}</div></td></tr>
-          <tr><td>ACADEMIC YEAR :</td><td><div style="width:200px;height:24px;border:1px solid black"></div></td><td>YEAR / SEM :</td><td><div style="width:150px;height:24px;border:1px solid black;padding-left:5px">${cfg.yearSem}</div></td></tr>
-          <tr><td>EXAM TYPE :</td><td><div style="width:200px;height:24px;border:1px solid black;padding-left:5px">${cfg.examType}</div></td><td>MAX MARKS :</td><td><div style="width:150px;height:24px;border:1px solid black;padding-left:5px">${cfg.maxMarks}</div></td></tr>
-          <tr><td>DEPARTMENT :</td><td><div style="width:200px;height:24px;border:1px solid black;padding-left:5px">${cfg.department}</div></td><td>DURATION :</td><td><div style="width:150px;height:24px;border:1px solid black;padding-left:5px">${cfg.duration}</div></td></tr>
-          <tr><td>DATE :</td><td><div style="width:200px;height:24px;border:1px solid black;padding-left:5px">${fmtDate}</div></td><td colspan="2"></td></tr>
+      <div style="border: 1px solid black; padding: 2rem; background: white; color: black; margin-bottom: 2rem;">
+        <table style="width: 100%; border: none; margin-bottom: 20px;">
+          <tbody>
+            <tr>
+              <td style="width: 80px; text-align: center; border: none;">${logoHtml}</td>
+              <td style="text-align: center; border: none;">
+                <h1 style="font-size: 18px; font-weight: bold; margin: 0; font-family: 'Times New Roman', serif;">${instName}</h1>
+                <p style="font-size: 14px; margin: 4px 0 0 0; font-family: 'Times New Roman', serif;">${affText}</p>
+              </td>
+            </tr>
+          </tbody>
         </table>
-        <div style="margin-top:1rem;border-top:1px solid black;padding-top:1rem;display:flex;align-items:center;gap:1rem;font-family:'Times New Roman',serif;font-size:14px;font-weight:bold">
-          <span>SUBJECT CODE &amp; NAME :</span><div style="flex:1;height:24px;border:1px solid black;padding-left:5px">${cfg.subject}</div>
+        <table style="width: 100%; font-family: 'Times New Roman', serif; font-size: 14px; font-weight: bold; border-collapse: collapse; margin-bottom: 10px;">
+          <tbody>
+            <tr>
+              <td style="padding: 8px; border: none; width: 50%;">REGISTER No. : ${'__________'.repeat(2)}</td>
+              <td style="padding: 8px; border: none; width: 50%;">CODE : ${qpCode || '__________'}</td>
+            </tr>
+            <tr>
+              <td style="padding: 8px; border: none;">ACADEMIC YEAR : ____________________</td>
+              <td style="padding: 8px; border: none;">YEAR / SEM : ${cfg.yearSem || '___________'}</td>
+            </tr>
+            <tr>
+              <td style="padding: 8px; border: none;">EXAM TYPE : ${cfg.examType || '____________________'}</td>
+              <td style="padding: 8px; border: none;">MAX MARKS : ${cfg.maxMarks || '___________'}</td>
+            </tr>
+            <tr>
+              <td style="padding: 8px; border: none;">DEPARTMENT : ${cfg.department || '____________________'}</td>
+              <td style="padding: 8px; border: none;">DURATION : ${cfg.duration || '___________'}</td>
+            </tr>
+            <tr>
+              <td style="padding: 8px; border: none;">DATE : ${fmtDate || '____________________'}</td>
+              <td style="padding: 8px; border: none;"></td>
+            </tr>
+          </tbody>
+        </table>
+        <div style="border-top:1px solid black;padding-top:1rem;font-family:'Times New Roman',serif;font-size:14px;font-weight:bold; color: black;">
+          SUBJECT CODE &amp; NAME : ${cfg.subject}
         </div>
       </div>`;
   };
 
   const updateEditorContent = (a, b, c) => {
     const headerHtml = buildHeaderHtml(settings, config);
-    const extractRows = h => h ? h.replace(/<table[^>]*>/i,'').replace(/<\/table>/i,'') : '';
-    let t = `<table border="1" cellpadding="5" cellspacing="0" style="width:100%;border-collapse:collapse;font-family:'Times New Roman',Times,serif;">`;
-    t += extractRows(a) + extractRows(b);
-    if (config.pattern.toString() === '2') t += extractRows(c);
-    t += '</table>';
+    
+    const cleanRows = h => {
+        if (!h) return '';
+        let cleaned = h.replace(/<table[^>]*>[\s\S]*?<tbody>/gi, ''); 
+        cleaned = cleaned.replace(/<\/tbody>[\s\S]*?<\/table>/gi, '');
+        cleaned = cleaned.replace(/<table[^>]*>/gi, '').replace(/<\/table>/gi, '');
+        cleaned = cleaned.replace(/<tr>[\s\S]*?<th[\s\S]*?<\/tr>/gi, ''); 
+        cleaned = cleaned.replace(/<tr>[\s\S]*?<td[^>]*>PART A[\s\S]*?<\/td>[\s\S]*?<\/tr>/gi, '');
+        cleaned = cleaned.replace(/<tr>[\s\S]*?<td[^>]*>PART B[\s\S]*?<\/td>[\s\S]*?<\/tr>/gi, '');
+        cleaned = cleaned.replace(/<tr>[\s\S]*?<td[^>]*>PART C[\s\S]*?<\/td>[\s\S]*?<\/tr>/gi, '');
+        return cleaned;
+    };
+
+    let t = `<table border="1" cellpadding="5" cellspacing="0" style="width:100%;border-collapse:collapse;font-family:'Times New Roman',Times,serif;"><tbody>`;
+    
+    t += `
+      <tr>
+        <th style="width: 5%; text-align: center;">Q.No</th>
+        <th style="width: 65%; text-align: left;">Questions</th>
+        <th style="width: 10%; text-align: center;">CO</th>
+        <th style="width: 10%; text-align: center;">K1 - K6</th>
+        <th style="width: 10%; text-align: center;">Marks</th>
+      </tr>
+    `;
+
+    if (a || (!a && !b && !c)) {
+        t += `<tr><td colspan="5" style="text-align: center; font-weight: bold; background: #f9f9f9;">PART A (10 x 2 = 20 Marks)</td></tr>`;
+        t += cleanRows(a);
+    }
+    
+    if (b) {
+        const pTotal = config.pattern.toString() === '1' ? '16 = 80' : '13 = 65';
+        t += `<tr><td colspan="5" style="text-align: center; font-weight: bold; background: #f9f9f9;">PART B (5 x ${pTotal} Marks)</td></tr>`;
+        t += cleanRows(b);
+    }
+
+    if (c && config.pattern.toString() === '2') {
+        t += `<tr><td colspan="5" style="text-align: center; font-weight: bold; background: #f9f9f9;">PART C (1 x 15 = 15 Marks)</td></tr>`;
+        t += cleanRows(c);
+    }
+
+    t += '</tbody></table>';
     const final = headerHtml + t;
-    setEditorContent(final);
-    if (editorRef.current) editorRef.current.setContent(final);
+    if (editor) editor.commands.setContent(final);
   };
 
   const handleGeneratePart = async part => {
@@ -274,340 +425,253 @@ const ExamWizard = () => {
     }
   };
 
-  const handleSave = async () => {
-    if (!editorRef.current) return;
-    const content = editorRef.current.getContent();
+  const handleSave = async (status) => {
+    if (!editor) return;
+    const content = editor.getHTML();
     try {
       const res = await fetch('http://localhost:8080/api/exams/add', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ teacherId: config.teacherId, courseId: config.courseId, htmlContent: content, title: `${config.examType} - ${config.subject}`, status: 'DRAFT' }),
+        body: JSON.stringify({ teacherId: config.teacherId, courseId: config.courseId, htmlContent: content, title: `${config.examType} - ${config.subject}`, status }),
       });
-      if (res.ok) alert('Exam saved successfully!'); else alert('Failed to save exam.');
+      if (res.ok) {
+        alert('Exam saved successfully!');
+        setIsSessionActive(false); // Close session on successful save
+      } else {
+        alert('Failed to save exam.');
+      }
     } catch (err) { console.error(err); alert('Error saving exam.'); }
   };
 
-  /* ── Step indicator ── */
-  const steps = ['Configuration', 'Generate & Edit'];
   const neoCard = { background: '#EEF2F7', border: 'none', borderRadius: '16px', boxShadow: '6px 6px 14px rgba(163,177,198,0.65), -6px -6px 14px rgba(255,255,255,0.90)' };
 
   return (
-    <div style={{ padding: '28px', maxWidth: '960px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '28px' }}>
+    <>
       <style>{STYLES}</style>
 
-      {/* ── PAGE HEADER ── */}
-      <div className="stagger-primary">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '8px' }}>
-          <div style={{
-            width: 40, height: 40, borderRadius: '10px',
-            background: 'linear-gradient(135deg, #3B82F6, #8B5CF6)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            boxShadow: '0 0 16px rgba(59,130,246,0.30)',
-          }}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
-            </svg>
-          </div>
-          <h1 style={{ fontFamily: "'Space Grotesk', sans-serif", fontSize: '26px', fontWeight: 700, color: '#2D3748', margin: 0 }}>
-            Exam Generation Wizard
-          </h1>
-        </div>
-        <p style={{ fontSize: '14px', color: '#718096', fontFamily: "'Inter', sans-serif", marginLeft: '52px' }}>
-          Configure your exam parameters and generate AI-powered questions.
-        </p>
-      </div>
-
-      {/* ── STEP INDICATOR ── */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0' }}>
-        {steps.map((label, i) => {
-          const n = i + 1;
-          const isActive = step === n;
-          const isDone = step > n;
-          const accentColor = isActive || isDone ? '#3B82F6' : '#A0AEC0';
-          return (
-            <React.Fragment key={n}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <div style={{
-                  width: 32, height: 32, borderRadius: '50%',
-                  background: isDone ? '#3B82F6' : isActive ? 'rgba(59,130,246,0.15)' : 'rgba(74,85,104,0.15)',
-                  border: `2px solid ${accentColor}`,
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  transition: 'all 0.2s ease',
-                  boxShadow: isActive ? '0 0 12px rgba(59,130,246,0.30)' : 'none',
-                }}>
-                  {isDone ? (
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5"><polyline points="20 6 9 17 4 12"/></svg>
-                  ) : (
-                    <span style={{ fontSize: '13px', fontWeight: 700, color: accentColor, fontFamily: "'JetBrains Mono', monospace" }}>{n}</span>
-                  )}
-                </div>
-                <span style={{ fontSize: '13px', fontWeight: isActive ? 600 : 400, color: isActive ? '#2D3748' : '#718096', fontFamily: "'Inter', sans-serif", whiteSpace: 'nowrap' }}>
-                  {label}
-                </span>
-              </div>
-              {i < steps.length - 1 && (
-                <div style={{ flex: 1, height: '1px', background: step > n ? '#3B82F6' : 'rgba(99,179,237,0.12)', margin: '0 16px', transition: 'background 0.3s ease' }}/>
-              )}
-            </React.Fragment>
-          );
-        })}
-      </div>
-
       {/* ══════════════════════════════════════════
-          STEP 1 — CONFIGURATION
+          CONFIGURATION VIEW (Standard Page)
          ══════════════════════════════════════════ */}
-      {step === 1 && (
-        <div className="stagger-secondary" style={{ ...neoCard, padding: '32px' }}>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '22px' }}>
-
-            {/* Subject + autocomplete */}
-            <div ref={wrapperRef} style={{ position: 'relative' }}>
-              <Field label="Subject Name / Code">
-                <input
-                  type="text" name="subject" value={config.subject}
-                  onChange={handleSubjectChange}
-                  onFocus={() => { if (config.subject.trim() && filteredCourses.length > 0) setShowDropdown(true); }}
-                  placeholder="e.g. CS8492 Database Management Systems"
-                  style={inputStyle}
-                  onFocus2={e => { e.currentTarget.style.borderColor = '#3B82F6'; e.currentTarget.style.boxShadow = '0 0 0 3px rgba(59,130,246,0.12)'; }}
-                  onBlur={e => { e.currentTarget.style.borderColor = 'rgba(163,177,198,0.40)'; e.currentTarget.style.boxShadow = 'none'; }}
-                />
-              </Field>
-              {showDropdown && filteredCourses.length > 0 && (
-                <ul style={{
-                  position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 50,
-                  background: '#EEF2F7', border: '1px solid rgba(99,179,237,0.18)',
-                  borderRadius: '10px', marginTop: '6px', padding: '6px 0',
-                  listStyle: 'none', maxHeight: '220px', overflowY: 'auto',
-                  boxShadow: '8px 8px 20px rgba(163,177,198,0.65), -8px -8px 20px rgba(255,255,255,0.90)',
-                }}>
-                  {filteredCourses.map((c, i) => (
-                    <li key={i}
-                      onClick={() => handleSelectCourse(c)}
-                      style={{ padding: '10px 16px', cursor: 'pointer', borderBottom: i < filteredCourses.length-1 ? '1px solid rgba(163,177,198,0.20)' : 'none', transition: 'background 0.12s ease', fontFamily: "'Inter', sans-serif", fontSize: '13px', color: '#2D3748' }}
-                      onMouseEnter={e => e.currentTarget.style.background = 'rgba(59,130,246,0.08)'}
-                      onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
-                    >
-                      <span style={{ fontWeight: 600, color: '#3B82F6', fontFamily: "'JetBrains Mono', monospace", marginRight: 8 }}>{c.courseId}</span>
-                      {c.courseName}
-                    </li>
-                  ))}
-                </ul>
-              )}
+      {!isSessionActive && (
+        <div style={{ padding: '28px', maxWidth: '960px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '28px' }}>
+          <div className="stagger-primary">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '8px' }}>
+              <div style={{
+                width: 40, height: 40, borderRadius: '10px',
+                background: 'linear-gradient(135deg, #3B82F6, #8B5CF6)',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                boxShadow: '0 0 16px rgba(59,130,246,0.30)',
+              }}>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+                </svg>
+              </div>
+              <h1 style={{ fontFamily: "'Space Grotesk', sans-serif", fontSize: '26px', fontWeight: 700, color: '#2D3748', margin: 0 }}>
+                Exam Generation Wizard
+              </h1>
             </div>
+            <p style={{ fontSize: '14px', color: '#718096', fontFamily: "'Inter', sans-serif", marginLeft: '52px' }}>
+              Configure your exam parameters and start a generation session.
+            </p>
+          </div>
 
-            {/* Exam type + pattern */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
-              <Field label="Exam Type">
-                <select name="examType" value={config.examType} onChange={handleConfigChange} style={selectStyle}>
-                  <option value="CAT-1">CAT-1</option>
-                  <option value="CAT-2">CAT-2</option>
-                  <option value="END_SEM">End Semester</option>
-                </select>
-              </Field>
-              <Field label="Blueprint Pattern">
-                <select name="pattern" value={config.pattern} onChange={handleConfigChange} style={selectStyle}>
-                  <option value="1">Pattern 1 — Part B: 16 marks</option>
-                  <option value="2">Pattern 2 — Part B: 13 + Part C: 15</option>
-                </select>
-              </Field>
-            </div>
-
-            {/* Department + Year/Sem */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
-              <div ref={deptWrapperRef} style={{ position: 'relative' }}>
-                <Field label="Department">
-                  <div onClick={() => setShowDeptDropdown(!showDeptDropdown)} style={{
-                    ...inputStyle, cursor: 'pointer', minHeight: '44px',
-                    display: 'flex', alignItems: 'center',
-                    color: config.department ? '#2D3748' : '#A0AEC0',
+          <div className="stagger-secondary" style={{ ...neoCard, padding: '32px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '22px' }}>
+              
+              <div ref={wrapperRef} style={{ position: 'relative' }}>
+                <Field label="Subject Name / Code">
+                  <input
+                    type="text" name="subject" value={config.subject}
+                    onChange={handleSubjectChange}
+                    onFocus={() => { if (config.subject.trim() && filteredCourses.length > 0) setShowDropdown(true); }}
+                    placeholder="e.g. CS8492 Database Management Systems"
+                    style={inputStyle}
+                  />
+                </Field>
+                {showDropdown && filteredCourses.length > 0 && (
+                  <ul style={{
+                    position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 50,
+                    background: '#EEF2F7', border: '1px solid rgba(99,179,237,0.18)',
+                    borderRadius: '10px', marginTop: '6px', padding: '6px 0',
+                    listStyle: 'none', maxHeight: '220px', overflowY: 'auto',
+                    boxShadow: '8px 8px 20px rgba(163,177,198,0.65), -8px -8px 20px rgba(255,255,255,0.90)',
                   }}>
-                    {config.department || 'Select departments…'}
-                  </div>
-                  {showDeptDropdown && (
-                    <div style={{
-                      position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 50,
-                      background: '#EEF2F7', border: '1px solid rgba(99,179,237,0.18)',
-                      borderRadius: '10px', marginTop: '6px', padding: '6px 0',
-                      maxHeight: '200px', overflowY: 'auto',
-                      boxShadow: '8px 8px 20px rgba(163,177,198,0.65), -8px -8px 20px rgba(255,255,255,0.90)',
-                    }}>
-                      <label style={{ display: 'flex', alignItems: 'center', padding: '10px 16px', cursor: 'pointer', fontFamily: "'Inter', sans-serif", fontSize: '13px', color: '#2D3748', gap: '10px', borderBottom: '1px solid rgba(163,177,198,0.20)' }}>
-                        <input type="checkbox" checked={isDeptSelected('Common to All')} onChange={() => handleDeptToggle('Common to All')} style={{ accentColor: '#3B82F6' }}/>
-                        <strong>Common to All</strong>
-                      </label>
-                      {departments.map(d => {
-                        const sn = getShortName(d.departmentName);
-                        return (
-                          <label key={d.departmentCode} style={{ display: 'flex', alignItems: 'center', padding: '10px 16px', cursor: 'pointer', fontFamily: "'Inter', sans-serif", fontSize: '13px', color: '#2D3748', gap: '10px', borderBottom: '1px solid rgba(163,177,198,0.20)' }}
-                            onMouseEnter={e => e.currentTarget.style.background = 'rgba(59,130,246,0.06)'}
-                            onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
-                          >
-                            <input type="checkbox" checked={isDeptSelected(sn)} onChange={() => handleDeptToggle(d)} style={{ accentColor: '#3B82F6' }}/>
-                            {d.departmentName} <span style={{ color: '#3B82F6', fontFamily: "'JetBrains Mono', monospace", fontSize: '11px' }}>({sn})</span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  )}
+                    {filteredCourses.map((c, i) => (
+                      <li key={i}
+                        onClick={() => handleSelectCourse(c)}
+                        style={{ padding: '10px 16px', cursor: 'pointer', borderBottom: i < filteredCourses.length-1 ? '1px solid rgba(163,177,198,0.20)' : 'none', fontFamily: "'Inter', sans-serif", fontSize: '13px', color: '#2D3748' }}
+                      >
+                        <span style={{ fontWeight: 600, color: '#3B82F6', fontFamily: "'JetBrains Mono', monospace", marginRight: 8 }}>{c.courseId}</span>
+                        {c.courseName}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+                <Field label="Exam Type">
+                  <select name="examType" value={config.examType} onChange={handleConfigChange} style={selectStyle}>
+                    <option value="CAT-1">CAT-1</option>
+                    <option value="CAT-2">CAT-2</option>
+                    <option value="END_SEM">End Semester</option>
+                  </select>
+                </Field>
+                <Field label="Blueprint Pattern">
+                  <select name="pattern" value={config.pattern} onChange={handleConfigChange} style={selectStyle}>
+                    <option value="1">Pattern 1 — Part B: 16 marks</option>
+                    <option value="2">Pattern 2 — Part B: 13 + Part C: 15</option>
+                  </select>
                 </Field>
               </div>
 
-              <Field label="Year / Sem">
-                <input type="text" name="yearSem" value={config.yearSem} onChange={handleConfigChange} placeholder="e.g. II / III" style={inputStyle}
-                  onFocus={e => { e.currentTarget.style.borderColor = '#3B82F6'; e.currentTarget.style.boxShadow = '0 0 0 3px rgba(59,130,246,0.12)'; }}
-                  onBlur={e => { e.currentTarget.style.borderColor = 'rgba(163,177,198,0.40)'; e.currentTarget.style.boxShadow = 'none'; }}
-                />
-              </Field>
-            </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+                <div ref={deptWrapperRef} style={{ position: 'relative' }}>
+                  <Field label="Department">
+                    <div onClick={() => setShowDeptDropdown(!showDeptDropdown)} style={{
+                      ...inputStyle, cursor: 'pointer', minHeight: '44px', display: 'flex', alignItems: 'center', color: config.department ? '#2D3748' : '#A0AEC0'
+                    }}>
+                      {config.department || 'Select departments…'}
+                    </div>
+                    {showDeptDropdown && (
+                      <div style={{
+                        position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 50,
+                        background: '#EEF2F7', border: '1px solid rgba(99,179,237,0.18)',
+                        borderRadius: '10px', marginTop: '6px', padding: '6px 0',
+                        maxHeight: '200px', overflowY: 'auto',
+                        boxShadow: '8px 8px 20px rgba(163,177,198,0.65), -8px -8px 20px rgba(255,255,255,0.90)',
+                      }}>
+                        <label style={{ display: 'flex', alignItems: 'center', padding: '10px 16px', cursor: 'pointer', fontFamily: "'Inter', sans-serif", fontSize: '13px', color: '#2D3748', gap: '10px', borderBottom: '1px solid rgba(163,177,198,0.20)' }}>
+                          <input type="checkbox" checked={isDeptSelected('Common to All')} onChange={() => handleDeptToggle('Common to All')} style={{ accentColor: '#3B82F6' }}/>
+                          <strong>Common to All</strong>
+                        </label>
+                        {departments.map(d => {
+                          const sn = getShortName(d.departmentName);
+                          return (
+                            <label key={d.departmentCode} style={{ display: 'flex', alignItems: 'center', padding: '10px 16px', cursor: 'pointer', fontFamily: "'Inter', sans-serif", fontSize: '13px', color: '#2D3748', gap: '10px', borderBottom: '1px solid rgba(163,177,198,0.20)' }}>
+                              <input type="checkbox" checked={isDeptSelected(sn)} onChange={() => handleDeptToggle(d)} style={{ accentColor: '#3B82F6' }}/>
+                              {d.departmentName} <span style={{ color: '#3B82F6', fontFamily: "'JetBrains Mono', monospace", fontSize: '11px' }}>({sn})</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </Field>
+                </div>
 
-            {/* Date + Max Marks + Duration */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '16px' }}>
-              <Field label="Date">
-                <input type="date" name="date" value={config.date} onChange={handleConfigChange} style={{ ...inputStyle, colorScheme: 'dark' }}
-                  onFocus={e => { e.currentTarget.style.borderColor = '#3B82F6'; e.currentTarget.style.boxShadow = '0 0 0 3px rgba(59,130,246,0.12)'; }}
-                  onBlur={e => { e.currentTarget.style.borderColor = 'rgba(163,177,198,0.40)'; e.currentTarget.style.boxShadow = 'none'; }}
-                />
-              </Field>
-              <Field label="Max Marks">
-                <input type="text" name="maxMarks" value={config.maxMarks} onChange={handleConfigChange} style={inputStyle}
-                  onFocus={e => { e.currentTarget.style.borderColor = '#3B82F6'; e.currentTarget.style.boxShadow = '0 0 0 3px rgba(59,130,246,0.12)'; }}
-                  onBlur={e => { e.currentTarget.style.borderColor = 'rgba(163,177,198,0.40)'; e.currentTarget.style.boxShadow = 'none'; }}
-                />
-              </Field>
-              <Field label="Duration">
-                <input type="text" name="duration" value={config.duration} onChange={handleConfigChange} style={inputStyle}
-                  onFocus={e => { e.currentTarget.style.borderColor = '#3B82F6'; e.currentTarget.style.boxShadow = '0 0 0 3px rgba(59,130,246,0.12)'; }}
-                  onBlur={e => { e.currentTarget.style.borderColor = 'rgba(163,177,198,0.40)'; e.currentTarget.style.boxShadow = 'none'; }}
-                />
-              </Field>
-            </div>
+                <Field label="Year / Sem">
+                  <input type="text" name="yearSem" value={config.yearSem} onChange={handleConfigChange} placeholder="e.g. II / III" style={inputStyle} />
+                </Field>
+              </div>
 
-            {/* CTA */}
-            <button
-              id="btn-proceed-to-generation"
-              onClick={() => { setStep(2); updateEditorContent('', '', ''); }}
-              style={{
-                alignSelf: 'flex-start', marginTop: '8px',
-                background: 'linear-gradient(135deg, #3B82F6, #8B5CF6)',
-                color: '#fff', border: 'none', borderRadius: '10px',
-                padding: '12px 28px', fontSize: '14px', fontWeight: 600,
-                cursor: 'pointer', fontFamily: "'Inter', sans-serif",
-                display: 'flex', alignItems: 'center', gap: '8px',
-                transition: 'all 0.18s ease',
-                boxShadow: '0 0 20px rgba(59,130,246,0.25)',
-              }}
-              onMouseEnter={e => e.currentTarget.style.boxShadow = '0 0 36px rgba(59,130,246,0.45)'}
-              onMouseLeave={e => e.currentTarget.style.boxShadow = '0 0 20px rgba(59,130,246,0.25)'}
-            >
-              Proceed to Generation
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
-            </button>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '16px' }}>
+                <Field label="Date">
+                  <input type="date" name="date" value={config.date} onChange={handleConfigChange} style={{ ...inputStyle, colorScheme: 'dark' }} />
+                </Field>
+                <Field label="Max Marks">
+                  <input type="text" name="maxMarks" value={config.maxMarks} onChange={handleConfigChange} style={inputStyle} />
+                </Field>
+                <Field label="Duration">
+                  <input type="text" name="duration" value={config.duration} onChange={handleConfigChange} style={inputStyle} />
+                </Field>
+              </div>
+
+              <button
+                id="btn-proceed-to-generation"
+                onClick={() => { setIsSessionActive(true); updateEditorContent('', '', ''); }}
+                style={{
+                  alignSelf: 'flex-start', marginTop: '8px',
+                  background: 'linear-gradient(135deg, #3B82F6, #8B5CF6)',
+                  color: '#fff', border: 'none', borderRadius: '10px',
+                  padding: '12px 28px', fontSize: '14px', fontWeight: 600,
+                  cursor: 'pointer', fontFamily: "'Inter', sans-serif",
+                  display: 'flex', alignItems: 'center', gap: '8px',
+                  transition: 'all 0.18s ease',
+                  boxShadow: '0 0 20px rgba(59,130,246,0.25)',
+                }}
+              >
+                Start Session
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+              </button>
+            </div>
           </div>
         </div>
       )}
 
       {/* ══════════════════════════════════════════
-          STEP 2 — GENERATE & EDIT
+          FULLSCREEN SESSION VIEW
          ══════════════════════════════════════════ */}
-      {step === 2 && (
-        <div className="stagger-secondary" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-
-          {/* Action bar */}
-          <div style={{ ...neoCard, padding: '16px 24px', display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-
-            {/* Back */}
-            <button onClick={() => setStep(1)} style={{
-              background: 'transparent', border: '1px solid rgba(163,177,198,0.40)',
-              color: '#718096', borderRadius: '8px', padding: '9px 16px',
-              fontSize: '13px', fontWeight: 500, cursor: 'pointer',
-              fontFamily: "'Inter', sans-serif", display: 'flex', alignItems: 'center', gap: '6px',
-              transition: 'all 0.18s ease',
-            }}
-            onMouseEnter={e => { e.currentTarget.style.borderColor = '#718096'; e.currentTarget.style.color = '#2D3748'; }}
-            onMouseLeave={e => { e.currentTarget.style.borderColor = 'rgba(163,177,198,0.40)'; e.currentTarget.style.color = '#718096'; }}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
-              Back
+      {isSessionActive && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 1000, background: '#E8EDF3', display: 'flex', flexDirection: 'column' }}>
+          {/* Header */}
+          <header style={{ height: '60px', background: '#EEF2F7', borderBottom: '1px solid rgba(163,177,198,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 24px', boxShadow: '0 4px 12px rgba(163,177,198,0.2)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              <div style={{
+                width: 32, height: 32, borderRadius: '8px',
+                background: 'linear-gradient(135deg, #3B82F6, #8B5CF6)',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+              }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+                </svg>
+              </div>
+              <h2 style={{ margin: 0, fontFamily: "'Space Grotesk', sans-serif", fontSize: '18px', color: '#2D3748' }}>Exam Generation Session — {config.subject || 'Untitled'}</h2>
+            </div>
+            <button 
+              onClick={() => {
+                if(window.confirm('Are you sure you want to exit? Unsaved progress will be lost.')) {
+                  setIsSessionActive(false);
+                }
+              }} 
+              style={{ background: 'transparent', border: '1px solid rgba(224,82,82,0.5)', color: '#E05252', borderRadius: '8px', padding: '8px 16px', cursor: 'pointer', fontWeight: 600, fontFamily: "'Inter', sans-serif" }}>
+              Exit Session
             </button>
+          </header>
 
-            <div style={{ width: '1px', height: '28px', background: 'rgba(99,179,237,0.12)' }}/>
+          {/* Split View */}
+          <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
+            
+            {/* Left: TipTap Editor */}
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', background: 'white', margin: '24px', borderRadius: '12px', boxShadow: 'var(--neo-shadow)', overflow: 'hidden' }}>
+              <MenuBar editor={editor} />
+              <div style={{ flex: 1, overflowY: 'auto', padding: '24px' }} className="tiptap-editor-container">
+                 <EditorContent editor={editor} />
+              </div>
+            </div>
 
-            {/* Generate buttons */}
-            {['A', 'B', ...(config.pattern.toString() === '2' ? ['C'] : [])].map(part => (
-              <button key={part} onClick={() => handleGeneratePart(part)} disabled={generatingPart !== null}
-                style={{
-                  background: generatingPart === part ? 'rgba(59,130,246,0.15)' : 'rgba(59,130,246,0.10)',
-                  border: `1px solid ${generatingPart === part ? 'rgba(59,130,246,0.50)' : 'rgba(59,130,246,0.25)'}`,
-                  color: '#3B82F6', borderRadius: '8px', padding: '9px 16px',
-                  fontSize: '13px', fontWeight: 600, cursor: generatingPart !== null ? 'not-allowed' : 'pointer',
-                  fontFamily: "'Inter', sans-serif", display: 'flex', alignItems: 'center', gap: '6px',
-                  transition: 'all 0.18s ease', opacity: generatingPart !== null && generatingPart !== part ? 0.5 : 1,
-                }}
-                onMouseEnter={e => { if (!generatingPart) { e.currentTarget.style.background = 'rgba(59,130,246,0.20)'; e.currentTarget.style.borderColor = 'rgba(59,130,246,0.50)'; }}}
-                onMouseLeave={e => { if (!generatingPart) { e.currentTarget.style.background = 'rgba(59,130,246,0.10)'; e.currentTarget.style.borderColor = 'rgba(59,130,246,0.25)'; }}}
-              >
-                {generatingPart === part ? (
-                  <>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ animation: 'aurora-spin 0.8s linear infinite' }}>
-                      <path d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" strokeOpacity="0.3"/><path d="M21 12a9 9 0 00-9-9"/>
-                    </svg>
-                    Part {part}…
-                  </>
-                ) : (
-                  <>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
-                    </svg>
-                    Gen Part {part}
-                  </>
-                )}
-              </button>
-            ))}
+            {/* Right: AI Controls */}
+            <div style={{ width: '320px', background: '#F4F7FB', borderLeft: '1px solid rgba(163,177,198,0.3)', padding: '24px', display: 'flex', flexDirection: 'column', gap: '16px', overflowY: 'auto', position: 'relative' }}>
+              <h3 style={{ margin: '0 0 16px', fontSize: '16px', fontFamily: "'Space Grotesk', sans-serif" }}>AI Assistant</h3>
+              
+              {generatingPart !== null && <AuroraOrb part={generatingPart} />}
 
-            <div style={{ flex: 1 }}/>
+              {['A', 'B', ...(config.pattern.toString() === '2' ? ['C'] : [])].map(part => (
+                <button 
+                  key={part} 
+                  onClick={() => handleGeneratePart(part)} 
+                  disabled={generatingPart !== null} 
+                  className="action-primary-btn" 
+                  style={{ justifyContent: 'center', width: '100%', padding: '12px', fontSize: '14px', background: 'white', color: '#3B82F6', border: '1px solid #3B82F6' }}
+                >
+                   Generate Part {part}
+                </button>
+              ))}
 
-            {/* Save */}
-            <button onClick={handleSave} disabled={generatingPart !== null}
-              style={{
-                background: generatingPart ? 'rgba(16,185,129,0.10)' : 'rgba(16,185,129,0.90)',
-                border: '1px solid transparent', color: '#fff',
-                borderRadius: '8px', padding: '9px 20px',
-                fontSize: '13px', fontWeight: 600,
-                cursor: generatingPart ? 'not-allowed' : 'pointer',
-                fontFamily: "'Inter', sans-serif", display: 'flex', alignItems: 'center', gap: '6px',
-                transition: 'all 0.18s ease', opacity: generatingPart ? 0.6 : 1,
-              }}
-              onMouseEnter={e => { if (!generatingPart) e.currentTarget.style.opacity = '0.88'; }}
-              onMouseLeave={e => e.currentTarget.style.opacity = '1'}
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <polyline points="20 6 9 17 4 12"/>
-              </svg>
-              Save Final Exam
-            </button>
-          </div>
+              <div style={{ flex: 1 }} />
 
-          {/* Editor area */}
-          <div style={{ position: 'relative', borderRadius: '14px', overflow: 'hidden', minHeight: '400px' }}>
-            {generatingPart !== null && <AuroraOrb part={generatingPart} />}
-            <Editor
-              apiKey="qqc9q8kjyuvcqlqebbogiin20lpr9el6kct9ygmfwb8dhfej"
-              onInit={(evt, editor) => editorRef.current = editor}
-              initialValue={editorContent}
-              init={{
-                height: 800, menubar: true,
-                plugins: ['advlist autolink lists link image charmap print preview anchor', 'searchreplace visualblocks code fullscreen', 'insertdatetime media table paste code help wordcount'],
-                toolbar: 'undo redo | formatselect | bold italic backcolor | alignleft aligncenter alignright alignjustify | bullist numlist outdent indent | removeformat | table | help',
-                content_style: "body { font-family: 'Times New Roman', serif; font-size: 14px; }",
-                skin: 'oxide-dark', content_css: 'dark',
-              }}
-            />
+              <div style={{ borderTop: '1px solid rgba(163,177,198,0.3)', paddingTop: '24px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                 <button onClick={() => handleSave('DRAFT')} disabled={generatingPart !== null} className="btn-secondary" style={{ width: '100%', justifyContent: 'center', padding: '12px' }}>
+                    Save as Draft
+                 </button>
+                 <button onClick={() => handleSave('COMPLETED')} disabled={generatingPart !== null} className="btn-success" style={{ width: '100%', justifyContent: 'center', padding: '12px' }}>
+                    Complete & Save
+                 </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 };
 
 export default ExamWizard;
-
