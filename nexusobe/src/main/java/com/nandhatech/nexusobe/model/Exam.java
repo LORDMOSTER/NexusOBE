@@ -16,7 +16,7 @@ public class Exam {
     private String status;
 
     @ManyToOne
-    @JoinColumn(name = "faculty_ref_id", nullable = false)
+    @JoinColumn(name = "faculty_ref_id", referencedColumnName = "id", nullable = false)
     private Faculty faculty;
 
     public Exam() {}

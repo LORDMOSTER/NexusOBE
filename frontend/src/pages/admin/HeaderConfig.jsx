@@ -57,7 +57,7 @@ const HeaderConfig = () => {
                     <h3 style={{ fontSize: '1.25rem', fontWeight: '600', marginBottom: '1.5rem', color: '#2d3748' }}>Edit Details</h3>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
                         <div>
-                            <label style={{ display: 'block', fontSize: '0.875rem', fontWeight: '500', color: '#4a5568', marginBottom: '0.5rem' }}>Institution Name</label>
+                            <label style={{ display: 'block', fontSize: '0.875rem', fontWeight: '500', color: '#A0AEC0', marginBottom: '0.5rem' }}>Institution Name</label>
                             <input 
                                 type="text"
                                 name="institutionName"
@@ -69,7 +69,7 @@ const HeaderConfig = () => {
                             />
                         </div>
                         <div>
-                            <label style={{ display: 'block', fontSize: '0.875rem', fontWeight: '500', color: '#4a5568', marginBottom: '0.5rem' }}>Affiliation Text</label>
+                            <label style={{ display: 'block', fontSize: '0.875rem', fontWeight: '500', color: '#A0AEC0', marginBottom: '0.5rem' }}>Affiliation Text</label>
                             <input 
                                 type="text"
                                 name="affiliationText"
@@ -81,7 +81,7 @@ const HeaderConfig = () => {
                             />
                         </div>
                         <div>
-                            <label style={{ display: 'block', fontSize: '0.875rem', fontWeight: '500', color: '#4a5568', marginBottom: '0.5rem' }}>Logo URL</label>
+                            <label style={{ display: 'block', fontSize: '0.875rem', fontWeight: '500', color: '#A0AEC0', marginBottom: '0.5rem' }}>Logo URL</label>
                             <input 
                                 type="text"
                                 name="logoUrl"
@@ -114,9 +114,14 @@ const HeaderConfig = () => {
                         maxWidth: '800px',
                         boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.1)'
                     }}>
-                        <div style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
-                            <h1 style={{ fontSize: '1.2rem', fontWeight: 'bold', margin: '0 0 0.25rem 0', fontFamily: 'Times New Roman, serif' }}>{settings.institutionName || 'INSTITUTION NAME'}</h1>
-                            <p style={{ fontSize: '0.9rem', margin: 0, fontFamily: 'Times New Roman, serif' }}>{settings.affiliationText || 'Affiliation Text'}</p>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '1rem', marginBottom: '1.5rem' }}>
+                            {settings.logoUrl && (
+                                <img src={settings.logoUrl} alt="Logo" style={{ width: '60px', height: '60px', objectFit: 'contain' }} />
+                            )}
+                            <div style={{ textAlign: 'center' }}>
+                                <h1 style={{ fontSize: '1.2rem', fontWeight: 'bold', margin: '0 0 0.25rem 0', fontFamily: 'Times New Roman, serif' }}>{settings.institutionName || 'INSTITUTION NAME'}</h1>
+                                <p style={{ fontSize: '0.9rem', margin: 0, fontFamily: 'Times New Roman, serif' }}>{settings.affiliationText || 'Affiliation Text'}</p>
+                            </div>
                         </div>
                         
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem', fontFamily: 'Times New Roman, serif', fontSize: '12px', fontWeight: 'bold' }}>

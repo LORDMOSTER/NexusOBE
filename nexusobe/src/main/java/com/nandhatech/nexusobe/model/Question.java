@@ -13,7 +13,7 @@ public class Question {
     private String content;
 
     @ManyToOne
-    @JoinColumn(name = "faculty_ref_id", nullable = false)
+    @JoinColumn(name = "faculty_ref_id", referencedColumnName = "id", nullable = false)
     private Faculty faculty;
 
     public Question() {}
