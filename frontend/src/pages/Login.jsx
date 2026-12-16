@@ -32,8 +32,8 @@ const AuroraLattice = () => {
       {/* Gradient defs */}
       <defs>
         <linearGradient id="lineGradLight" x1="0%" y1="0%" x2="0%" y2="100%">
-          <stop offset="0%" stopColor="#5B8DEF" stopOpacity="0.35"/>
-          <stop offset="100%" stopColor="#7C6CF8" stopOpacity="0.35"/>
+          <stop offset="0%" stopColor="#2563eb" stopOpacity="0.40"/>
+          <stop offset="100%" stopColor="#6366f1" stopOpacity="0.40"/>
         </linearGradient>
         <filter id="glowLight">
           <feGaussianBlur stdDeviation="2" result="coloredBlur"/>
@@ -58,11 +58,11 @@ const AuroraLattice = () => {
         return (
           <g key={`po${i}`}>
             <circle cx={x} cy={poY} r={active ? 8 : 5}
-              fill={active ? 'rgba(91,141,239,0.18)' : 'none'}
-              stroke={active ? '#5B8DEF' : 'rgba(91,141,239,0.25)'}
+              fill={active ? 'rgba(37,99,235,0.15)' : 'none'}
+              stroke={active ? '#2563eb' : 'rgba(37,99,235,0.25)'}
               strokeWidth="1.5"
               filter={active ? 'url(#glowLight)' : undefined}/>
-            {active && <circle cx={x} cy={poY} r="3" fill="#5B8DEF"/>}
+            {active && <circle cx={x} cy={poY} r="3" fill="#2563eb"/>}
             <text x={x} y={poY + 20} textAnchor="middle" fill="rgba(113,128,150,0.55)" fontSize="8" fontFamily="JetBrains Mono, monospace">PO{i+1}</text>
           </g>
         );
@@ -74,11 +74,11 @@ const AuroraLattice = () => {
         return (
           <g key={`co${i}`}>
             <circle cx={x} cy={coY} r={active ? 9 : 6}
-              fill={active ? 'rgba(124,108,248,0.18)' : 'none'}
-              stroke={active ? '#7C6CF8' : 'rgba(124,108,248,0.25)'}
+              fill={active ? 'rgba(99,102,241,0.15)' : 'none'}
+              stroke={active ? '#6366f1' : 'rgba(99,102,241,0.25)'}
               strokeWidth="1.5"
               filter={active ? 'url(#glowLight)' : undefined}/>
-            {active && <circle cx={x} cy={coY} r="3.5" fill="#7C6CF8"/>}
+            {active && <circle cx={x} cy={coY} r="3.5" fill="#6366f1"/>}
             <text x={x} y={coY - 18} textAnchor="middle" fill="rgba(113,128,150,0.55)" fontSize="8" fontFamily="JetBrains Mono, monospace">CO{i+1}</text>
           </g>
         );
@@ -119,29 +119,28 @@ const Login = ({ onLogin, onNavigateToSignUp }) => {
     }
   };
 
-  /* Neumorphic input style (inset) */
+  /* Design System v2.0 input style */
   const neoInput = {
     width: '100%',
-    padding: '13px 16px',
-    fontSize: '15px',
-    fontFamily: "'JetBrains Mono', monospace",
-    backgroundColor: '#EEF2F7',
-    border: 'none',
-    borderRadius: '10px',
-    color: '#2D3748',
+    padding: '10px 12px',
+    fontSize: '14px',
+    fontFamily: "var(--font-body)",
+    backgroundColor: 'var(--surface-card)',
+    border: '1px solid var(--border-default)',
+    borderRadius: 'var(--radius-sm)',
+    color: 'var(--text-primary)',
     outline: 'none',
-    transition: 'all 0.20s ease',
-    boxShadow: 'inset 3px 3px 8px rgba(163,177,198,0.60), inset -3px -3px 8px rgba(255,255,255,0.85)',
-    letterSpacing: '0.03em',
+    transition: 'border-color 150ms ease, box-shadow 150ms ease',
+    letterSpacing: '0',
   };
 
   return (
-    <div style={{ display: 'flex', height: '100vh', width: '100%', overflow: 'hidden', background: '#E8EDF3' }}>
+    <div style={{ display: 'flex', height: '100vh', width: '100%', overflow: 'hidden', background: 'var(--surface)' }}>
 
       {/* ── LEFT PANEL — illustrated, neomorphic ── */}
       <div style={{
         width: '46%', flexShrink: 0,
-        background: '#E8EDF3',
+        background: 'var(--neutral-900)',
         display: 'flex', flexDirection: 'column',
         alignItems: 'center', justifyContent: 'center',
         padding: '56px 48px', position: 'relative', overflow: 'hidden',
@@ -150,14 +149,14 @@ const Login = ({ onLogin, onNavigateToSignUp }) => {
         <div style={{
           position: 'absolute', width: '500px', height: '500px',
           borderRadius: '50%',
-          background: 'radial-gradient(circle, rgba(91,141,239,0.08) 0%, transparent 70%)',
+          background: 'radial-gradient(circle, rgba(37,99,235,0.12) 0%, transparent 70%)',
           top: '-100px', left: '-100px',
           animation: 'aurora-pulse 4s ease-in-out infinite',
         }}/>
         <div style={{
           position: 'absolute', width: '400px', height: '400px',
           borderRadius: '50%',
-          background: 'radial-gradient(circle, rgba(124,108,248,0.06) 0%, transparent 70%)',
+          background: 'radial-gradient(circle, rgba(99,102,241,0.08) 0%, transparent 70%)',
           bottom: '-80px', right: '-80px',
           animation: 'aurora-pulse 5s ease-in-out infinite 1.5s',
         }}/>
@@ -165,35 +164,34 @@ const Login = ({ onLogin, onNavigateToSignUp }) => {
         {/* Logo mark — big, centered, neumorphic raised */}
         <div style={{ textAlign: 'center', position: 'relative', zIndex: 1 }}>
           <div style={{
-            width: 100, height: 100, borderRadius: '26px',
-            background: '#EEF2F7',
+            width: 100, height: 100, borderRadius: 'var(--radius-xl)',
+            background: 'var(--primary-600)',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             margin: '0 auto 28px',
-            boxShadow: '10px 10px 24px rgba(163,177,198,0.65), -10px -10px 24px rgba(255,255,255,0.92)',
+            boxShadow: '0 8px 24px rgba(37,99,235,0.40)',
           }}>
             <span style={{
-              fontSize: '46px', fontWeight: 700, fontFamily: "'Space Grotesk', sans-serif",
-              background: 'linear-gradient(135deg, #5B8DEF, #7C6CF8)',
-              WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent',
+              fontSize: '46px', fontWeight: 700, fontFamily: "var(--font-headline)",
+              color: '#ffffff',
             }}>N</span>
           </div>
           <h1 style={{
             fontSize: '72px', fontWeight: 700,
-            fontFamily: "'Space Grotesk', sans-serif",
-            color: '#2D3748', lineHeight: 1.05,
+            fontFamily: "var(--font-headline)",
+            color: 'var(--neutral-0)', lineHeight: 1.05,
             letterSpacing: '-3px', margin: '0 0 32px',
           }}>
             Nexus OBE
           </h1>
 
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px' }}>
-            <span style={{ fontSize: '20px', color: '#718096', fontFamily: "'Inter', sans-serif", fontWeight: 400 }}>
+            <span style={{ fontSize: '20px', color: 'var(--neutral-400)', fontFamily: "var(--font-body)", fontWeight: 400 }}>
               Outcome-Based Education made
             </span>
             <StrokeText
               text="Intelligent"
-              strokeColor="#5B8DEF"
-              fillColor="#2D3748"
+              strokeColor="var(--primary-600)"
+              fillColor="var(--neutral-0)"
               strokeWidth={1.2}
               drawDuration={1.6}
               fillDelay={0.2}
@@ -213,16 +211,16 @@ const Login = ({ onLogin, onNavigateToSignUp }) => {
       {/* ── RIGHT PANEL — form ── */}
       <div style={{
         flex: 1,
-        background: '#EEF2F7',
+        background: 'var(--surface-card)',
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         position: 'relative', overflowY: 'auto', overflowX: 'hidden',
         padding: '48px 56px',
-        boxShadow: '-6px 0 20px rgba(163,177,198,0.35)',
+        borderLeft: '1px solid var(--border-subtle)',
       }}>
         {/* Subtle background glow */}
         <div style={{
           position: 'absolute', inset: 0, zIndex: 0,
-          background: 'radial-gradient(ellipse at 70% 30%, rgba(91,141,239,0.04) 0%, transparent 60%)',
+          background: 'radial-gradient(ellipse at 70% 30%, rgba(37,99,235,0.04) 0%, transparent 60%)',
           pointerEvents: 'none',
         }}/>
 
@@ -234,13 +232,13 @@ const Login = ({ onLogin, onNavigateToSignUp }) => {
           {/* Form header */}
           <div style={{ marginBottom: '36px' }}>
             <h2 style={{
-              fontFamily: "'Space Grotesk', sans-serif",
+              fontFamily: "var(--font-headline)",
               fontSize: '28px', fontWeight: 700,
-              color: '#2D3748', marginBottom: '8px', lineHeight: 1.25,
+              color: 'var(--text-primary)', marginBottom: '8px', lineHeight: 1.25,
             }}>
               Welcome back
             </h2>
-            <p style={{ fontFamily: "'Inter', sans-serif", fontSize: '14px', color: '#718096' }}>
+            <p style={{ fontFamily: "var(--font-body)", fontSize: '14px', color: 'var(--text-muted)' }}>
               Sign in to your Nexus OBE account
             </p>
           </div>
@@ -251,13 +249,12 @@ const Login = ({ onLogin, onNavigateToSignUp }) => {
             {/* Error message */}
             {error && (
               <div style={{
-                background: 'rgba(224,82,82,0.08)',
-                border: '1px solid rgba(224,82,82,0.20)',
-                borderRadius: '10px', padding: '12px 16px',
-                color: '#E05252', fontSize: '13px',
-                fontFamily: "'Inter', sans-serif",
+                background: 'var(--error-surface)',
+                border: '1px solid var(--error-border)',
+                borderRadius: 'var(--radius-sm)', padding: '10px 14px',
+                color: 'var(--error-text)', fontSize: '13px',
+                fontFamily: "var(--font-body)",
                 display: 'flex', alignItems: 'center', gap: '8px',
-                boxShadow: 'inset 2px 2px 6px rgba(163,177,198,0.30), inset -2px -2px 6px rgba(255,255,255,0.60)',
               }}>
                 <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
                 {error}
@@ -266,7 +263,7 @@ const Login = ({ onLogin, onNavigateToSignUp }) => {
 
             {/* Faculty ID field */}
             <div>
-              <label style={{ display: 'block', fontSize: '13px', fontWeight: 500, color: '#718096', marginBottom: '8px', fontFamily: "'Inter', sans-serif" }}>
+              <label style={{ display: 'block', fontSize: '13px', fontWeight: 500, color: 'var(--text-secondary)', marginBottom: '6px', fontFamily: "var(--font-body)" }}>
                 Faculty ID
               </label>
               <input
@@ -278,14 +275,14 @@ const Login = ({ onLogin, onNavigateToSignUp }) => {
                 required
                 autoComplete="username"
                 style={neoInput}
-                onFocus={e => { e.currentTarget.style.boxShadow = 'inset 4px 4px 10px rgba(163,177,198,0.65), inset -4px -4px 10px rgba(255,255,255,0.90), 0 0 0 2px rgba(91,141,239,0.25)'; }}
-                onBlur={e => { e.currentTarget.style.boxShadow = 'inset 3px 3px 8px rgba(163,177,198,0.60), inset -3px -3px 8px rgba(255,255,255,0.85)'; }}
+                onFocus={e => { e.currentTarget.style.borderColor = 'var(--border-focus)'; e.currentTarget.style.boxShadow = 'var(--focus-ring)'; }}
+                onBlur={e => { e.currentTarget.style.borderColor = 'var(--border-default)'; e.currentTarget.style.boxShadow = 'none'; }}
               />
             </div>
 
             {/* Password field */}
             <div>
-              <label style={{ display: 'block', fontSize: '13px', fontWeight: 500, color: '#718096', marginBottom: '8px', fontFamily: "'Inter', sans-serif" }}>
+              <label style={{ display: 'block', fontSize: '13px', fontWeight: 500, color: 'var(--text-secondary)', marginBottom: '6px', fontFamily: "var(--font-body)" }}>
                 Password
               </label>
               <div style={{ position: 'relative' }}>
@@ -297,23 +294,23 @@ const Login = ({ onLogin, onNavigateToSignUp }) => {
                   onChange={e => setPassword(e.target.value)}
                   required
                   autoComplete="current-password"
-                  style={{ ...neoInput, paddingRight: '48px', fontFamily: "'Inter', sans-serif" }}
-                  onFocus={e => { e.currentTarget.style.boxShadow = 'inset 4px 4px 10px rgba(163,177,198,0.65), inset -4px -4px 10px rgba(255,255,255,0.90), 0 0 0 2px rgba(91,141,239,0.25)'; }}
-                  onBlur={e => { e.currentTarget.style.boxShadow = 'inset 3px 3px 8px rgba(163,177,198,0.60), inset -3px -3px 8px rgba(255,255,255,0.85)'; }}
+                  style={{ ...neoInput, paddingRight: '44px' }}
+                  onFocus={e => { e.currentTarget.style.borderColor = 'var(--border-focus)'; e.currentTarget.style.boxShadow = 'var(--focus-ring)'; }}
+                  onBlur={e => { e.currentTarget.style.borderColor = 'var(--border-default)'; e.currentTarget.style.boxShadow = 'none'; }}
                 />
                 <button
                   type="button"
                   id="btn-toggle-password"
                   onClick={() => setShowPassword(!showPassword)}
                   style={{
-                    position: 'absolute', right: '14px', top: '50%',
+                    position: 'absolute', right: '12px', top: '50%',
                     transform: 'translateY(-50%)', cursor: 'pointer',
                     background: 'none', border: 'none',
-                    color: '#A0AEC0', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    color: 'var(--neutral-400)', display: 'flex', alignItems: 'center', justifyContent: 'center',
                     transition: 'color 0.15s ease',
                   }}
-                  onMouseEnter={e => e.currentTarget.style.color = '#718096'}
-                  onMouseLeave={e => e.currentTarget.style.color = '#A0AEC0'}
+                  onMouseEnter={e => e.currentTarget.style.color = 'var(--neutral-500)'}
+                  onMouseLeave={e => e.currentTarget.style.color = 'var(--neutral-400)'}
                 >
                   {showPassword ? <EyeOffIcon /> : <EyeIcon />}
                 </button>
@@ -326,22 +323,23 @@ const Login = ({ onLogin, onNavigateToSignUp }) => {
               type="submit"
               disabled={loading}
               style={{
-                width: '100%', padding: '14px 0', marginTop: '8px',
-                fontSize: '15px', fontWeight: 600,
+                width: '100%', padding: '12px 0', marginTop: '8px',
+                fontSize: '14px', fontWeight: 600,
                 color: '#fff',
-                background: 'linear-gradient(135deg, #5B8DEF, #7C6CF8)',
-                border: 'none', borderRadius: '12px',
+                background: loading ? 'var(--neutral-400)' : 'var(--primary-600)',
+                border: '1px solid var(--primary-700)',
+                borderRadius: 'var(--radius-sm)',
                 cursor: loading ? 'not-allowed' : 'pointer',
-                transition: 'all 0.20s ease',
+                transition: 'background 150ms ease, transform 100ms ease',
                 opacity: loading ? 0.7 : 1,
-                boxShadow: '6px 6px 14px rgba(91,141,239,0.35), -3px -3px 10px rgba(255,255,255,0.60)',
-                fontFamily: "'Inter', sans-serif",
+                boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
+                fontFamily: "var(--font-body)",
                 letterSpacing: '0.01em',
               }}
-              onMouseEnter={e => { if (!loading) e.currentTarget.style.boxShadow = '8px 8px 20px rgba(91,141,239,0.45), -4px -4px 12px rgba(255,255,255,0.70)'; }}
-              onMouseLeave={e => e.currentTarget.style.boxShadow = '6px 6px 14px rgba(91,141,239,0.35), -3px -3px 10px rgba(255,255,255,0.60)'}
-              onMouseDown={e => { if (!loading) e.currentTarget.style.boxShadow = 'inset 4px 4px 10px rgba(91,141,239,0.35), inset -2px -2px 8px rgba(255,255,255,0.40)'; }}
-              onMouseUp={e => e.currentTarget.style.boxShadow = '6px 6px 14px rgba(91,141,239,0.35), -3px -3px 10px rgba(255,255,255,0.60)'}
+              onMouseEnter={e => { if (!loading) e.currentTarget.style.background = 'var(--primary-700)'; }}
+              onMouseLeave={e => { if (!loading) e.currentTarget.style.background = 'var(--primary-600)'; }}
+              onMouseDown={e => { if (!loading) e.currentTarget.style.transform = 'translateY(1px)'; }}
+              onMouseUp={e => e.currentTarget.style.transform = 'translateY(0)'}
             >
               {loading ? (
                 <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
@@ -354,21 +352,21 @@ const Login = ({ onLogin, onNavigateToSignUp }) => {
             </button>
 
             {/* Register link */}
-            <div style={{ textAlign: 'center', fontFamily: "'Inter', sans-serif", fontSize: '13px', color: '#718096' }}>
+            <div style={{ textAlign: 'center', fontFamily: "var(--font-body)", fontSize: '13px', color: 'var(--text-muted)' }}>
               New College?{' '}
               <button
                 type="button"
                 id="btn-register-link"
                 onClick={onNavigateToSignUp}
                 style={{
-                  background: 'none', border: 'none', color: '#5B8DEF',
+                  background: 'none', border: 'none', color: 'var(--primary-600)',
                   fontWeight: 600, cursor: 'pointer', padding: 0,
                   fontFamily: 'inherit', fontSize: 'inherit',
                   textDecoration: 'underline', textUnderlineOffset: '3px',
-                  transition: 'color 0.2s ease',
+                  transition: 'color 0.15s ease',
                 }}
-                onMouseEnter={e => e.currentTarget.style.color = '#7C6CF8'}
-                onMouseLeave={e => e.currentTarget.style.color = '#5B8DEF'}
+                onMouseEnter={e => e.currentTarget.style.color = 'var(--primary-700)'}
+                onMouseLeave={e => e.currentTarget.style.color = 'var(--primary-600)'}
               >
                 Register here
               </button>

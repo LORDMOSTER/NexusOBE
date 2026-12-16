@@ -1,14 +1,5 @@
 import React, { useState, useEffect } from 'react';
 
-const neoCard = {
-  background: '#EEF2F7',
-  border: 'none',
-  borderRadius: '16px',
-  padding: '24px',
-  boxShadow: '6px 6px 14px rgba(163,177,198,0.65), -6px -6px 14px rgba(255,255,255,0.90)',
-  transition: 'all 0.20s cubic-bezier(0.4,0,0.2,1)',
-};
-
 const FacultyDashboard = ({ onNavigate, currentUser }) => {
   const [stats, setStats] = useState({ coursesAssigned: 0, questionsContributed: 0, examsDrafted: 0 });
   const [recentExams, setRecentExams] = useState([]);
@@ -22,6 +13,11 @@ const FacultyDashboard = ({ onNavigate, currentUser }) => {
         .then(data => setStats(data))
         .catch(err => console.error('Failed to fetch faculty stats:', err))
         .finally(() => setStatsLoading(false));
+
+      fetch(`http://localhost:8080/api/exams/teacher/${currentUser.id}`)
+        .then(res => res.ok ? res.json() : [])
+        .then(data => setRecentExams(Array.isArray(data) ? data : []))
+        .catch(err => console.error('Failed to fetch recent exams:', err));
     } else {
       setStatsLoading(false);
     }
@@ -30,204 +26,221 @@ const FacultyDashboard = ({ onNavigate, currentUser }) => {
   const fmtDate = d => d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
 
   return (
-    <div style={{ padding: '28px', width: '100%', display: 'flex', flexDirection: 'column', gap: '28px' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px', maxWidth: '1280px', margin: '0 auto', width: '100%' }}>
 
-      {/* Page heading */}
-      <div className="stagger-primary">
-        <h1 style={{ fontFamily: "'Space Grotesk', sans-serif", fontSize: '26px', fontWeight: 700, color: '#2D3748', marginBottom: '6px' }}>
-          Faculty dashboard
-        </h1>
-        <p style={{ fontSize: '14px', color: '#718096', fontFamily: "'Inter', sans-serif" }}>
-          Manage your courses, draft exams, and review student outcomes.
-        </p>
+      {/* ── Page Header ── */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '16px' }}>
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '4px' }}>
+            <h1 style={{ margin: 0, fontSize: '26px', fontWeight: '700', color: 'var(--text-primary)', fontFamily: 'var(--font-headline)', letterSpacing: '-0.02em' }}>
+              Faculty Workspace
+            </h1>
+            <span className="badge badge-faculty">
+              {currentUser?.department?.departmentName || 'Academic Staff'}
+            </span>
+          </div>
+          <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-muted)' }}>
+            Welcome back, <strong>{currentUser?.fullName || 'Faculty Member'}</strong>. Manage your course curriculum, draft OBE question papers, and track question banks.
+          </p>
+        </div>
+
+        <button 
+          className="btn btn-primary"
+          onClick={() => onNavigate('generate')}
+          style={{ gap: '8px' }}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+          </svg>
+          Generate Exam with AI
+        </button>
       </div>
 
-      {/* ── METRICS BENTO ── */}
-      <div className="stagger-secondary bento-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
-
-        {/* Primary — Exams drafted */}
-        <div style={{
-          ...neoCard,
-          borderLeft: '4px solid #7C6CF8',
-          boxShadow: '6px 6px 14px rgba(163,177,198,0.65), -6px -6px 14px rgba(255,255,255,0.90), -4px 0 16px rgba(124,108,248,0.12)',
-        }}>
-          <div style={{ fontSize: '11px', fontWeight: 600, color: '#718096', fontFamily: "'Inter', sans-serif", marginBottom: '10px', letterSpacing: '0.08em', textTransform: 'uppercase' }}>
-            Exams drafted
+      {/* ── KPI Metric Summary Cards ── */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
+        
+        {/* Exams Drafted */}
+        <div className="nx-stat-card">
+          <div className="nx-stat-icon-wrap" style={{ background: 'var(--primary-50)', color: 'var(--primary-600)' }}>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+              <line x1="16" y1="13" x2="8" y2="13"></line>
+              <line x1="16" y1="17" x2="8" y2="17"></line>
+            </svg>
           </div>
-          <div style={{ fontSize: '72px', lineHeight: 1, fontFamily: "'JetBrains Mono', monospace", fontWeight: 400, color: '#7C6CF8', letterSpacing: '-2px' }}>
-            {statsLoading ? '—' : stats.examsDrafted}
-          </div>
-          <div style={{ marginTop: '8px', fontSize: '12px', color: '#718096', fontFamily: "'Inter', sans-serif" }}>
-            Pending or published this semester
+          <div>
+            <div className="nx-stat-val">{statsLoading ? '—' : stats.examsDrafted}</div>
+            <div className="nx-stat-lbl">Exams Drafted</div>
           </div>
         </div>
 
-        {/* Secondary metrics */}
-        {[
-          { label: 'Courses assigned',      value: stats.coursesAssigned,      sub: 'Active this semester', accent: '#5B8DEF', accentDim: 'rgba(91,141,239,0.12)' },
-          { label: 'Questions contributed', value: stats.questionsContributed, sub: 'To the question bank',  accent: '#2FC2D4', accentDim: 'rgba(47,194,212,0.12)' },
-        ].map(m => (
-          <div key={m.label} style={{
-            ...neoCard,
-            borderLeft: `4px solid ${m.accent}`,
-            boxShadow: `6px 6px 14px rgba(163,177,198,0.65), -6px -6px 14px rgba(255,255,255,0.90), -4px 0 16px ${m.accentDim}`,
-          }}>
-            <div style={{ fontSize: '11px', fontWeight: 600, color: '#718096', fontFamily: "'Inter', sans-serif", letterSpacing: '0.08em', marginBottom: '8px', textTransform: 'uppercase' }}>
-              {m.label}
-            </div>
-            <div style={{ fontSize: '40px', lineHeight: 1, fontFamily: "'JetBrains Mono', monospace", fontWeight: 400, color: m.accent, letterSpacing: '-1px' }}>
-              {statsLoading ? '—' : m.value}
-            </div>
-            <div style={{ marginTop: '6px', fontSize: '11px', color: '#718096', fontFamily: "'Inter', sans-serif" }}>
-              {m.sub}
-            </div>
+        {/* Courses Assigned */}
+        <div className="nx-stat-card">
+          <div className="nx-stat-icon-wrap" style={{ background: 'var(--secondary-50)', color: 'var(--secondary-600)' }}>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+              <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+            </svg>
           </div>
-        ))}
+          <div>
+            <div className="nx-stat-val">{statsLoading ? '—' : stats.coursesAssigned}</div>
+            <div className="nx-stat-lbl">Assigned Courses</div>
+          </div>
+        </div>
+
+        {/* Questions Contributed */}
+        <div className="nx-stat-card">
+          <div className="nx-stat-icon-wrap" style={{ background: '#ecfdf5', color: '#059669' }}>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="10"></circle>
+              <line x1="12" y1="8" x2="12" y2="12"></line>
+              <line x1="12" y1="16" x2="12.01" y2="16"></line>
+            </svg>
+          </div>
+          <div>
+            <div className="nx-stat-val">{statsLoading ? '—' : stats.questionsContributed}</div>
+            <div className="nx-stat-lbl">Question Bank Items</div>
+          </div>
+        </div>
       </div>
 
-      {/* ── BOTTOM ROW ── */}
-      <div className="stagger-tertiary bento-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
-
-        {/* Quick Actions */}
-        <div style={{ ...neoCard, display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          <div style={{ fontSize: '13px', fontWeight: 600, color: '#2D3748', fontFamily: "'Space Grotesk', sans-serif", marginBottom: '4px' }}>
-            Quick actions
+      {/* ── Main Content Grid ── */}
+      <div style={{ display: 'grid', gridTemplateColumns: '320px 1fr', gap: '20px', alignItems: 'start' }}>
+        
+        {/* Quick Actions Panel */}
+        <div className="card" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div style={{ borderBottom: '1px solid var(--border-subtle)', paddingBottom: '12px' }}>
+            <h2 style={{ margin: 0, fontSize: '16px', fontWeight: '700', color: 'var(--text-primary)', fontFamily: 'var(--font-headline)' }}>
+              Quick Actions
+            </h2>
+            <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
+              Common faculty generation workflows
+            </div>
           </div>
 
-          {/* Generate exam — primary CTA */}
           <button
             id="btn-draft-exam"
+            className="btn btn-primary"
             onClick={() => onNavigate('generate')}
-            style={{
-              background: 'linear-gradient(135deg, #5B8DEF, #7C6CF8)',
-              color: '#fff', border: 'none', borderRadius: '10px',
-              padding: '12px 20px', fontSize: '13px', fontWeight: 600,
-              cursor: 'pointer', fontFamily: "'Inter', sans-serif",
-              display: 'flex', alignItems: 'center', gap: '8px',
-              width: '100%', justifyContent: 'center',
-              transition: 'all 0.20s ease',
-              boxShadow: '6px 6px 14px rgba(91,141,239,0.35), -3px -3px 10px rgba(255,255,255,0.60)',
-            }}
-            onMouseEnter={e => e.currentTarget.style.boxShadow = '8px 8px 20px rgba(91,141,239,0.45), -4px -4px 12px rgba(255,255,255,0.70)'}
-            onMouseLeave={e => e.currentTarget.style.boxShadow = '6px 6px 14px rgba(91,141,239,0.35), -3px -3px 10px rgba(255,255,255,0.60)'}
-            onMouseDown={e => e.currentTarget.style.boxShadow = 'inset 4px 4px 10px rgba(91,141,239,0.35)'}
-            onMouseUp={e => e.currentTarget.style.boxShadow = '6px 6px 14px rgba(91,141,239,0.35), -3px -3px 10px rgba(255,255,255,0.60)'}
+            style={{ width: '100%', justifyContent: 'center', padding: '12px 20px', gap: '10px' }}
           >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
               <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
             </svg>
             Generate Exam with AI
           </button>
 
-          {/* Question bank — neumorphic secondary */}
           <button
             id="btn-create-question"
+            className="btn btn-secondary"
             onClick={() => onNavigate('questions')}
-            style={{
-              background: '#EEF2F7', color: '#2D3748',
-              border: 'none',
-              borderRadius: '10px', padding: '12px 20px',
-              fontSize: '13px', fontWeight: 500,
-              cursor: 'pointer', fontFamily: "'Inter', sans-serif",
-              display: 'flex', alignItems: 'center', gap: '8px',
-              width: '100%', justifyContent: 'center',
-              transition: 'all 0.20s ease',
-              boxShadow: '3px 3px 8px rgba(163,177,198,0.55), -3px -3px 8px rgba(255,255,255,0.85)',
-            }}
-            onMouseEnter={e => { e.currentTarget.style.color = '#7C6CF8'; e.currentTarget.style.boxShadow = '4px 4px 10px rgba(163,177,198,0.60), -4px -4px 10px rgba(255,255,255,0.90)'; }}
-            onMouseLeave={e => { e.currentTarget.style.color = '#2D3748'; e.currentTarget.style.boxShadow = '3px 3px 8px rgba(163,177,198,0.55), -3px -3px 8px rgba(255,255,255,0.85)'; }}
-            onMouseDown={e => e.currentTarget.style.boxShadow = 'inset 3px 3px 8px rgba(163,177,198,0.55), inset -3px -3px 8px rgba(255,255,255,0.85)'}
-            onMouseUp={e => e.currentTarget.style.boxShadow = '3px 3px 8px rgba(163,177,198,0.55), -3px -3px 8px rgba(255,255,255,0.85)'}
+            style={{ width: '100%', justifyContent: 'center', padding: '12px 20px', gap: '10px' }}
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
             </svg>
             Add to Question Bank
           </button>
+
+          <button
+            className="btn btn-secondary"
+            onClick={() => onNavigate('courses')}
+            style={{ width: '100%', justifyContent: 'center', padding: '12px 20px', gap: '10px' }}
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+              <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+            </svg>
+            View My Courses
+          </button>
         </div>
 
-        {/* Recent Exams */}
-        <div style={{ ...neoCard, gridColumn: 'span 2', padding: '24px 0', overflow: 'hidden' }}>
-          <div style={{ fontSize: '13px', fontWeight: 600, color: '#2D3748', fontFamily: "'Space Grotesk', sans-serif", marginBottom: '16px', paddingLeft: '24px' }}>
-            Recent exams
+        {/* Recent Exams & Generated Papers */}
+        <div className="card" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-subtle)', paddingBottom: '12px' }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: '16px', fontWeight: '700', color: 'var(--text-primary)', fontFamily: 'var(--font-headline)' }}>
+                Recent Exam Papers
+              </h2>
+              <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                Question papers generated or saved in your department
+              </div>
+            </div>
+            <button 
+              className="btn btn-secondary btn-sm"
+              onClick={() => onNavigate('generate')}
+            >
+              + New Draft
+            </button>
           </div>
 
           {recentExams.length === 0 ? (
-            <div style={{ padding: '40px 32px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '14px', textAlign: 'center' }}>
+            <div style={{ padding: '48px 32px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '14px', textAlign: 'center' }}>
               <div style={{
-                width: 56, height: 56, borderRadius: '14px',
-                background: 'rgba(124,108,248,0.10)',
+                width: 60, height: 60, borderRadius: 'var(--radius-xl)',
+                background: 'var(--primary-50)', color: 'var(--primary-600)',
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
-                boxShadow: '3px 3px 8px rgba(163,177,198,0.45), -3px -3px 8px rgba(255,255,255,0.80)',
+                boxShadow: 'var(--shadow-1)'
               }}>
-                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#7C6CF8" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                  <polyline points="14 2 14 8 20 8"></polyline>
                 </svg>
               </div>
               <div>
-                <p style={{ fontSize: '14px', fontWeight: 600, color: '#2D3748', fontFamily: "'Inter', sans-serif", marginBottom: '5px' }}>
+                <p style={{ fontSize: '15px', fontWeight: '700', color: 'var(--text-primary)', marginBottom: '4px' }}>
                   No exams drafted yet
                 </p>
-                <p style={{ fontSize: '13px', color: '#718096', fontFamily: "'Inter', sans-serif" }}>
-                  Generate your first exam paper using AI.
+                <p style={{ fontSize: '13px', color: 'var(--text-muted)', maxWidth: '340px' }}>
+                  Use the OBE Exam Generator Wizard to create autonomous question papers with Bloom's taxonomy mapping.
                 </p>
               </div>
               <button
+                className="btn btn-primary"
                 onClick={() => onNavigate('generate')}
-                style={{
-                  marginTop: '4px',
-                  background: 'linear-gradient(135deg, #5B8DEF, #7C6CF8)',
-                  color: '#fff', border: 'none', borderRadius: '10px',
-                  padding: '10px 20px', fontSize: '13px', fontWeight: 600,
-                  cursor: 'pointer', fontFamily: "'Inter', sans-serif",
-                  boxShadow: '6px 6px 14px rgba(91,141,239,0.35), -3px -3px 10px rgba(255,255,255,0.60)',
-                  transition: 'box-shadow 0.20s ease',
-                }}
-                onMouseEnter={e => e.currentTarget.style.boxShadow = '8px 8px 20px rgba(91,141,239,0.45), -4px -4px 12px rgba(255,255,255,0.70)'}
-                onMouseLeave={e => e.currentTarget.style.boxShadow = '6px 6px 14px rgba(91,141,239,0.35), -3px -3px 10px rgba(255,255,255,0.60)'}
+                style={{ marginTop: '4px' }}
               >
                 Draft your first exam →
               </button>
             </div>
           ) : (
-            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-              <thead>
-                <tr>
-                  {['Course', 'Exam name', 'Date drafted', 'Status'].map((col, i) => (
-                    <th key={col} style={{
-                      padding: '10px 16px',
-                      textAlign: i >= 2 ? 'right' : 'left',
-                      fontSize: '10px', fontWeight: 600,
-                      color: '#A0AEC0', fontFamily: "'Inter', sans-serif",
-                      letterSpacing: '0.08em', textTransform: 'uppercase',
-                      borderBottom: '1px solid rgba(163,177,198,0.25)',
-                      background: 'rgba(163,177,198,0.10)',
-                    }}>
-                      {col}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {recentExams.map((exam, i) => (
-                  <tr key={i}
-                    onMouseEnter={e => e.currentTarget.style.background = 'rgba(91,141,239,0.05)'}
-                    onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
-                    style={{ transition: 'background 0.12s ease' }}
-                  >
-                    <td style={{ padding: '13px 16px', borderBottom: '1px solid rgba(163,177,198,0.20)', fontSize: '13px', color: '#2D3748', fontFamily: "'Inter', sans-serif" }}>{exam.courseName}</td>
-                    <td style={{ padding: '13px 16px', borderBottom: '1px solid rgba(163,177,198,0.20)', fontSize: '13px', color: '#2D3748', fontFamily: "'Inter', sans-serif" }}>{exam.title}</td>
-                    <td style={{ padding: '13px 16px', borderBottom: '1px solid rgba(163,177,198,0.20)', fontSize: '12px', color: '#718096', fontFamily: "'JetBrains Mono', monospace", textAlign: 'right' }}>{fmtDate(exam.date)}</td>
-                    <td style={{ padding: '13px 16px', borderBottom: '1px solid rgba(163,177,198,0.20)', textAlign: 'right' }}>
-                      <span className={`badge badge-${exam.statusColor || 'gray'}`}>{exam.status}</span>
-                    </td>
+            <div className="nx-table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Course Code</th>
+                    <th>Exam Title</th>
+                    <th style={{ textAlign: 'right' }}>Date Drafted</th>
+                    <th style={{ textAlign: 'right' }}>Status</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {recentExams.map((exam, i) => (
+                    <tr key={i}>
+                      <td>
+                        <span className="badge badge-code">{exam.courseId || exam.courseName || 'OBE'}</span>
+                      </td>
+                      <td style={{ fontWeight: '600', color: 'var(--text-primary)' }}>
+                        {exam.title}
+                      </td>
+                      <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', fontSize: '12px', color: 'var(--text-muted)' }}>
+                        {fmtDate(exam.date)}
+                      </td>
+                      <td style={{ textAlign: 'right' }}>
+                        <span className="badge badge-blue">{exam.status || 'DRAFT'}</span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
+
       </div>
+
     </div>
   );
 };

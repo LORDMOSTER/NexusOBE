@@ -46,31 +46,32 @@ const AdminLayout = ({ onLogout, currentUser }) => {
   const initial = currentUser?.fullName?.charAt(0)?.toUpperCase() || 'A';
 
   return (
-    <div style={{ display: 'flex', height: '100vh', width: '100%', background: '#E8EDF3', overflow: 'hidden' }}>
+    <div style={{ display: 'flex', height: '100vh', width: '100%', background: 'var(--surface)', overflow: 'hidden' }}>
 
       {/* ── SIDEBAR ── */}
       <aside className="ledger-sidebar" style={{
         width: '240px', flexShrink: 0,
         display: 'flex', flexDirection: 'column',
-        boxShadow: '4px 0 16px rgba(163,177,198,0.40)',
+        background: 'var(--neutral-900)',
+        borderRight: '1px solid var(--neutral-800)',
       }}>
         {/* Logo lockup */}
-        <div style={{ padding: '20px 20px 16px', borderBottom: '1px solid rgba(163,177,198,0.22)' }}>
+        <div style={{ padding: '20px 20px 16px', borderBottom: '1px solid var(--neutral-800)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
             <div style={{
-              width: 34, height: 34, borderRadius: '8px',
-              background: 'linear-gradient(135deg, #5B8DEF, #7C6CF8)',
+              width: 36, height: 36, borderRadius: 'var(--radius-lg)',
+              background: 'var(--primary-600)',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
-              flexShrink: 0, boxShadow: '3px 3px 8px rgba(91,141,239,0.30), -2px -2px 6px rgba(255,255,255,0.60)',
+              flexShrink: 0, boxShadow: '0 2px 8px rgba(37,99,235,0.40)',
             }}>
-              <span style={{ fontSize: '16px', fontWeight: 700, color: '#fff', fontFamily: "'Space Grotesk', sans-serif" }}>N</span>
+              <span style={{ fontSize: '18px', fontWeight: 700, color: '#ffffff', fontFamily: "'Space Grotesk', sans-serif" }}>N</span>
             </div>
             <div>
-              <div style={{ fontSize: '14px', fontWeight: 700, color: '#2D3748', fontFamily: "'Space Grotesk', sans-serif", lineHeight: 1.2 }}>
+              <div style={{ fontSize: '15px', fontWeight: 700, color: '#ffffff', fontFamily: "var(--font-headline)", lineHeight: 1.2 }}>
                 Nexus OBE
               </div>
-              <div style={{ fontSize: '11px', color: '#5B8DEF', fontFamily: "'Inter', sans-serif", marginTop: '2px', fontWeight: 500 }}>
-                Admin portal
+              <div style={{ fontSize: '11px', color: 'var(--primary-400)', fontFamily: "var(--font-body)", marginTop: '2px', fontWeight: 600 }}>
+                Admin Portal
               </div>
             </div>
           </div>
@@ -79,9 +80,9 @@ const AdminLayout = ({ onLogout, currentUser }) => {
         {/* Nav */}
         <nav style={{ flex: 1, paddingTop: '16px', display: 'flex', flexDirection: 'column', overflowY: 'auto' }}>
           <div style={{
-            fontSize: '10px', fontWeight: 600, color: '#4A5568',
+            fontSize: '10px', fontWeight: 600, color: 'var(--neutral-500)',
             padding: '0 20px 10px',
-            fontFamily: "'Inter', sans-serif",
+            fontFamily: "var(--font-mono)",
             letterSpacing: '0.08em', textTransform: 'uppercase',
           }}>
             Main menu
@@ -102,31 +103,31 @@ const AdminLayout = ({ onLogout, currentUser }) => {
         </nav>
 
         {/* User block */}
-        <div style={{ borderTop: '1px solid rgba(163,177,198,0.22)' }}>
+        <div style={{ borderTop: '1px solid var(--neutral-800)' }}>
           {/* User info */}
           <div style={{ padding: '14px 20px', display: 'flex', alignItems: 'center', gap: '10px' }}>
             <div style={{
-              width: 34, height: 34, borderRadius: '50%',
-              background: 'linear-gradient(135deg, #5B8DEF, #3B74D4)',
+              width: 34, height: 34, borderRadius: 'var(--radius-full)',
+              background: 'var(--primary-700)',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
               fontSize: '14px', fontWeight: 700, flexShrink: 0, color: '#fff',
-              fontFamily: "'Space Grotesk', sans-serif",
-              boxShadow: '3px 3px 8px rgba(91,141,239,0.30), -2px -2px 6px rgba(255,255,255,0.60)',
+              fontFamily: "var(--font-headline)",
+              boxShadow: '0 2px 6px rgba(37,99,235,0.35)',
             }}>
               {initial}
             </div>
             <div style={{ overflow: 'hidden', flex: 1 }}>
               <div style={{
-                fontSize: '13px', fontWeight: 600, color: '#2D3748',
+                fontSize: '13px', fontWeight: 600, color: '#ffffff',
                 overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                fontFamily: "'Inter', sans-serif",
+                fontFamily: "var(--font-body)",
               }}>
                 {currentUser?.fullName || 'Admin User'}
               </div>
               <div style={{
-                fontSize: '10px', color: '#5B8DEF',
-                fontFamily: "'JetBrains Mono', monospace",
-                letterSpacing: '0.05em', marginTop: '1px',
+                fontSize: '10px', color: 'var(--primary-400)',
+                fontFamily: "var(--font-mono)",
+                letterSpacing: '0.05em', marginTop: '1px', fontWeight: 600,
               }}>
                 {currentUser?.role?.replace('ROLE_', '') || 'ADMIN'}
               </div>
@@ -136,7 +137,7 @@ const AdminLayout = ({ onLogout, currentUser }) => {
           {/* Switch portal */}
           <button
             className="ledger-rail-item"
-            style={{ fontSize: '12px', color: '#718096' }}
+            style={{ fontSize: '12px', color: 'var(--neutral-400)' }}
             onClick={() => window.history.pushState({}, '', '/faculty') || window.dispatchEvent(new Event('popstate'))}
           >
             <Icon type="switch" />
@@ -147,8 +148,8 @@ const AdminLayout = ({ onLogout, currentUser }) => {
           <button
             className="ledger-rail-item"
             onClick={onLogout}
-            style={{ color: '#EF4444', fontSize: '12px' }}
-            onMouseEnter={e => e.currentTarget.style.background = 'rgba(239,68,68,0.06)'}
+            style={{ color: 'var(--error)', fontSize: '12px' }}
+            onMouseEnter={e => e.currentTarget.style.background = 'rgba(220,38,38,0.08)'}
             onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
           >
             <Icon type="logout" />
@@ -162,30 +163,31 @@ const AdminLayout = ({ onLogout, currentUser }) => {
 
         {/* Top header */}
         <header style={{
-          height: '54px', flexShrink: 0,
-          background: '#EEF2F7',
-          borderBottom: 'none',
+          height: '56px', flexShrink: 0,
+          background: 'var(--surface-card)',
+          borderBottom: '1px solid var(--border-subtle)',
           display: 'flex', alignItems: 'center', justifyContent: 'space-between',
           padding: '0 28px',
-          boxShadow: '0 4px 12px rgba(163,177,198,0.35)',
+          boxShadow: 'var(--shadow-1)',
         }}>
           <span style={{
-            fontSize: '13px', fontWeight: 500, color: '#718096',
-            fontFamily: "'Inter', sans-serif",
+            fontSize: '13px', fontWeight: 500, color: 'var(--text-muted)',
+            fontFamily: "var(--font-body)",
           }}>
             {headerText}
           </span>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
             <button style={{
-              background: '#EEF2F7', border: 'none',
-              borderRadius: '8px', width: '34px', height: '34px',
+              background: 'var(--neutral-50)',
+              border: '1px solid var(--border-default)',
+              borderRadius: 'var(--radius-sm)', width: '34px', height: '34px',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
-              cursor: 'pointer', color: '#718096', transition: 'all 0.18s ease',
-              boxShadow: '3px 3px 8px rgba(163,177,198,0.55), -3px -3px 8px rgba(255,255,255,0.85)',
+              cursor: 'pointer', color: 'var(--text-muted)',
+              transition: 'border-color var(--transition-base), color var(--transition-base)',
             }}
-            onMouseEnter={e => { e.currentTarget.style.borderColor = '#3B82F6'; e.currentTarget.style.color = '#3B82F6'; }}
-            onMouseLeave={e => { e.currentTarget.style.borderColor = 'rgba(99,179,237,0.12)'; e.currentTarget.style.color = '#718096'; }}
+            onMouseEnter={e => { e.currentTarget.style.borderColor = 'var(--primary-600)'; e.currentTarget.style.color = 'var(--primary-600)'; }}
+            onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--border-default)'; e.currentTarget.style.color = 'var(--text-muted)'; }}
             >
               <Icon type="bell" size={15}/>
             </button>
@@ -193,7 +195,7 @@ const AdminLayout = ({ onLogout, currentUser }) => {
         </header>
 
         {/* Page content */}
-        <main className="app-main-pad" style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', background: '#E8EDF3' }}>
+        <main className="app-main-pad" style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', background: 'var(--surface)' }}>
           <div style={{ flex: 1, overflowY: 'auto', padding: '28px' }}>
             {activeTab === 'overview'      && <Dashboard />}
             {activeTab === 'users'         && <UserManagement currentUser={currentUser} />}

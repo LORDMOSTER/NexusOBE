@@ -17,21 +17,11 @@ const CapIcon = ({ type }) => {
 };
 
 const CAPABILITIES = [
-  { icon: 'curriculum', title: 'Curriculum Builder',  desc: 'Build 5-unit syllabus modules with OCR image extraction.', accent: '#5B8DEF', accentDim: 'rgba(91,141,239,0.10)' },
-  { icon: 'roles',      title: 'Role Management',     desc: 'Assign HOD or Faculty roles dynamically across departments.', accent: '#7C6CF8', accentDim: 'rgba(124,108,248,0.10)' },
-  { icon: 'password',   title: 'Password Control',    desc: 'Securely reset faculty credentials to department defaults.', accent: '#2FC2D4', accentDim: 'rgba(47,194,212,0.10)' },
-  { icon: 'onboarding', title: 'College Onboarding',  desc: 'Add departments and onboard staff to new institutions.', accent: '#27AE60', accentDim: 'rgba(39,174,96,0.10)' },
+  { icon: 'curriculum', title: 'Curriculum Builder',  desc: 'Build 5-unit syllabus modules with OCR image extraction.', accent: '#2563EB', accentDim: '#EFF6FF', accentBorder: '#BFDBFE' },
+  { icon: 'roles',      title: 'Role Management',     desc: 'Assign HOD or Faculty roles dynamically across departments.', accent: '#4F46E5', accentDim: '#EEF2FF', accentBorder: '#C7D2FE' },
+  { icon: 'password',   title: 'Password Control',    desc: 'Securely reset faculty credentials to department defaults.', accent: '#0891B2', accentDim: '#ECFEFF', accentBorder: '#A5F3FC' },
+  { icon: 'onboarding', title: 'College Onboarding',  desc: 'Add departments and onboard staff to new institutions.', accent: '#059669', accentDim: '#ECFDF5', accentBorder: '#A7F3D0' },
 ];
-
-/* Neumorphic raised card */
-const neoCard = {
-  background: '#EEF2F7',
-  border: 'none',
-  borderRadius: '16px',
-  padding: '24px',
-  boxShadow: '6px 6px 14px rgba(163,177,198,0.65), -6px -6px 14px rgba(255,255,255,0.90)',
-  transition: 'all 0.20s cubic-bezier(0.4,0,0.2,1)',
-};
 
 const Dashboard = () => {
   const [stats, setStats] = useState({ totalFaculty: 0, departments: 0, courses: 0 });
@@ -63,111 +53,192 @@ const Dashboard = () => {
 
       {/* Page heading */}
       <div className="stagger-primary">
-        <h1 style={{ fontFamily: "'Space Grotesk', sans-serif", fontSize: '26px', fontWeight: 700, color: '#2D3748', marginBottom: '6px' }}>
+        <h1 style={{ fontFamily: "var(--font-headline, 'Space Grotesk', sans-serif)", fontSize: '26px', fontWeight: 700, color: 'var(--text-primary, #0F172A)', marginBottom: '6px' }}>
           Overview
         </h1>
-        <p style={{ fontSize: '14px', color: '#718096', fontFamily: "'Inter', sans-serif" }}>
-          Institution snapshot — real-time metrics.
+        <p style={{ fontSize: '14px', color: 'var(--text-secondary, #475569)', fontFamily: "var(--font-body, 'Inter', sans-serif)" }}>
+          Institution snapshot — real-time metrics and operations.
         </p>
       </div>
 
       {/* ── METRICS BENTO ── */}
-      <div className="stagger-secondary bento-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+      <div className="stagger-secondary bento-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)', gap: '20px' }}>
 
         {/* PRIMARY — Total Faculty */}
-        <div style={{
-          ...neoCard,
-          gridColumn: '1 / -1',
-          borderLeft: '4px solid #5B8DEF',
-          boxShadow: '6px 6px 14px rgba(163,177,198,0.65), -6px -6px 14px rgba(255,255,255,0.90), -4px 0 16px rgba(91,141,239,0.12)',
-        }}>
-          <div style={{ fontSize: '11px', fontWeight: 600, color: '#718096', fontFamily: "'Inter', sans-serif", marginBottom: '10px', letterSpacing: '0.08em', textTransform: 'uppercase' }}>
-            Total faculty
-          </div>
-          <div style={{
-            fontSize: loading ? '48px' : '72px', lineHeight: 1,
-            fontFamily: "'JetBrains Mono', monospace", fontWeight: 400,
-            color: '#5B8DEF', letterSpacing: '-2px',
-            transition: 'font-size 0.2s ease',
-          }}>
-            {loading ? '—' : stats.totalFaculty}
-          </div>
-          <div style={{ marginTop: '8px', fontSize: '12px', color: '#718096', fontFamily: "'Inter', sans-serif" }}>
-            Registered across all departments
+        <div 
+          className="card"
+          style={{
+            gridColumn: '1 / -1',
+            background: 'var(--surface-card, #FFFFFF)',
+            border: '1px solid var(--border-subtle, #E2E8F0)',
+            borderLeft: '5px solid #2563EB',
+            borderRadius: 'var(--radius-xl, 16px)',
+            boxShadow: 'var(--shadow-1, 0 1px 3px rgba(0,0,0,0.06))',
+            padding: '24px 28px',
+            position: 'relative',
+            overflow: 'hidden',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <div>
+              <div style={{ fontSize: '12px', fontWeight: 700, color: '#2563EB', fontFamily: "var(--font-body, 'Inter', sans-serif)", marginBottom: '8px', letterSpacing: '0.08em', textTransform: 'uppercase' }}>
+                Total Faculty
+              </div>
+              <div style={{
+                fontSize: loading ? '48px' : '68px', lineHeight: 1,
+                fontFamily: "var(--font-mono, 'JetBrains Mono', monospace)", fontWeight: 700,
+                color: '#0F172A', letterSpacing: '-2px',
+                transition: 'font-size 0.2s ease',
+              }}>
+                {loading ? '—' : stats.totalFaculty}
+              </div>
+              <div style={{ marginTop: '10px', fontSize: '13px', color: '#64748B', fontFamily: "var(--font-body, 'Inter', sans-serif)" }}>
+                Registered across all active departments
+              </div>
+            </div>
+            <div style={{
+              width: '56px', height: '56px', borderRadius: '14px',
+              background: '#EFF6FF', border: '1px solid #BFDBFE',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              color: '#2563EB',
+            }}>
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
+                <circle cx="9" cy="7" r="4"/>
+                <path d="M23 21v-2a4 4 0 0 0-3-3.87"/>
+                <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+              </svg>
+            </div>
           </div>
         </div>
 
-        {/* SECONDARY metrics */}
-        {[
-          { label: 'Departments', value: stats.departments, accent: '#7C6CF8', accentDim: 'rgba(124,108,248,0.12)' },
-          { label: 'Courses',     value: stats.courses,     accent: '#2FC2D4', accentDim: 'rgba(47,194,212,0.12)' },
-        ].map(m => (
-          <div key={m.label} style={{
-            ...neoCard,
-            borderLeft: `4px solid ${m.accent}`,
-            boxShadow: `6px 6px 14px rgba(163,177,198,0.65), -6px -6px 14px rgba(255,255,255,0.90), -4px 0 16px ${m.accentDim}`,
-          }}>
-            <div style={{ fontSize: '11px', fontWeight: 600, color: '#718096', fontFamily: "'Inter', sans-serif", letterSpacing: '0.08em', marginBottom: '8px', textTransform: 'uppercase' }}>
-              {m.label}
-            </div>
-            <div style={{ fontSize: '40px', lineHeight: 1, fontFamily: "'JetBrains Mono', monospace", fontWeight: 400, color: m.accent, letterSpacing: '-1px' }}>
-              {loading ? '—' : m.value}
-            </div>
+        {/* Departments */}
+        <div 
+          className="card"
+          style={{
+            background: 'var(--surface-card, #FFFFFF)',
+            border: '1px solid var(--border-subtle, #E2E8F0)',
+            borderLeft: '5px solid #4F46E5',
+            borderRadius: 'var(--radius-xl, 16px)',
+            boxShadow: 'var(--shadow-1, 0 1px 3px rgba(0,0,0,0.06))',
+            padding: '22px 24px',
+          }}
+        >
+          <div style={{ fontSize: '12px', fontWeight: 700, color: '#4F46E5', fontFamily: "var(--font-body, 'Inter', sans-serif)", letterSpacing: '0.08em', marginBottom: '8px', textTransform: 'uppercase' }}>
+            Departments
           </div>
-        ))}
+          <div style={{ fontSize: '42px', lineHeight: 1, fontFamily: "var(--font-mono, 'JetBrains Mono', monospace)", fontWeight: 700, color: '#0F172A', letterSpacing: '-1px' }}>
+            {loading ? '—' : stats.departments}
+          </div>
+          <div style={{ marginTop: '8px', fontSize: '12px', color: '#64748B' }}>
+            Active academic divisions
+          </div>
+        </div>
+
+        {/* Courses */}
+        <div 
+          className="card"
+          style={{
+            background: 'var(--surface-card, #FFFFFF)',
+            border: '1px solid var(--border-subtle, #E2E8F0)',
+            borderLeft: '5px solid #0891B2',
+            borderRadius: 'var(--radius-xl, 16px)',
+            boxShadow: 'var(--shadow-1, 0 1px 3px rgba(0,0,0,0.06))',
+            padding: '22px 24px',
+          }}
+        >
+          <div style={{ fontSize: '12px', fontWeight: 700, color: '#0891B2', fontFamily: "var(--font-body, 'Inter', sans-serif)", letterSpacing: '0.08em', marginBottom: '8px', textTransform: 'uppercase' }}>
+            Courses
+          </div>
+          <div style={{ fontSize: '42px', lineHeight: 1, fontFamily: "var(--font-mono, 'JetBrains Mono', monospace)", fontWeight: 700, color: '#0F172A', letterSpacing: '-1px' }}>
+            {loading ? '—' : stats.courses}
+          </div>
+          <div style={{ marginTop: '8px', fontSize: '12px', color: '#64748B' }}>
+            Configured curriculums
+          </div>
+        </div>
 
         {/* System status */}
-        <div style={neoCard}>
-          <div style={{ fontSize: '11px', fontWeight: 600, color: '#718096', fontFamily: "'Inter', sans-serif", letterSpacing: '0.08em', marginBottom: '10px', textTransform: 'uppercase' }}>
-            System status
+        <div 
+          className="card"
+          style={{
+            background: 'var(--surface-card, #FFFFFF)',
+            border: '1px solid var(--border-subtle, #E2E8F0)',
+            borderLeft: '5px solid #059669',
+            borderRadius: 'var(--radius-xl, 16px)',
+            boxShadow: 'var(--shadow-1, 0 1px 3px rgba(0,0,0,0.06))',
+            padding: '22px 24px',
+          }}
+        >
+          <div style={{ fontSize: '12px', fontWeight: 700, color: '#059669', fontFamily: "var(--font-body, 'Inter', sans-serif)", letterSpacing: '0.08em', marginBottom: '12px', textTransform: 'uppercase' }}>
+            System Status
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <div style={{
-              width: 8, height: 8, borderRadius: '50%',
-              background: '#27AE60',
-              boxShadow: '0 0 8px rgba(39,174,96,0.70)',
+              width: 10, height: 10, borderRadius: '50%',
+              background: '#059669',
+              boxShadow: '0 0 10px rgba(5,150,105,0.7)',
               flexShrink: 0,
               animation: 'aurora-pulse 2s ease-in-out infinite',
             }}/>
-            <span style={{ fontSize: '14px', fontWeight: 600, color: '#27AE60', fontFamily: "'Inter', sans-serif" }}>
+            <span style={{ fontSize: '15px', fontWeight: 700, color: '#059669', fontFamily: "var(--font-body, 'Inter', sans-serif)" }}>
               All systems online
             </span>
+          </div>
+          <div style={{ marginTop: '8px', fontSize: '12px', color: '#64748B' }}>
+            PostgreSQL & OCR engine operational
           </div>
         </div>
       </div>
 
       {/* ── PLATFORM CAPABILITIES ── */}
       <div className="stagger-tertiary">
-        <div style={{ fontSize: '13px', fontWeight: 600, color: '#718096', fontFamily: "'Inter', sans-serif", marginBottom: '16px', letterSpacing: '0.06em', textTransform: 'uppercase' }}>
-          Platform capabilities
+        <div style={{ fontSize: '13px', fontWeight: 700, color: '#475569', fontFamily: "var(--font-body, 'Inter', sans-serif)", marginBottom: '16px', letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+          Platform Capabilities
         </div>
 
-        <div className="bento-grid" style={{ gridTemplateColumns: 'repeat(2, 1fr)' }}>
+        <div className="bento-grid" style={{ gridTemplateColumns: 'repeat(2, 1fr)', gap: '18px' }}>
           {CAPABILITIES.map((c, i) => (
             <div
               key={i}
+              className="card"
               style={{
-                ...neoCard,
-                display: 'flex', gap: '16px', alignItems: 'flex-start',
+                background: 'var(--surface-card, #FFFFFF)',
+                border: '1px solid var(--border-subtle, #E2E8F0)',
+                borderRadius: 'var(--radius-xl, 16px)',
+                boxShadow: 'var(--shadow-1, 0 1px 3px rgba(0,0,0,0.06))',
+                padding: '22px 24px',
+                display: 'flex',
+                gap: '18px',
+                alignItems: 'flex-start',
                 cursor: 'default',
+                transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
               }}
-              onMouseEnter={e => { e.currentTarget.style.boxShadow = `8px 8px 20px rgba(163,177,198,0.70), -8px -8px 20px rgba(255,255,255,0.95), 0 0 20px ${c.accentDim}`; }}
-              onMouseLeave={e => { e.currentTarget.style.boxShadow = '6px 6px 14px rgba(163,177,198,0.65), -6px -6px 14px rgba(255,255,255,0.90)'; }}
+              onMouseEnter={e => {
+                e.currentTarget.style.transform = 'translateY(-3px)';
+                e.currentTarget.style.boxShadow = '0 10px 25px -5px rgba(0,0,0,0.08), 0 8px 10px -6px rgba(0,0,0,0.04)';
+                e.currentTarget.style.borderColor = c.accentBorder;
+              }}
+              onMouseLeave={e => {
+                e.currentTarget.style.transform = 'none';
+                e.currentTarget.style.boxShadow = 'var(--shadow-1, 0 1px 3px rgba(0,0,0,0.06))';
+                e.currentTarget.style.borderColor = 'var(--border-subtle, #E2E8F0)';
+              }}
             >
               <div style={{
-                width: 42, height: 42, borderRadius: '12px',
+                width: 46, height: 46, borderRadius: '12px',
                 background: c.accentDim,
+                border: `1px solid ${c.accentBorder}`,
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
                 color: c.accent, flexShrink: 0,
-                boxShadow: '2px 2px 6px rgba(163,177,198,0.50), -2px -2px 6px rgba(255,255,255,0.80)',
               }}>
                 <CapIcon type={c.icon} />
               </div>
               <div>
-                <div style={{ fontSize: '14px', fontWeight: 600, color: '#2D3748', fontFamily: "'Space Grotesk', sans-serif", marginBottom: '5px' }}>
+                <div style={{ fontSize: '15px', fontWeight: 700, color: '#0F172A', fontFamily: "var(--font-headline, 'Space Grotesk', sans-serif)", marginBottom: '4px' }}>
                   {c.title}
                 </div>
-                <div style={{ fontSize: '13px', color: '#718096', lineHeight: '1.6', fontFamily: "'Inter', sans-serif" }}>
+                <div style={{ fontSize: '13px', color: '#475569', lineHeight: '1.6', fontFamily: "var(--font-body, 'Inter', sans-serif)" }}>
                   {c.desc}
                 </div>
               </div>

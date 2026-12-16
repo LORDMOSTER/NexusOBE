@@ -1,5 +1,23 @@
 /* ============================================================
-   Nexus OBE – App-level styles
-   Component-specific overrides go here.
+   Nexus OBE – App.css  (Design System v2.0)
+   Component-specific overrides.
    Global design tokens live in index.css.
    ============================================================ */
+
+/* Ensure body fills viewport */
+html, body, #root {
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+}
+
+/* Page-level fade in */
+.page-enter {
+  animation: nx-fade-in 0.2s ease forwards;
+}
+
+/* Ledger sidebar common overrides */
+.ledger-sidebar .ledger-rail-item {
+  margin-inline: 8px;
+  width: calc(100% - 16px);
+}

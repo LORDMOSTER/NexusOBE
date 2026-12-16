@@ -1,63 +1,53 @@
 import React from 'react';
 
 const SignUp = ({ onNavigateToLogin }) => {
-  /* Neumorphic inset input style */
-  const neoInput = {
-    width: '100%', padding: '11px 14px',
-    border: 'none',
-    borderRadius: '10px', background: '#E8EDF3',
-    color: '#2D3748', fontSize: '14px',
-    fontFamily: "'Inter', sans-serif",
-    outline: 'none', transition: 'all 0.20s ease',
-    boxSizing: 'border-box',
-    boxShadow: 'inset 3px 3px 8px rgba(163,177,198,0.60), inset -3px -3px 8px rgba(255,255,255,0.85)',
-  };
-
   return (
     <div style={{
       minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center',
-      background: '#E8EDF3', padding: '24px', position: 'relative', overflow: 'hidden',
+      background: 'linear-gradient(135deg, #F8FAFC 0%, #EEF2F6 100%)', padding: '24px', position: 'relative', overflow: 'hidden',
     }}>
-      {/* Background ambient circles */}
+      {/* Background ambient accents */}
       <div style={{
         position: 'absolute', width: '600px', height: '600px', borderRadius: '50%',
-        background: 'radial-gradient(circle, rgba(91,141,239,0.06) 0%, transparent 70%)',
+        background: 'radial-gradient(circle, rgba(37,99,235,0.06) 0%, transparent 70%)',
         top: '-150px', left: '-150px', pointerEvents: 'none',
       }}/>
       <div style={{
         position: 'absolute', width: '500px', height: '500px', borderRadius: '50%',
-        background: 'radial-gradient(circle, rgba(124,108,248,0.05) 0%, transparent 70%)',
+        background: 'radial-gradient(circle, rgba(99,102,241,0.05) 0%, transparent 70%)',
         bottom: '-120px', right: '-120px', pointerEvents: 'none',
       }}/>
 
-      {/* Neumorphic card */}
-      <div style={{
-        width: '100%', maxWidth: '440px', position: 'relative', zIndex: 1,
-        background: '#EEF2F7',
-        border: 'none',
-        borderRadius: '22px', padding: '40px',
-        boxShadow: '10px 10px 24px rgba(163,177,198,0.70), -10px -10px 24px rgba(255,255,255,0.95)',
-      }}>
+      {/* Modern High-Contrast Card */}
+      <div 
+        className="card"
+        style={{
+          width: '100%', maxWidth: '460px', position: 'relative', zIndex: 1,
+          background: '#FFFFFF',
+          border: '1px solid #E2E8F0',
+          borderRadius: '20px', padding: '40px',
+          boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.08), 0 8px 10px -6px rgba(0, 0, 0, 0.04)',
+        }}
+      >
         {/* Header */}
         <div style={{ textAlign: 'center', marginBottom: '32px' }}>
           <div style={{
-            width: 52, height: 52, borderRadius: '14px',
-            background: '#EEF2F7',
+            width: 56, height: 56, borderRadius: '16px',
+            background: 'linear-gradient(135deg, #2563EB, #4F46E5)',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             margin: '0 auto 16px',
-            boxShadow: '6px 6px 14px rgba(163,177,198,0.65), -6px -6px 14px rgba(255,255,255,0.90)',
+            boxShadow: '0 4px 12px rgba(37,99,235,0.3)',
           }}>
             <span style={{
-              fontSize: '24px', fontWeight: 700, fontFamily: "'Space Grotesk', sans-serif",
-              background: 'linear-gradient(135deg, #5B8DEF, #7C6CF8)',
-              WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent',
+              fontSize: '26px', fontWeight: 800, fontFamily: "var(--font-headline, 'Space Grotesk', sans-serif)",
+              color: '#FFFFFF',
             }}>N</span>
           </div>
-          <h2 style={{ fontFamily: "'Space Grotesk', sans-serif", fontSize: '24px', fontWeight: 700, color: '#2D3748', marginBottom: '6px' }}>
+          <h2 style={{ fontFamily: "var(--font-headline, 'Space Grotesk', sans-serif)", fontSize: '24px', fontWeight: 700, color: '#0F172A', marginBottom: '6px' }}>
             Register Institution
           </h2>
-          <p style={{ fontFamily: "'Inter', sans-serif", fontSize: '13px', color: '#718096' }}>
-            Onboard your college to Nexus OBE
+          <p style={{ fontFamily: "var(--font-body, 'Inter', sans-serif)", fontSize: '14px', color: '#64748B' }}>
+            Onboard your college to Nexus OBE platform
           </p>
         </div>
 
@@ -71,47 +61,58 @@ const SignUp = ({ onNavigateToLogin }) => {
             { label: 'Master Password', type: 'password', placeholder: 'Create master password', id: 'su-password' },
           ].map(f => (
             <div key={f.id}>
-              <label style={{ display: 'block', fontSize: '12px', fontWeight: 500, color: '#718096', marginBottom: '6px', fontFamily: "'Inter', sans-serif" }}>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#475569', marginBottom: '6px', fontFamily: "var(--font-body, 'Inter', sans-serif)" }}>
                 {f.label}
               </label>
-              <input id={f.id} type={f.type} placeholder={f.placeholder}
-                style={neoInput}
-                onFocus={e => { e.currentTarget.style.boxShadow = 'inset 4px 4px 10px rgba(163,177,198,0.65), inset -4px -4px 10px rgba(255,255,255,0.90), 0 0 0 2px rgba(91,141,239,0.25)'; }}
-                onBlur={e => { e.currentTarget.style.boxShadow = 'inset 3px 3px 8px rgba(163,177,198,0.60), inset -3px -3px 8px rgba(255,255,255,0.85)'; }}
+              <input 
+                id={f.id} 
+                type={f.type} 
+                placeholder={f.placeholder}
+                className="form-input"
+                style={{
+                  width: '100%', padding: '11px 14px',
+                  borderRadius: '10px', background: '#FFFFFF',
+                  color: '#0F172A', fontSize: '14px',
+                  border: '1px solid #CBD5E1',
+                  fontFamily: "var(--font-body, 'Inter', sans-serif)",
+                  outline: 'none', transition: 'border-color 0.15s, box-shadow 0.15s',
+                  boxSizing: 'border-box',
+                }}
+                onFocus={e => {
+                  e.currentTarget.style.borderColor = '#2563EB';
+                  e.currentTarget.style.boxShadow = '0 0 0 3px rgba(37,99,235,0.15)';
+                }}
+                onBlur={e => {
+                  e.currentTarget.style.borderColor = '#CBD5E1';
+                  e.currentTarget.style.boxShadow = 'none';
+                }}
               />
             </div>
           ))}
 
-          <button id="btn-register-institution" style={{
-            marginTop: '8px',
-            background: 'linear-gradient(135deg, #5B8DEF, #7C6CF8)',
-            color: '#fff', border: 'none', borderRadius: '12px',
-            padding: '14px', fontSize: '15px', fontWeight: 600, width: '100%',
-            cursor: 'pointer', fontFamily: "'Inter', sans-serif",
-            boxShadow: '6px 6px 14px rgba(91,141,239,0.35), -3px -3px 10px rgba(255,255,255,0.60)',
-            transition: 'all 0.20s ease',
-          }}
-          onMouseEnter={e => e.currentTarget.style.boxShadow = '8px 8px 20px rgba(91,141,239,0.45), -4px -4px 12px rgba(255,255,255,0.70)'}
-          onMouseLeave={e => e.currentTarget.style.boxShadow = '6px 6px 14px rgba(91,141,239,0.35), -3px -3px 10px rgba(255,255,255,0.60)'}
-          onMouseDown={e => e.currentTarget.style.boxShadow = 'inset 4px 4px 10px rgba(91,141,239,0.35), inset -2px -2px 8px rgba(255,255,255,0.40)'}
-          onMouseUp={e => e.currentTarget.style.boxShadow = '6px 6px 14px rgba(91,141,239,0.35), -3px -3px 10px rgba(255,255,255,0.60)'}
+          {/* 3D Tactile Pill Button */}
+          <button 
+            id="btn-register-institution" 
+            className="btn btn-primary"
+            style={{
+              marginTop: '10px',
+              padding: '14px', fontSize: '15px', fontWeight: 600, width: '100%',
+              borderRadius: '9999px',
+            }}
           >
             Register Institution
           </button>
 
-          <div style={{ textAlign: 'center', fontFamily: "'Inter', sans-serif", fontSize: '13px', color: '#718096' }}>
+          <div style={{ textAlign: 'center', fontFamily: "var(--font-body, 'Inter', sans-serif)", fontSize: '13px', color: '#64748B', marginTop: '6px' }}>
             Already registered?{' '}
             <button onClick={onNavigateToLogin} style={{
-              background: 'none', border: 'none', color: '#5B8DEF',
+              background: 'none', border: 'none', color: '#2563EB',
               fontWeight: 600, cursor: 'pointer', padding: 0,
               fontFamily: 'inherit', fontSize: 'inherit',
               textDecoration: 'underline', textUnderlineOffset: '3px',
               transition: 'color 0.2s ease',
-            }}
-            onMouseEnter={e => e.currentTarget.style.color = '#7C6CF8'}
-            onMouseLeave={e => e.currentTarget.style.color = '#5B8DEF'}
-            >
-              Sign in here
+            }}>
+              Sign in to portal
             </button>
           </div>
         </div>

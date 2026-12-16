@@ -46,23 +46,88 @@ const STYLES = `
 }
 .tiptap-editor-container .ProseMirror table {
   border-collapse: collapse;
-  table-layout: fixed;
-  width: 100%;
+  table-layout: fixed !important;
+  width: 100% !important;
   margin: 0;
   overflow: hidden;
 }
+.tiptap-editor-container .ProseMirror table colgroup col:nth-child(1),
+.tiptap-editor-container .ProseMirror table th:nth-child(1) {
+  width: 8% !important;
+  max-width: 8% !important;
+  text-align: center !important;
+}
+.tiptap-editor-container .ProseMirror table colgroup col:nth-child(2),
+.tiptap-editor-container .ProseMirror table th:nth-child(2) {
+  width: 62% !important;
+  max-width: 62% !important;
+  text-align: left !important;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+.tiptap-editor-container .ProseMirror table colgroup col:nth-child(3),
+.tiptap-editor-container .ProseMirror table th:nth-child(3) {
+  width: 10% !important;
+  max-width: 10% !important;
+  text-align: center !important;
+}
+.tiptap-editor-container .ProseMirror table colgroup col:nth-child(4),
+.tiptap-editor-container .ProseMirror table th:nth-child(4) {
+  width: 10% !important;
+  max-width: 10% !important;
+  text-align: center !important;
+}
+.tiptap-editor-container .ProseMirror table colgroup col:nth-child(5),
+.tiptap-editor-container .ProseMirror table th:nth-child(5) {
+  width: 10% !important;
+  max-width: 10% !important;
+  text-align: center !important;
+}
+
 .tiptap-editor-container .ProseMirror table td,
 .tiptap-editor-container .ProseMirror table th {
   min-width: 1em;
   border: 1px solid black;
-  padding: 3px 5px;
+  padding: 4px 6px;
   vertical-align: top;
   box-sizing: border-box;
   position: relative;
 }
 .tiptap-editor-container .ProseMirror table th {
   font-weight: bold;
-  text-align: left;
+}
+.tiptap-editor-container .ProseMirror table tr > td:first-child:not([colspan]) {
+  width: 8% !important;
+  max-width: 8% !important;
+  text-align: center !important;
+}
+.tiptap-editor-container .ProseMirror table tr > td:nth-child(2):not([colspan]) {
+  width: 62% !important;
+  max-width: 62% !important;
+  text-align: left !important;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+.tiptap-editor-container .ProseMirror table tr > td:nth-child(3):not([colspan]) {
+  width: 10% !important;
+  max-width: 10% !important;
+  text-align: center !important;
+}
+.tiptap-editor-container .ProseMirror table tr > td:nth-child(4):not([colspan]) {
+  width: 10% !important;
+  max-width: 10% !important;
+  text-align: center !important;
+}
+.tiptap-editor-container .ProseMirror table tr > td:nth-child(5):not([colspan]) {
+  width: 10% !important;
+  max-width: 10% !important;
+  text-align: center !important;
+}
+.tiptap-editor-container .ProseMirror table td[colspan],
+.tiptap-editor-container .ProseMirror table th[colspan] {
+  width: 100% !important;
+  max-width: none !important;
+  text-align: center !important;
 }
 .tiptap-editor-container .ProseMirror .selectedCell:after {
   z-index: 2;
@@ -86,28 +151,28 @@ const STYLES = `
 /* ── Field component ── */
 const Field = ({ label, children }) => (
   <div>
-    <label style={{ display: 'block', fontSize: '12px', fontWeight: 500, color: '#718096', marginBottom: '6px', fontFamily: "'Inter', sans-serif" }}>
+    <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px', fontFamily: "var(--font-body)" }}>
       {label}
     </label>
     {children}
   </div>
 );
 
-/* ── Dark input styles ── */
+/* ── Enterprise input styles ── */
 const inputStyle = {
-  width: '100%', padding: '11px 14px',
-  border: '1px solid rgba(163,177,198,0.40)',
-  borderRadius: '8px', background: '#EEF2F7',
-  color: '#2D3748', fontSize: '14px',
-  fontFamily: "'Inter', sans-serif",
-  outline: 'none', transition: 'all 0.18s ease',
+  width: '100%', padding: '10px 14px',
+  border: '1px solid var(--border-default)',
+  borderRadius: 'var(--radius-sm)', background: 'var(--surface-card)',
+  color: 'var(--text-primary)', fontSize: '13px',
+  fontFamily: "var(--font-body)",
+  outline: 'none', transition: 'border-color 0.15s ease, box-shadow 0.15s ease',
   boxSizing: 'border-box',
 };
 const selectStyle = {
   ...inputStyle,
   cursor: 'pointer',
   WebkitAppearance: 'none',
-  backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%238896B0' stroke-width='2'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E")`,
+  backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2364748B' stroke-width='2'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E")`,
   backgroundRepeat: 'no-repeat',
   backgroundPosition: 'right 12px center',
   paddingRight: '36px',
@@ -146,7 +211,7 @@ const AuroraOrb = ({ part }) => (
       }}>
         <div style={{
           width: '100%', height: '100%', borderRadius: '50%',
-          background: '#EEF2F7',
+          background: '#FFFFFF',
           display: 'flex', alignItems: 'center', justifyContent: 'center',
         }}>
           <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="url(#gg)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -165,11 +230,11 @@ const AuroraOrb = ({ part }) => (
     <div style={{ textAlign: 'center' }}>
       <div style={{
         fontFamily: "'Space Grotesk', sans-serif", fontSize: '18px', fontWeight: 700,
-        color: '#2D3748', marginBottom: '8px',
+        color: '#0F172A', marginBottom: '8px',
       }}>
         AI crafting Part {part} questions
       </div>
-      <div style={{ fontFamily: "'Inter', sans-serif", fontSize: '13px', color: '#718096' }}>
+      <div style={{ fontFamily: "'Inter', sans-serif", fontSize: '13px', color: '#64748B' }}>
         Analysing syllabus and generating questions…
       </div>
     </div>
@@ -181,14 +246,14 @@ const MenuBar = ({ editor }) => {
   if (!editor) return null;
 
   return (
-    <div style={{ padding: '8px 16px', borderBottom: '1px solid rgba(163,177,198,0.40)', display: 'flex', gap: '8px', flexWrap: 'wrap', background: '#F4F7FB' }}>
+    <div style={{ padding: '8px 16px', borderBottom: '1px solid #E2E8F0', display: 'flex', gap: '8px', flexWrap: 'wrap', background: '#F8FAFC' }}>
       <button onClick={() => editor.chain().focus().toggleBold().run()} disabled={!editor.can().chain().focus().toggleBold().run()} className={`neo-button ${editor.isActive('bold') ? 'active' : ''}`}>Bold</button>
       <button onClick={() => editor.chain().focus().toggleItalic().run()} disabled={!editor.can().chain().focus().toggleItalic().run()} className={`neo-button ${editor.isActive('italic') ? 'active' : ''}`}>Italic</button>
       <button onClick={() => editor.chain().focus().setTextAlign('left').run()} className={`neo-button ${editor.isActive({ textAlign: 'left' }) ? 'active' : ''}`}>Left</button>
       <button onClick={() => editor.chain().focus().setTextAlign('center').run()} className={`neo-button ${editor.isActive({ textAlign: 'center' }) ? 'active' : ''}`}>Center</button>
       <button onClick={() => editor.chain().focus().setTextAlign('right').run()} className={`neo-button ${editor.isActive({ textAlign: 'right' }) ? 'active' : ''}`}>Right</button>
       
-      <div style={{ width: '1px', background: 'rgba(163,177,198,0.40)', margin: '0 4px' }}></div>
+      <div style={{ width: '1px', background: '#E2E8F0', margin: '0 4px' }}></div>
       
       <button onClick={() => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} className="neo-button">Insert Table</button>
       <button onClick={() => editor.chain().focus().addColumnBefore().run()} disabled={!editor.can().addColumnBefore()} className="neo-button">Add Col Before</button>
@@ -213,6 +278,7 @@ const ExamWizard = () => {
     teacherId: 1, courseId: 101,
     date: '', department: '', yearSem: '',
     maxMarks: '100', duration: '3 Hours',
+    degreeExamTitle: 'B.E. / B.Tech. DEGREE EXAMINATIONS',
   });
 
   const [settings, setSettings]             = useState(null);
@@ -309,50 +375,89 @@ const ExamWizard = () => {
   const formatDate = d => { if (!d) return ''; const p = d.split('-'); return p.length === 3 ? `${p[2]}-${p[1]}-${p[0]}` : d; };
 
   const buildHeaderHtml = (st, cfg) => {
-    const instName = st?.institutionName || 'INSTITUTION NAME';
-    const affText = st?.affiliationText || 'Affiliation Text';
+    const instName = st?.institutionName || 'NANDHA COLLEGE OF TECHNOLOGY (AUTONOMOUS)';
+    const affText = st?.affiliationText || '(Approved by AICTE, New Delhi | Affiliated to Anna University)';
+    const rollNoBoxes = Math.max(1, Math.min(15, parseInt(st?.rollNoBoxes, 10) || 13));
+    const qpCodeBoxes = Math.max(1, Math.min(7, parseInt(st?.qpCodeBoxes, 10) || 5));
     const qpCode = generateQPCode(cfg);
     const fmtDate = formatDate(cfg.date);
-    const logoHtml = st?.logoUrl ? `<img src="${st.logoUrl}" alt="Logo" style="height: 60px; object-fit: contain;" />` : '';
+    const degreeTitleHtml = cfg.degreeExamTitle && cfg.degreeExamTitle.trim() ? `
+      <div style="margin-top: 5px; font-size: 13px; font-weight: bold; font-family: 'Times New Roman', serif;">${cfg.degreeExamTitle.trim()}</div>` : '';
+    const logoHtml = st?.logoUrl ? `
+      <div style="position: absolute; left: 0; top: 50%; transform: translateY(-50%); width: 80px; height: 80px; display: flex; align-items: center; justify-content: center;">
+        <img src="${st.logoUrl}" alt="Logo" style="width: 80px; height: 80px; object-fit: contain;" />
+      </div>` : '';
+    const rollBoxWidth = rollNoBoxes > 12 ? '13px' : '15px';
+    const qpBoxWidth = qpCodeBoxes > 5 ? '13px' : '15px';
+
     return `
-      <div style="border: 1px solid black; padding: 2rem; background: white; color: black; margin-bottom: 2rem;">
-        <table style="width: 100%; border: none; margin-bottom: 20px;">
-          <tbody>
-            <tr>
-              <td style="width: 80px; text-align: center; border: none;">${logoHtml}</td>
-              <td style="text-align: center; border: none;">
-                <h1 style="font-size: 18px; font-weight: bold; margin: 0; font-family: 'Times New Roman', serif;">${instName}</h1>
-                <p style="font-size: 14px; margin: 4px 0 0 0; font-family: 'Times New Roman', serif;">${affText}</p>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-        <table style="width: 100%; font-family: 'Times New Roman', serif; font-size: 14px; font-weight: bold; border-collapse: collapse; margin-bottom: 10px;">
-          <tbody>
-            <tr>
-              <td style="padding: 8px; border: none; width: 50%;">REGISTER No. : ${'__________'.repeat(2)}</td>
-              <td style="padding: 8px; border: none; width: 50%;">CODE : ${qpCode || '__________'}</td>
-            </tr>
-            <tr>
-              <td style="padding: 8px; border: none;">ACADEMIC YEAR : ____________________</td>
-              <td style="padding: 8px; border: none;">YEAR / SEM : ${cfg.yearSem || '___________'}</td>
-            </tr>
-            <tr>
-              <td style="padding: 8px; border: none;">EXAM TYPE : ${cfg.examType || '____________________'}</td>
-              <td style="padding: 8px; border: none;">MAX MARKS : ${cfg.maxMarks || '___________'}</td>
-            </tr>
-            <tr>
-              <td style="padding: 8px; border: none;">DEPARTMENT : ${cfg.department || '____________________'}</td>
-              <td style="padding: 8px; border: none;">DURATION : ${cfg.duration || '___________'}</td>
-            </tr>
-            <tr>
-              <td style="padding: 8px; border: none;">DATE : ${fmtDate || '____________________'}</td>
-              <td style="padding: 8px; border: none;"></td>
-            </tr>
-          </tbody>
-        </table>
-        <div style="border-top:1px solid black;padding-top:1rem;font-family:'Times New Roman',serif;font-size:14px;font-weight:bold; color: black;">
-          SUBJECT CODE &amp; NAME : ${cfg.subject}
+      <div style="border: 1.5px solid black; padding: 24px 28px; background: white; color: black; margin-bottom: 20px; font-family: 'Times New Roman', serif; box-sizing: border-box;">
+        
+        <!-- Header Top: Flexbox with Absolute Left Logo and Centered Text -->
+        <div style="position: relative; display: flex; align-items: center; justify-content: center; min-height: 85px; margin-bottom: 14px; border-bottom: 1.5px solid black; padding-bottom: 12px;">
+          ${logoHtml}
+          <div style="text-align: center; width: 100%; padding-left: ${st?.logoUrl ? '90px' : '0'}; padding-right: ${st?.logoUrl ? '90px' : '0'}; box-sizing: border-box;">
+            <h1 style="font-size: 16px; font-weight: bold; margin: 0 0 4px 0; text-transform: uppercase; letter-spacing: 0.02em;">${instName}</h1>
+            <p style="font-size: 12px; margin: 2px 0 0 0; font-style: italic;">${affText}</p>
+            ${degreeTitleHtml}
+          </div>
+        </div>
+
+        <!-- Strict 2-column Grid Metadata Boxes (Clean Alignment) -->
+        <div style="display: grid; grid-template-columns: 1.12fr 0.88fr; gap: 1.25rem; font-size: 11.5px; font-weight: bold; color: black; margin-bottom: 12px;">
+          <!-- Left Column -->
+          <div style="display: flex; flex-direction: column; gap: 0.6rem;">
+            <div style="display: flex; align-items: center; justify-content: space-between; height: 24px;">
+              <span style="white-space: nowrap; margin-right: 6px; min-width: 105px;">REGISTER No. :</span>
+              <div style="display: flex; gap: 2px; margin-left: auto;">
+                ${Array(rollNoBoxes).fill(`<div style="width: ${rollBoxWidth}; height: 22px; border: 1px solid black; box-sizing: border-box;"></div>`).join('')}
+              </div>
+            </div>
+            <div style="display: flex; align-items: center; justify-content: space-between; height: 24px;">
+              <span style="white-space: nowrap; margin-right: 6px; min-width: 105px;">ACADEMIC YEAR :</span>
+              <div style="flex: 1; height: 22px; border: 1px solid black; box-sizing: border-box; text-align: center; line-height: 20px;">2024–2025</div>
+            </div>
+            <div style="display: flex; align-items: center; justify-content: space-between; height: 24px;">
+              <span style="white-space: nowrap; margin-right: 6px; min-width: 105px;">EXAM TYPE :</span>
+              <div style="flex: 1; height: 22px; border: 1px solid black; box-sizing: border-box; text-align: center; line-height: 20px;">${cfg.examType || ''}</div>
+            </div>
+            <div style="display: flex; align-items: center; justify-content: space-between; height: 24px;">
+              <span style="white-space: nowrap; margin-right: 6px; min-width: 105px;">DEPARTMENT :</span>
+              <div style="flex: 1; height: 22px; border: 1px solid black; box-sizing: border-box; text-align: center; line-height: 20px;">${cfg.department || ''}</div>
+            </div>
+            <div style="display: flex; align-items: center; justify-content: space-between; height: 24px;">
+              <span style="white-space: nowrap; margin-right: 6px; min-width: 105px;">DATE :</span>
+              <div style="flex: 1; height: 22px; border: 1px solid black; box-sizing: border-box; text-align: center; line-height: 20px;">${fmtDate || ''}</div>
+            </div>
+          </div>
+
+          <!-- Right Column -->
+          <div style="display: flex; flex-direction: column; gap: 0.6rem;">
+            <div style="display: flex; align-items: center; justify-content: space-between; height: 24px;">
+              <span style="white-space: nowrap; margin-right: 6px; min-width: 160px;">QUESTION PAPER CODE :</span>
+              <div style="display: flex; gap: 2px; margin-left: auto;">
+                ${Array(qpCodeBoxes).fill(`<div style="width: ${qpBoxWidth}; height: 22px; border: 1px solid black; box-sizing: border-box;"></div>`).join('')}
+              </div>
+            </div>
+            <div style="display: flex; align-items: center; justify-content: space-between; height: 24px;">
+              <span style="white-space: nowrap; margin-right: 6px; min-width: 160px;">YEAR / SEM :</span>
+              <div style="flex: 1; height: 22px; border: 1px solid black; box-sizing: border-box; text-align: center; line-height: 20px;">${cfg.yearSem || ''}</div>
+            </div>
+            <div style="display: flex; align-items: center; justify-content: space-between; height: 24px;">
+              <span style="white-space: nowrap; margin-right: 6px; min-width: 160px;">MAX MARKS :</span>
+              <div style="flex: 1; height: 22px; border: 1px solid black; box-sizing: border-box; text-align: center; line-height: 20px;">${cfg.maxMarks || ''}</div>
+            </div>
+            <div style="display: flex; align-items: center; justify-content: space-between; height: 24px;">
+              <span style="white-space: nowrap; margin-right: 6px; min-width: 160px;">DURATION :</span>
+              <div style="flex: 1; height: 22px; border: 1px solid black; box-sizing: border-box; text-align: center; line-height: 20px;">${cfg.duration || ''}</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Subject Code & Name -->
+        <div style="border-top: 1px solid black; padding-top: 8px; display: flex; align-items: center; gap: 10px; font-family: 'Times New Roman', serif; font-size: 11.5px; font-weight: bold; color: black;">
+          <span style="white-space: nowrap;">SUBJECT CODE &amp; NAME :</span>
+          <div style="flex: 1; height: 22px; border: 1px solid black; box-sizing: border-box; padding: 2px 8px; line-height: 18px;">${cfg.subject || ''}</div>
         </div>
       </div>`;
   };
@@ -442,7 +547,12 @@ const ExamWizard = () => {
     } catch (err) { console.error(err); alert('Error saving exam.'); }
   };
 
-  const neoCard = { background: '#EEF2F7', border: 'none', borderRadius: '16px', boxShadow: '6px 6px 14px rgba(163,177,198,0.65), -6px -6px 14px rgba(255,255,255,0.90)' };
+  const neoCard = { 
+    background: 'var(--surface-card)', 
+    border: '1px solid var(--border-subtle)', 
+    borderRadius: 'var(--radius-xl)', 
+    boxShadow: 'var(--shadow-1)' 
+  };
 
   return (
     <>
@@ -490,23 +600,36 @@ const ExamWizard = () => {
                 {showDropdown && filteredCourses.length > 0 && (
                   <ul style={{
                     position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 50,
-                    background: '#EEF2F7', border: '1px solid rgba(99,179,237,0.18)',
-                    borderRadius: '10px', marginTop: '6px', padding: '6px 0',
+                    background: 'var(--surface-card)', border: '1px solid var(--border-default)',
+                    borderRadius: 'var(--radius-md)', marginTop: '6px', padding: '6px 0',
                     listStyle: 'none', maxHeight: '220px', overflowY: 'auto',
-                    boxShadow: '8px 8px 20px rgba(163,177,198,0.65), -8px -8px 20px rgba(255,255,255,0.90)',
+                    boxShadow: 'var(--shadow-3)',
                   }}>
                     {filteredCourses.map((c, i) => (
                       <li key={i}
                         onClick={() => handleSelectCourse(c)}
-                        style={{ padding: '10px 16px', cursor: 'pointer', borderBottom: i < filteredCourses.length-1 ? '1px solid rgba(163,177,198,0.20)' : 'none', fontFamily: "'Inter', sans-serif", fontSize: '13px', color: '#2D3748' }}
+                        style={{ padding: '10px 16px', cursor: 'pointer', borderBottom: i < filteredCourses.length-1 ? '1px solid var(--border-subtle)' : 'none', fontFamily: "var(--font-body)", fontSize: '13px', color: 'var(--text-primary)' }}
+                        onMouseEnter={e => e.currentTarget.style.background = 'var(--neutral-50)'}
+                        onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
                       >
-                        <span style={{ fontWeight: 600, color: '#3B82F6', fontFamily: "'JetBrains Mono', monospace", marginRight: 8 }}>{c.courseId}</span>
+                        <span style={{ fontWeight: 700, color: 'var(--primary-600)', fontFamily: "var(--font-mono)", marginRight: 8 }}>{c.courseId}</span>
                         {c.courseName}
                       </li>
                     ))}
                   </ul>
                 )}
               </div>
+
+              <Field label="Degree / Examination Header">
+                <input
+                  type="text"
+                  name="degreeExamTitle"
+                  value={config.degreeExamTitle}
+                  onChange={handleConfigChange}
+                  placeholder="e.g. B.E. / B.Tech. DEGREE EXAMINATIONS"
+                  style={inputStyle}
+                />
+              </Field>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
                 <Field label="Exam Type">
@@ -535,21 +658,21 @@ const ExamWizard = () => {
                     {showDeptDropdown && (
                       <div style={{
                         position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 50,
-                        background: '#EEF2F7', border: '1px solid rgba(99,179,237,0.18)',
-                        borderRadius: '10px', marginTop: '6px', padding: '6px 0',
+                        background: '#FFFFFF', border: '1px solid #CBD5E1',
+                        borderRadius: '12px', marginTop: '6px', padding: '6px 0',
                         maxHeight: '200px', overflowY: 'auto',
-                        boxShadow: '8px 8px 20px rgba(163,177,198,0.65), -8px -8px 20px rgba(255,255,255,0.90)',
+                        boxShadow: '0 10px 25px -5px rgba(0,0,0,0.1), 0 8px 10px -6px rgba(0,0,0,0.05)',
                       }}>
-                        <label style={{ display: 'flex', alignItems: 'center', padding: '10px 16px', cursor: 'pointer', fontFamily: "'Inter', sans-serif", fontSize: '13px', color: '#2D3748', gap: '10px', borderBottom: '1px solid rgba(163,177,198,0.20)' }}>
-                          <input type="checkbox" checked={isDeptSelected('Common to All')} onChange={() => handleDeptToggle('Common to All')} style={{ accentColor: '#3B82F6' }}/>
+                        <label style={{ display: 'flex', alignItems: 'center', padding: '10px 16px', cursor: 'pointer', fontFamily: "var(--font-body, 'Inter', sans-serif)", fontSize: '13px', color: '#0F172A', gap: '10px', borderBottom: '1px solid #F1F5F9' }}>
+                          <input type="checkbox" checked={isDeptSelected('Common to All')} onChange={() => handleDeptToggle('Common to All')} style={{ accentColor: '#2563EB' }}/>
                           <strong>Common to All</strong>
                         </label>
                         {departments.map(d => {
                           const sn = getShortName(d.departmentName);
                           return (
-                            <label key={d.departmentCode} style={{ display: 'flex', alignItems: 'center', padding: '10px 16px', cursor: 'pointer', fontFamily: "'Inter', sans-serif", fontSize: '13px', color: '#2D3748', gap: '10px', borderBottom: '1px solid rgba(163,177,198,0.20)' }}>
-                              <input type="checkbox" checked={isDeptSelected(sn)} onChange={() => handleDeptToggle(d)} style={{ accentColor: '#3B82F6' }}/>
-                              {d.departmentName} <span style={{ color: '#3B82F6', fontFamily: "'JetBrains Mono', monospace", fontSize: '11px' }}>({sn})</span>
+                            <label key={d.departmentCode} style={{ display: 'flex', alignItems: 'center', padding: '10px 16px', cursor: 'pointer', fontFamily: "var(--font-body, 'Inter', sans-serif)", fontSize: '13px', color: '#0F172A', gap: '10px', borderBottom: '1px solid #F1F5F9' }}>
+                              <input type="checkbox" checked={isDeptSelected(sn)} onChange={() => handleDeptToggle(d)} style={{ accentColor: '#2563EB' }}/>
+                              {d.departmentName} <span style={{ color: '#2563EB', fontFamily: "var(--font-mono, 'JetBrains Mono', monospace)", fontSize: '11px', fontWeight: 600 }}>({sn})</span>
                             </label>
                           );
                         })}
@@ -577,20 +700,12 @@ const ExamWizard = () => {
 
               <button
                 id="btn-proceed-to-generation"
+                className="btn btn-primary btn-lg"
                 onClick={() => { setIsSessionActive(true); updateEditorContent('', '', ''); }}
-                style={{
-                  alignSelf: 'flex-start', marginTop: '8px',
-                  background: 'linear-gradient(135deg, #3B82F6, #8B5CF6)',
-                  color: '#fff', border: 'none', borderRadius: '10px',
-                  padding: '12px 28px', fontSize: '14px', fontWeight: 600,
-                  cursor: 'pointer', fontFamily: "'Inter', sans-serif",
-                  display: 'flex', alignItems: 'center', gap: '8px',
-                  transition: 'all 0.18s ease',
-                  boxShadow: '0 0 20px rgba(59,130,246,0.25)',
-                }}
+                style={{ alignSelf: 'flex-start', marginTop: '12px' }}
               >
                 Start Session
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
               </button>
             </div>
           </div>
@@ -601,28 +716,33 @@ const ExamWizard = () => {
           FULLSCREEN SESSION VIEW
          ══════════════════════════════════════════ */}
       {isSessionActive && (
-        <div style={{ position: 'fixed', inset: 0, zIndex: 1000, background: '#E8EDF3', display: 'flex', flexDirection: 'column' }}>
+        <div style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'var(--surface)', display: 'flex', flexDirection: 'column' }}>
           {/* Header */}
-          <header style={{ height: '60px', background: '#EEF2F7', borderBottom: '1px solid rgba(163,177,198,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 24px', boxShadow: '0 4px 12px rgba(163,177,198,0.2)' }}>
+          <header style={{ height: '60px', background: 'var(--surface-card)', borderBottom: '1px solid var(--border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 24px', boxShadow: 'var(--shadow-1)' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
               <div style={{
-                width: 32, height: 32, borderRadius: '8px',
-                background: 'linear-gradient(135deg, #3B82F6, #8B5CF6)',
+                width: 32, height: 32, borderRadius: 'var(--radius-sm)',
+                background: 'var(--primary-600)',
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
+                boxShadow: '0 2px 6px rgba(37,99,235,0.35)',
               }}>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                   <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
                 </svg>
               </div>
-              <h2 style={{ margin: 0, fontFamily: "'Space Grotesk', sans-serif", fontSize: '18px', color: '#2D3748' }}>Exam Generation Session — {config.subject || 'Untitled'}</h2>
+              <h2 style={{ margin: 0, fontFamily: "var(--font-headline)", fontSize: '18px', color: 'var(--text-primary)', fontWeight: 700 }}>
+                Exam Generation Session — {config.subject || 'Untitled'}
+              </h2>
             </div>
             <button 
+              className="btn btn-secondary btn-sm"
               onClick={() => {
                 if(window.confirm('Are you sure you want to exit? Unsaved progress will be lost.')) {
                   setIsSessionActive(false);
                 }
               }} 
-              style={{ background: 'transparent', border: '1px solid rgba(224,82,82,0.5)', color: '#E05252', borderRadius: '8px', padding: '8px 16px', cursor: 'pointer', fontWeight: 600, fontFamily: "'Inter', sans-serif" }}>
+              style={{ color: 'var(--error-text)', borderColor: 'var(--error-border)' }}
+            >
               Exit Session
             </button>
           </header>
@@ -631,7 +751,7 @@ const ExamWizard = () => {
           <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
             
             {/* Left: TipTap Editor */}
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', background: 'white', margin: '24px', borderRadius: '12px', boxShadow: 'var(--neo-shadow)', overflow: 'hidden' }}>
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', background: 'var(--surface-card)', margin: '20px', borderRadius: 'var(--radius-xl)', border: '1px solid var(--border-subtle)', boxShadow: 'var(--shadow-1)', overflow: 'hidden' }}>
               <MenuBar editor={editor} />
               <div style={{ flex: 1, overflowY: 'auto', padding: '24px' }} className="tiptap-editor-container">
                  <EditorContent editor={editor} />
@@ -639,8 +759,8 @@ const ExamWizard = () => {
             </div>
 
             {/* Right: AI Controls */}
-            <div style={{ width: '320px', background: '#F4F7FB', borderLeft: '1px solid rgba(163,177,198,0.3)', padding: '24px', display: 'flex', flexDirection: 'column', gap: '16px', overflowY: 'auto', position: 'relative' }}>
-              <h3 style={{ margin: '0 0 16px', fontSize: '16px', fontFamily: "'Space Grotesk', sans-serif" }}>AI Assistant</h3>
+            <div style={{ width: '320px', background: 'var(--surface-card)', borderLeft: '1px solid var(--border-subtle)', padding: '24px', display: 'flex', flexDirection: 'column', gap: '16px', overflowY: 'auto', position: 'relative' }}>
+              <h3 style={{ margin: '0 0 8px', fontSize: '16px', fontFamily: "var(--font-headline)", fontWeight: 700, color: 'var(--text-primary)' }}>AI Assistant</h3>
               
               {generatingPart !== null && <AuroraOrb part={generatingPart} />}
 
@@ -649,8 +769,8 @@ const ExamWizard = () => {
                   key={part} 
                   onClick={() => handleGeneratePart(part)} 
                   disabled={generatingPart !== null} 
-                  className="action-primary-btn" 
-                  style={{ justifyContent: 'center', width: '100%', padding: '12px', fontSize: '14px', background: 'white', color: '#3B82F6', border: '1px solid #3B82F6' }}
+                  className="btn btn-primary" 
+                  style={{ width: '100%', padding: '12px' }}
                 >
                    Generate Part {part}
                 </button>
@@ -658,11 +778,11 @@ const ExamWizard = () => {
 
               <div style={{ flex: 1 }} />
 
-              <div style={{ borderTop: '1px solid rgba(163,177,198,0.3)', paddingTop: '24px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                 <button onClick={() => handleSave('DRAFT')} disabled={generatingPart !== null} className="btn-secondary" style={{ width: '100%', justifyContent: 'center', padding: '12px' }}>
+              <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: '20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                 <button onClick={() => handleSave('DRAFT')} disabled={generatingPart !== null} className="btn btn-secondary" style={{ width: '100%', padding: '12px' }}>
                     Save as Draft
                  </button>
-                 <button onClick={() => handleSave('COMPLETED')} disabled={generatingPart !== null} className="btn-success" style={{ width: '100%', justifyContent: 'center', padding: '12px' }}>
+                 <button onClick={() => handleSave('COMPLETED')} disabled={generatingPart !== null} className="btn btn-success" style={{ width: '100%', padding: '12px' }}>
                     Complete & Save
                  </button>
               </div>

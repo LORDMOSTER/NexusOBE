@@ -33,7 +33,7 @@ public class NemotronService {
         requestBody.put("messages", List.of(
             Map.of("role", "user", "content", prompt)
         ));
-        requestBody.put("temperature", 0.3);
+        requestBody.put("temperature", 0.1);
         requestBody.put("max_tokens", 4000);
 
         HttpEntity<Map<String, Object>> request = new HttpEntity<>(requestBody, headers);

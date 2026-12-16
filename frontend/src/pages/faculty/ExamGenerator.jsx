@@ -39,7 +39,7 @@ const ExamGenerator = () => {
           className="btn btn-primary" 
           style={{ padding: '14px 32px', fontSize: '16px', borderRadius: '30px', boxShadow: 'var(--shadow-md)' }}
         >
-          Start Wizard 🚀
+          Start Wizard
         </button>
 
       </div>

@@ -44,26 +44,64 @@ const FacultyLayout = ({ onLogout, currentUser }) => {
       case 'dashboard': return <FacultyDashboard onNavigate={setActiveTab} currentUser={currentUser} />;
       case 'generate':  return <ExamWizard />;
       case 'questions': return (
-        <div style={{ padding: '28px', display: 'flex', flexDirection: 'column', gap: '24px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', maxWidth: '1000px', margin: '0 auto', width: '100%' }}>
           <div>
-            <h1 style={{ fontFamily: "'Space Grotesk', sans-serif", fontSize: '24px', fontWeight: 700, color: '#2D3748', marginBottom: '6px' }}>Question Bank</h1>
-            <p style={{ color: '#718096', fontFamily: "'Inter', sans-serif", fontSize: '14px' }}>Your question repository — coming soon.</p>
+            <h1 style={{ fontFamily: "var(--font-headline)", fontSize: '26px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '4px' }}>
+              Question Bank Repository
+            </h1>
+            <p style={{ color: 'var(--text-muted)', fontSize: '13px' }}>
+              Institutional question library categorized by Blooms Taxonomy level and Course Outcomes.
+            </p>
           </div>
-          <div style={{ background: '#EEF2F7', border: 'none', borderRadius: '16px', padding: '48px', textAlign: 'center', boxShadow: '6px 6px 14px rgba(163,177,198,0.65), -6px -6px 14px rgba(255,255,255,0.90)' }}>
-            <div style={{ fontSize: '40px', marginBottom: '12px' }}>📚</div>
-            <p style={{ color: '#718096', fontFamily: "'Inter', sans-serif" }}>Question Bank module coming soon.</p>
+          <div className="card" style={{ padding: '60px 40px', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px' }}>
+            <div style={{ width: 64, height: 64, borderRadius: 'var(--radius-xl)', background: 'var(--primary-50)', color: 'var(--primary-600)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+                <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+              </svg>
+            </div>
+            <div>
+              <div style={{ fontSize: '18px', fontWeight: '700', color: 'var(--text-primary)', fontFamily: 'var(--font-headline)' }}>
+                Question Bank Module
+              </div>
+              <p style={{ color: 'var(--text-muted)', fontSize: '13px', marginTop: '4px', maxWidth: '360px' }}>
+                Store, categorize, and pull authenticated questions into exams with cognitive taxonomy tags.
+              </p>
+            </div>
+            <button className="btn btn-primary" onClick={() => setActiveTab('generate')}>
+              Draft Exam Instead →
+            </button>
           </div>
         </div>
       );
       case 'courses': return (
-        <div style={{ padding: '28px', display: 'flex', flexDirection: 'column', gap: '24px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', maxWidth: '1000px', margin: '0 auto', width: '100%' }}>
           <div>
-            <h1 style={{ fontFamily: "'Space Grotesk', sans-serif", fontSize: '24px', fontWeight: 700, color: '#2D3748', marginBottom: '6px' }}>My Courses</h1>
-            <p style={{ color: '#718096', fontFamily: "'Inter', sans-serif", fontSize: '14px' }}>Courses assigned to you this semester.</p>
+            <h1 style={{ fontFamily: "var(--font-headline)", fontSize: '26px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '4px' }}>
+              Assigned Semester Courses
+            </h1>
+            <p style={{ color: 'var(--text-muted)', fontSize: '13px' }}>
+              Courses and lab allocations assigned to you for the current academic session.
+            </p>
           </div>
-          <div style={{ background: '#EEF2F7', border: 'none', borderRadius: '16px', padding: '48px', textAlign: 'center', boxShadow: '6px 6px 14px rgba(163,177,198,0.65), -6px -6px 14px rgba(255,255,255,0.90)' }}>
-            <div style={{ fontSize: '40px', marginBottom: '12px' }}>🎓</div>
-            <p style={{ color: '#718096', fontFamily: "'Inter', sans-serif" }}>My Courses module coming soon.</p>
+          <div className="card" style={{ padding: '60px 40px', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px' }}>
+            <div style={{ width: 64, height: 64, borderRadius: 'var(--radius-xl)', background: 'var(--secondary-50)', color: 'var(--secondary-600)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M22 10v6M2 10l10-5 10 5-10 5z"></path>
+                <path d="M6 12v5c3 3 9 3 12 0v-5"></path>
+              </svg>
+            </div>
+            <div>
+              <div style={{ fontSize: '18px', fontWeight: '700', color: 'var(--text-primary)', fontFamily: 'var(--font-headline)' }}>
+                Course Allocation Directory
+              </div>
+              <p style={{ color: 'var(--text-muted)', fontSize: '13px', marginTop: '4px', maxWidth: '360px' }}>
+                View assigned subject syllabi, unit topics, and student outcome performance matrices.
+              </p>
+            </div>
+            <button className="btn btn-secondary" onClick={() => setActiveTab('dashboard')}>
+              Back to Dashboard
+            </button>
           </div>
         </div>
       );
@@ -72,31 +110,32 @@ const FacultyLayout = ({ onLogout, currentUser }) => {
   };
 
   return (
-    <div style={{ display: 'flex', height: '100vh', width: '100%', background: '#E8EDF3', overflow: 'hidden' }}>
+    <div style={{ display: 'flex', height: '100vh', width: '100%', background: 'var(--surface)', overflow: 'hidden' }}>
 
       {/* ── SIDEBAR (violet accent) ── */}
       <aside className="ledger-sidebar" style={{
         width: '240px', flexShrink: 0,
         display: 'flex', flexDirection: 'column',
-        boxShadow: '4px 0 16px rgba(163,177,198,0.40)',
+        background: 'var(--neutral-900)',
+        borderRight: '1px solid var(--neutral-800)',
       }}>
         {/* Logo lockup */}
-        <div style={{ padding: '20px 20px 16px', borderBottom: '1px solid rgba(163,177,198,0.22)' }}>
+        <div style={{ padding: '20px 20px 16px', borderBottom: '1px solid var(--neutral-800)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
             <div style={{
-              width: 34, height: 34, borderRadius: '8px',
-              background: 'linear-gradient(135deg, #7C6CF8, #5B8DEF)',
+              width: 36, height: 36, borderRadius: 'var(--radius-lg)',
+              background: 'var(--secondary-500)',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
-              flexShrink: 0, boxShadow: '3px 3px 8px rgba(124,108,248,0.30), -2px -2px 6px rgba(255,255,255,0.60)',
+              flexShrink: 0, boxShadow: '0 2px 8px rgba(99,102,241,0.40)',
             }}>
-              <span style={{ fontSize: '16px', fontWeight: 700, color: '#fff', fontFamily: "'Space Grotesk', sans-serif" }}>N</span>
+              <span style={{ fontSize: '18px', fontWeight: 700, color: '#ffffff', fontFamily: "'Space Grotesk', sans-serif" }}>N</span>
             </div>
             <div>
-              <div style={{ fontSize: '14px', fontWeight: 700, color: '#2D3748', fontFamily: "'Space Grotesk', sans-serif", lineHeight: 1.2 }}>
+              <div style={{ fontSize: '15px', fontWeight: 700, color: '#ffffff', fontFamily: "var(--font-headline)", lineHeight: 1.2 }}>
                 Nexus OBE
               </div>
-              <div style={{ fontSize: '11px', color: '#7C6CF8', fontFamily: "'Inter', sans-serif", marginTop: '2px', fontWeight: 500 }}>
-                Faculty portal
+              <div style={{ fontSize: '11px', color: 'var(--secondary-400)', fontFamily: "var(--font-body)", marginTop: '2px', fontWeight: 600 }}>
+                Faculty Portal
               </div>
             </div>
           </div>
@@ -105,22 +144,21 @@ const FacultyLayout = ({ onLogout, currentUser }) => {
         {/* Nav — violet active state override */}
         <style>{`
           .faculty-nav .ledger-rail-item.active {
-            color: #8B5CF6 !important;
-            background: rgba(139,92,246,0.12) !important;
+            color: var(--secondary-400) !important;
+            background: rgba(99,102,241,0.15) !important;
           }
           .faculty-nav .ledger-rail-item.active::before {
-            background: #8B5CF6 !important;
-            box-shadow: 0 0 8px #8B5CF6 !important;
+            background: var(--secondary-500) !important;
           }
           .faculty-nav .ledger-rail-item:hover {
-            background: rgba(139,92,246,0.06) !important;
+            background: rgba(99,102,241,0.08) !important;
           }
         `}</style>
         <nav className="faculty-nav" style={{ flex: 1, paddingTop: '16px', display: 'flex', flexDirection: 'column', overflowY: 'auto' }}>
           <div style={{
-            fontSize: '10px', fontWeight: 600, color: '#4A5568',
+            fontSize: '10px', fontWeight: 600, color: 'var(--neutral-500)',
             padding: '0 20px 10px',
-            fontFamily: "'Inter', sans-serif",
+            fontFamily: "var(--font-mono)",
             letterSpacing: '0.08em', textTransform: 'uppercase',
           }}>
             Main menu
@@ -136,40 +174,40 @@ const FacultyLayout = ({ onLogout, currentUser }) => {
               {item.id === 'generate' && (
                 <span style={{
                   marginLeft: 'auto', fontSize: '9px', fontWeight: 600,
-                  padding: '2px 6px', borderRadius: '4px',
-                  background: 'rgba(139,92,246,0.20)',
-                  color: '#8B5CF6', letterSpacing: '0.04em',
-                  fontFamily: "'Inter', sans-serif",
+                  padding: '2px 6px', borderRadius: 'var(--radius-xs)',
+                  background: 'rgba(99,102,241,0.18)',
+                  color: 'var(--secondary-400)', letterSpacing: '0.04em',
+                  fontFamily: "var(--font-mono)",
                 }}>AI</span>
               )}
             </button>
           ))}
         </nav>
 
-        <div style={{ borderTop: '1px solid rgba(163,177,198,0.22)' }}>
+        <div style={{ borderTop: '1px solid var(--neutral-800)' }}>
           <div style={{ padding: '14px 20px', display: 'flex', alignItems: 'center', gap: '10px' }}>
             <div style={{
-              width: 34, height: 34, borderRadius: '50%',
-              background: 'linear-gradient(135deg, #7C6CF8, #5B8DEF)',
+              width: 34, height: 34, borderRadius: 'var(--radius-full)',
+              background: 'var(--secondary-600)',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
               fontSize: '14px', fontWeight: 700, flexShrink: 0, color: '#fff',
-              fontFamily: "'Space Grotesk', sans-serif",
-              boxShadow: '3px 3px 8px rgba(124,108,248,0.30), -2px -2px 6px rgba(255,255,255,0.60)',
+              fontFamily: "var(--font-headline)",
+              boxShadow: '0 2px 6px rgba(99,102,241,0.35)',
             }}>
               {initial}
             </div>
             <div style={{ overflow: 'hidden', flex: 1 }}>
               <div style={{
-                fontSize: '13px', fontWeight: 600, color: '#2D3748',
+                fontSize: '13px', fontWeight: 600, color: '#ffffff',
                 overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                fontFamily: "'Inter', sans-serif",
+                fontFamily: "var(--font-body)",
               }}>
                 {currentUser?.fullName || 'Faculty'}
               </div>
               <div style={{
-                fontSize: '10px', color: '#8B5CF6',
-                fontFamily: "'JetBrains Mono', monospace",
-                letterSpacing: '0.05em', marginTop: '1px',
+                fontSize: '10px', color: 'var(--secondary-400)',
+                fontFamily: "var(--font-mono)",
+                letterSpacing: '0.05em', marginTop: '1px', fontWeight: 600,
               }}>
                 {currentUser?.role?.replace('ROLE_', '') || 'FACULTY'}
               </div>
@@ -179,7 +217,7 @@ const FacultyLayout = ({ onLogout, currentUser }) => {
           {currentUser?.role === 'ROLE_ADMIN' && (
             <button
               className="ledger-rail-item"
-              style={{ fontSize: '12px', color: '#718096' }}
+              style={{ fontSize: '12px', color: 'var(--neutral-400)' }}
               onClick={() => window.history.pushState({}, '', '/admin') || window.dispatchEvent(new Event('popstate'))}
             >
               <Icon type="switch" />
@@ -190,8 +228,8 @@ const FacultyLayout = ({ onLogout, currentUser }) => {
           <button
             className="ledger-rail-item"
             onClick={onLogout}
-            style={{ color: '#EF4444', fontSize: '12px' }}
-            onMouseEnter={e => e.currentTarget.style.background = 'rgba(239,68,68,0.06)'}
+            style={{ color: 'var(--error)', fontSize: '12px' }}
+            onMouseEnter={e => e.currentTarget.style.background = 'rgba(220,38,38,0.08)'}
             onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
           >
             <Icon type="logout" />
@@ -205,26 +243,27 @@ const FacultyLayout = ({ onLogout, currentUser }) => {
 
         {/* Top header */}
         <header style={{
-          height: '54px', flexShrink: 0,
-          background: '#EEF2F7',
-          borderBottom: 'none',
+          height: '56px', flexShrink: 0,
+          background: 'var(--surface-card)',
+          borderBottom: '1px solid var(--border-subtle)',
           display: 'flex', alignItems: 'center', justifyContent: 'space-between',
           padding: '0 28px',
-          boxShadow: '0 4px 12px rgba(163,177,198,0.35)',
+          boxShadow: 'var(--shadow-1)',
         }}>
-          <span style={{ fontSize: '13px', fontWeight: 500, color: '#718096', fontFamily: "'Inter', sans-serif" }}>
+          <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-muted)', fontFamily: "var(--font-body)" }}>
             {headerText || 'Nandha College of Technology'}
           </span>
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
             <button style={{
-              background: '#EEF2F7', border: 'none',
-              borderRadius: '8px', width: '34px', height: '34px',
+              background: 'var(--neutral-50)',
+              border: '1px solid var(--border-default)',
+              borderRadius: 'var(--radius-sm)', width: '34px', height: '34px',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
-              cursor: 'pointer', color: '#718096', transition: 'all 0.18s ease',
-              boxShadow: '3px 3px 8px rgba(163,177,198,0.55), -3px -3px 8px rgba(255,255,255,0.85)',
+              cursor: 'pointer', color: 'var(--text-muted)',
+              transition: 'border-color var(--transition-base), color var(--transition-base)',
             }}
-            onMouseEnter={e => { e.currentTarget.style.borderColor = '#8B5CF6'; e.currentTarget.style.color = '#8B5CF6'; }}
-            onMouseLeave={e => { e.currentTarget.style.borderColor = 'rgba(99,179,237,0.12)'; e.currentTarget.style.color = '#718096'; }}
+            onMouseEnter={e => { e.currentTarget.style.borderColor = 'var(--secondary-500)'; e.currentTarget.style.color = 'var(--secondary-500)'; }}
+            onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--border-default)'; e.currentTarget.style.color = 'var(--text-muted)'; }}
             >
               <Icon type="bell" size={15}/>
             </button>
@@ -232,7 +271,7 @@ const FacultyLayout = ({ onLogout, currentUser }) => {
         </header>
 
         {/* Page content */}
-        <main className="app-main-pad" style={{ flex: 1, overflowY: 'auto', background: '#E8EDF3' }}>
+        <main className="app-main-pad" style={{ flex: 1, overflowY: 'auto', background: 'var(--surface)' }}>
           {renderContent()}
         </main>
       </div>
