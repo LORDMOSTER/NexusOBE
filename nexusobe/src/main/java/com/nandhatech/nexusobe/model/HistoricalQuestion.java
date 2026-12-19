@@ -31,11 +31,23 @@ public class HistoricalQuestion {
     @Column(name = "bloom_level", length = 20)
     private String bloomLevel; // e.g. "K1", "K2", "K3", "K4", "K5", "K6"
 
-    @Column(name = "marks", nullable = false)
-    private int marks; // e.g. 2, 13, 15, 16
+    @Column(name = "marks")
+    private Integer marks; // Parsed from PART heading, e.g. 2, 13, 15, 16; null if unknown
 
     @Column(name = "sub_choice", length = 10)
     private String subChoice; // "a", "b", or null
+
+    @Column(name = "crops_json", columnDefinition = "TEXT")
+    private String cropsJson; // JSON array: [{"file":"...","page":1,"x":0,"y":0,"w":0,"h":0}]
+
+    @Column(name = "needs_review")
+    private Boolean needsReview = false;
+
+    @Column(name = "review_reason", columnDefinition = "TEXT")
+    private String reviewReason;
+
+    @Column(name = "tag_status", length = 20)
+    private String tagStatus = "SUGGESTED"; // "SUGGESTED" or "CONFIRMED"
 
     public HistoricalQuestion() {}
 
@@ -69,9 +81,21 @@ public class HistoricalQuestion {
     public String getBloomLevel() { return bloomLevel; }
     public void setBloomLevel(String bloomLevel) { this.bloomLevel = bloomLevel; }
 
-    public int getMarks() { return marks; }
-    public void setMarks(int marks) { this.marks = marks; }
+    public Integer getMarks() { return marks; }
+    public void setMarks(Integer marks) { this.marks = marks; }
 
     public String getSubChoice() { return subChoice; }
     public void setSubChoice(String subChoice) { this.subChoice = subChoice; }
+
+    public String getCropsJson() { return cropsJson; }
+    public void setCropsJson(String cropsJson) { this.cropsJson = cropsJson; }
+
+    public Boolean getNeedsReview() { return Boolean.TRUE.equals(needsReview); }
+    public void setNeedsReview(Boolean needsReview) { this.needsReview = needsReview; }
+
+    public String getReviewReason() { return reviewReason; }
+    public void setReviewReason(String reviewReason) { this.reviewReason = reviewReason; }
+
+    public String getTagStatus() { return tagStatus != null ? tagStatus : "SUGGESTED"; }
+    public void setTagStatus(String tagStatus) { this.tagStatus = tagStatus; }
 }

@@ -1,0 +1,33 @@
+.nx-spotlight-card {
+  position: relative;
+  overflow: hidden;
+  --spot-x: 50%;
+  --spot-y: 50%;
+  --spot-opacity: 0;
+}
+
+.nx-spotlight-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: var(--spot-opacity);
+  transition: opacity 220ms ease;
+  background: radial-gradient(
+    260px circle at var(--spot-x) var(--spot-y),
+    rgba(29, 78, 216, 0.09),
+    transparent 70%
+  );
+  z-index: 0;
+}
+
+.nx-spotlight-card > * {
+  position: relative;
+  z-index: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nx-spotlight-card::before {
+    display: none !important;
+  }
+}

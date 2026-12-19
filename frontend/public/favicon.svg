@@ -1,17 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <!-- White rounded square background -->
-  <rect width="64" height="64" rx="14" fill="#FFFFFF"/>
-  <!-- Subtle drop shadow effect via inner border -->
-  <rect x="2" y="2" width="60" height="60" rx="13" fill="none" stroke="#E2E6EA" stroke-width="1.5"/>
-  <!-- Blue "N" lettermark -->
-  <text
-    x="32"
-    y="46"
-    font-family="Inter, system-ui, -apple-system, sans-serif"
-    font-size="38"
-    font-weight="800"
-    text-anchor="middle"
-    fill="#2563EB"
-    letter-spacing="-1"
-  >N</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="40" height="40" fill="none">
+  <rect x="6" y="6" width="7.5" height="28" rx="1.5" fill="#1D4ED8"/>
+  <rect x="26.5" y="6" width="7.5" height="28" rx="1.5" fill="#1D4ED8" fill-opacity="0.82"/>
+  <polygon points="6,6 13.5,6 34,34 26.5,34" fill="#1D4ED8"/>
 </svg>

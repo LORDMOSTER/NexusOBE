@@ -1,26 +1,41 @@
-import React, { useContext, useState, useEffect } from 'react';
+import React, { useContext, useState, useEffect, useCallback } from 'react';
 import { SettingsContext } from '../context/SettingsContext';
 import { useToast, useConfirm } from '../components/Notifications';
+import PageHeader from '../components/PageHeader';
+import { SkeletonList } from '../components/Skeleton';
+import StatePanel from '../components/StatePanel';
+import StickySaveBar from '../components/StickySaveBar';
+
+const SECTIONS = [
+  { id: 'branding',    label: 'Branding',    desc: 'Portal header text shown across both portals' },
+  { id: 'institution', label: 'Institution', desc: 'Registered college name and code' },
+  { id: 'departments', label: 'Departments', desc: 'Academic divisions and codes' },
+];
 
 const CollegeSettings = ({ currentUser }) => {
-  const toast   = useToast();
+  const toast = useToast();
   const confirm = useConfirm();
   const { headerText, setHeaderText } = useContext(SettingsContext);
-  
+
+  const [section, setSection] = useState('branding');
   const [colleges, setColleges] = useState([]);
   const [departments, setDepartments] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  // Branding state
   const [headerInput, setHeaderInput] = useState(headerText || '');
-  
-  // Edit College State
+
+  // Institution edit state
   const [editingCollege, setEditingCollege] = useState(null);
   const [editCollegeName, setEditCollegeName] = useState('');
+  const [collegeErr, setCollegeErr] = useState('');
 
-  // Add Department State
+  // Department add/edit state
   const [isDeptModalOpen, setIsDeptModalOpen] = useState(false);
   const [newDeptCode, setNewDeptCode] = useState('');
   const [newDeptName, setNewDeptName] = useState('');
-
-  // Edit Department State
+  const [deptErr, setDeptErr] = useState('');
   const [editingDeptCode, setEditingDeptCode] = useState(null);
   const [editDeptName, setEditDeptName] = useState('');
 
@@ -28,390 +43,388 @@ const CollegeSettings = ({ currentUser }) => {
     setHeaderInput(headerText || '');
   }, [headerText]);
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
+    setLoading(true);
+    setError('');
     try {
       const [colRes, depRes] = await Promise.all([
         fetch('http://localhost:8080/api/college/all'),
-        fetch('http://localhost:8080/api/department/all')
+        fetch('http://localhost:8080/api/department/all'),
       ]);
+      if (!colRes.ok || !depRes.ok) throw new Error('Unable to load college settings.');
       const colData = await colRes.json();
       const depData = await depRes.json();
-      
-      setColleges(colData);
-      
-      if (currentUser?.college) {
-        setDepartments(depData.filter(d => d.college?.collegeCode === currentUser.college.collegeCode));
-      } else {
-        setDepartments(depData);
-      }
-    } catch (err) {
-      console.error("Error fetching settings data", err);
-    }
-  };
 
-  useEffect(() => {
-    fetchData();
+      setColleges(Array.isArray(colData) ? colData : []);
+      const filteredDepts = currentUser?.college
+        ? depData.filter(d => d.college?.collegeCode === currentUser.college.collegeCode)
+        : depData;
+      setDepartments(Array.isArray(filteredDepts) ? filteredDepts : []);
+    } catch (err) {
+      setError(err.message || 'Network error loading settings.');
+    } finally {
+      setLoading(false);
+    }
   }, [currentUser]);
 
-  const handleSaveHeader = () => {
+  useEffect(() => { fetchData(); }, [fetchData]);
+
+  // Esc closes modal
+  useEffect(() => {
+    if (!isDeptModalOpen) return;
+    const onKey = (e) => { if (e.key === 'Escape') setIsDeptModalOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isDeptModalOpen]);
+
+  const brandingDirty = headerInput !== (headerText || '');
+
+  const handleSaveBranding = () => {
     setHeaderText(headerInput);
     toast('Global portal header updated successfully.', 'success');
   };
 
   const handleUpdateCollege = async (collegeCode) => {
-    if (!editCollegeName.trim()) {
-      toast('College name cannot be blank.', 'warning');
-      return;
-    }
+    if (!editCollegeName.trim()) { setCollegeErr('College name cannot be blank.'); return; }
+    setCollegeErr('');
     try {
-      const response = await fetch(`http://localhost:8080/api/college/update/${collegeCode}`, {
+      const res = await fetch(`http://localhost:8080/api/college/update/${collegeCode}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ collegeName: editCollegeName.trim() })
+        body: JSON.stringify({ collegeName: editCollegeName.trim() }),
       });
-      if (response.ok) {
+      if (res.ok) {
         setEditingCollege(null);
-        fetchData();
+        await fetchData();
         toast('Institution details saved successfully.', 'success');
       } else {
         toast('Failed to update college details.', 'error');
       }
-    } catch (err) {
-      console.error("Error updating college", err);
+    } catch {
       toast('Network error updating college.', 'error');
     }
   };
 
   const handleAddDepartment = async (e) => {
     e.preventDefault();
-    if (!currentUser?.college) {
-      toast('No active college context.', 'error');
-      return;
-    }
-    if (!newDeptCode.trim() || !newDeptName.trim()) {
-      toast('Please enter both code and name.', 'warning');
-      return;
-    }
-    
+    if (!currentUser?.college) { setDeptErr('No active college context.'); return; }
+    if (!newDeptCode.trim() || !newDeptName.trim()) { setDeptErr('Both department code and name are required.'); return; }
+    setDeptErr('');
     try {
-      const response = await fetch('http://localhost:8080/api/department/add', {
+      const res = await fetch('http://localhost:8080/api/department/add', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-          departmentCode: newDeptCode.trim(), 
+        body: JSON.stringify({
+          departmentCode: newDeptCode.trim(),
           departmentName: newDeptName.trim(),
-          college: { collegeCode: currentUser.college.collegeCode }
-        })
+          college: { collegeCode: currentUser.college.collegeCode },
+        }),
       });
-      if (response.ok) {
+      if (res.ok) {
         setIsDeptModalOpen(false);
         setNewDeptCode('');
         setNewDeptName('');
-        fetchData();
+        await fetchData();
         toast('Department registered successfully.', 'success');
       } else {
-        toast('Failed to add department. Code may already exist.', 'error');
+        setDeptErr('Failed to add department. Code may already exist.');
       }
-    } catch (err) {
-      console.error("Error adding department", err);
+    } catch {
       toast('Network error adding department.', 'error');
     }
   };
 
   const handleUpdateDepartment = async (deptCode) => {
-    if (!editDeptName.trim()) {
-      toast('Department name cannot be blank.', 'warning');
-      return;
-    }
+    if (!editDeptName.trim()) { toast('Department name cannot be blank.', 'warning'); return; }
     try {
-      const response = await fetch(`http://localhost:8080/api/department/update/${deptCode}`, {
+      const res = await fetch(`http://localhost:8080/api/department/update/${deptCode}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ departmentName: editDeptName.trim() })
+        body: JSON.stringify({ departmentName: editDeptName.trim() }),
       });
-      if (response.ok) {
+      if (res.ok) {
         setEditingDeptCode(null);
-        fetchData();
+        await fetchData();
         toast('Department updated successfully.', 'success');
       } else {
         toast('Failed to update department.', 'error');
       }
-    } catch (err) {
-      console.error("Error updating department", err);
+    } catch {
       toast('Network error updating department.', 'error');
     }
   };
 
   const handleDeleteDepartment = async (deptCode) => {
-    const ok = await confirm({ 
-      title: 'Delete Department', 
-      message: `Permanently delete department ${deptCode}? Note that this will fail if faculty accounts or courses are currently associated with it.` 
+    const ok = await confirm({
+      title: 'Delete Department',
+      message: `Permanently delete department ${deptCode}? Note that this will fail if faculty accounts or courses are currently associated with it.`,
     });
     if (!ok) return;
     try {
-      const response = await fetch(`http://localhost:8080/api/department/delete/${deptCode}`, {
-        method: 'DELETE'
-      });
-      if (response.ok) {
-        fetchData();
+      const res = await fetch(`http://localhost:8080/api/department/delete/${deptCode}`, { method: 'DELETE' });
+      if (res.ok) {
+        await fetchData();
         toast('Department removed.', 'success');
       } else {
         toast('Failed to delete department. Ensure no faculty are assigned to it.', 'error');
       }
-    } catch (err) {
-      console.error("Error deleting department", err);
+    } catch {
       toast('Network error deleting department.', 'error');
     }
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px', maxWidth: '1280px', margin: '0 auto', width: '100%' }}>
-      
-      {/* ── Page Header ── */}
-      <div>
-        <h1 style={{ margin: 0, fontSize: '26px', fontWeight: '700', color: 'var(--text-primary)', fontFamily: 'var(--font-headline)', letterSpacing: '-0.02em' }}>
-          College & System Settings
-        </h1>
-        <p style={{ margin: '4px 0 0', fontSize: '13px', color: 'var(--text-muted)' }}>
-          Configure institution identity, portal header branding, and departmental structure.
-        </p>
-      </div>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px', width: '100%' }}>
+      <PageHeader
+        title="College Settings"
+        description="Manage portal branding, institution records, and academic departments."
+      />
 
-      {/* ── Top Row: Configuration Cards ── */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: '20px' }}>
-        
-        {/* Portal Branding Card */}
-        <div className="card" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '18px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', borderBottom: '1px solid var(--border-subtle)', paddingBottom: '14px' }}>
-            <div style={{ width: 36, height: 36, borderRadius: 'var(--radius-sm)', background: 'var(--primary-50)', color: 'var(--primary-600)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-                <line x1="3" y1="9" x2="21" y2="9"></line>
-                <line x1="9" y1="21" x2="9" y2="9"></line>
-              </svg>
-            </div>
-            <div>
-              <h2 style={{ margin: 0, fontSize: '16px', fontWeight: '700', color: 'var(--text-primary)', fontFamily: 'var(--font-headline)' }}>
-                Portal Branding & Header
-              </h2>
-              <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                Global banner text shown on the top bar of all portals
-              </div>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <label className="form-label">Global Topbar Header Text</label>
-            <div style={{ display: 'flex', gap: '10px' }}>
-              <input 
-                type="text" 
-                className="form-input" 
-                value={headerInput}
-                onChange={(e) => setHeaderInput(e.target.value)}
-                placeholder="e.g. Nandha College of Technology"
-              />
-              <button className="btn btn-primary" onClick={handleSaveHeader}>
-                Save
+      <div className="nx-settings-grid" style={{
+        display: 'grid',
+        gridTemplateColumns: 'minmax(220px, 260px) minmax(0, 1fr)',
+        gap: '24px',
+        alignItems: 'start',
+      }}>
+        {/* ── LEFT SECTION MENU ── */}
+        <nav className="card" style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '4px', position: 'sticky', top: '96px' }} aria-label="Settings sections">
+          {SECTIONS.map(s => {
+            const active = section === s.id;
+            return (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setSection(s.id)}
+                style={{
+                  width: '100%',
+                  padding: '12px 14px',
+                  borderRadius: '14px',
+                  border: `1px solid ${active ? 'var(--border)' : 'transparent'}`,
+                  background: active ? 'var(--tint)' : 'transparent',
+                  color: active ? 'var(--primary)' : 'var(--text)',
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                  transition: 'background 150ms ease, color 150ms ease',
+                }}
+              >
+                <div style={{ fontSize: '14px', fontWeight: active ? 600 : 500 }}>{s.label}</div>
+                <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>{s.desc}</div>
               </button>
-            </div>
-            <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
-              Current Active: <strong>{headerText}</strong>
-            </div>
-          </div>
-        </div>
+            );
+          })}
+        </nav>
 
-        {/* Institution Details Card */}
-        <div className="card" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '18px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', borderBottom: '1px solid var(--border-subtle)', paddingBottom: '14px' }}>
-            <div style={{ width: 36, height: 36, borderRadius: 'var(--radius-sm)', background: 'var(--secondary-50)', color: 'var(--secondary-600)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
-                <polyline points="9 22 9 12 15 12 15 22"></polyline>
-              </svg>
-            </div>
-            <div>
-              <h2 style={{ margin: 0, fontSize: '16px', fontWeight: '700', color: 'var(--text-primary)', fontFamily: 'var(--font-headline)' }}>
-                Institution Profile
-              </h2>
-              <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                Registered institution affiliation & code
+        {/* ── RIGHT: SINGLE ACTIVE SECTION ── */}
+        <div className="card nx-fade-in" key={section} style={{ padding: '32px', minWidth: 0 }}>
+          {error && section !== 'branding' ? (
+            <StatePanel tone="error" title="Could not load settings" description={error} actionLabel="Retry" onAction={fetchData} />
+          ) : section === 'branding' ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', maxWidth: '580px' }}>
+              <div>
+                <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: '24px', fontWeight: 600, color: 'var(--text)', margin: 0 }}>
+                  Portal Branding
+                </h2>
+                <p style={{ fontSize: '14px', color: 'var(--text-muted)', marginTop: '4px' }}>
+                  Global header label displayed above workspace pages in both Admin and Faculty portals.
+                </p>
+              </div>
+              <div>
+                <label className="form-label" htmlFor="cs-header-text">Global Header Text</label>
+                <input
+                  id="cs-header-text"
+                  className="form-input"
+                  value={headerInput}
+                  onChange={e => setHeaderInput(e.target.value)}
+                  placeholder="e.g. Nandha College of Technology"
+                />
+              </div>
+              <div>
+                <button type="button" className="btn btn-primary" onClick={handleSaveBranding} disabled={!brandingDirty}>
+                  Save Branding
+                </button>
               </div>
             </div>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            {colleges.map(college => (
-              <div key={college.collegeCode} style={{ display: 'flex', flexDirection: 'column', gap: '10px', padding: '14px 16px', background: 'var(--neutral-50)', border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-md)' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span className="badge badge-admin">CODE {college.collegeCode}</span>
-                  <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Autonomous Institution</span>
-                </div>
-                {editingCollege === college.collegeCode ? (
-                  <div style={{ display: 'flex', gap: '8px', marginTop: '4px' }}>
-                    <input 
-                      className="form-input" 
-                      value={editCollegeName} 
-                      onChange={e => setEditCollegeName(e.target.value)}
-                      style={{ fontSize: '13px' }}
-                    />
-                    <button className="btn btn-primary btn-sm" onClick={() => handleUpdateCollege(college.collegeCode)}>Save</button>
-                    <button className="btn btn-secondary btn-sm" onClick={() => setEditingCollege(null)}>Cancel</button>
-                  </div>
-                ) : (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div style={{ fontSize: '15px', fontWeight: '700', color: 'var(--text-primary)' }}>
-                      {college.collegeName}
-                    </div>
-                    <button 
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => { setEditingCollege(college.collegeCode); setEditCollegeName(college.collegeName); }}
-                    >
-                      Edit Name
-                    </button>
-                  </div>
-                )}
+          ) : section === 'institution' ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+              <div>
+                <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: '24px', fontWeight: 600, color: 'var(--text)', margin: 0 }}>
+                  Institution Details
+                </h2>
+                <p style={{ fontSize: '14px', color: 'var(--text-muted)', marginTop: '4px' }}>
+                  View or update the registered name of your institution.
+                </p>
               </div>
-            ))}
-          </div>
-        </div>
-      </div>
 
-      {/* ── Departments Section ── */}
-      <div className="card" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '18px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-subtle)', paddingBottom: '14px', flexWrap: 'wrap', gap: '12px' }}>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <h2 style={{ margin: 0, fontSize: '18px', fontWeight: '700', color: 'var(--text-primary)', fontFamily: 'var(--font-headline)' }}>
-                Departments Directory
-              </h2>
-              <span className="badge badge-gray">{departments.length} DEPARTMENTS</span>
-            </div>
-            <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
-              Academic departments registered under your institution
-            </div>
-          </div>
-          <button className="btn btn-primary" onClick={() => setIsDeptModalOpen(true)}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="12" y1="5" x2="12" y2="19"></line>
-              <line x1="5" y1="12" x2="19" y2="12"></line>
-            </svg>
-            Add Department
-          </button>
-        </div>
-
-        <div className="nx-table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th style={{ width: '160px' }}>Dept Code</th>
-                <th>Department Name</th>
-                <th style={{ textAlign: 'right', width: '200px' }}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {departments.length === 0 ? (
-                <tr>
-                  <td colSpan="3" style={{ padding: '36px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                    No departments found. Click "+ Add Department" to register one.
-                  </td>
-                </tr>
+              {loading ? (
+                <SkeletonList rows={2} rowHeight="64px" />
+              ) : colleges.length === 0 ? (
+                <StatePanel title="No institution found" description="No colleges are currently registered in the database." />
               ) : (
-                departments.map(dept => (
-                  <tr key={dept.departmentCode}>
-                    <td>
-                      <span className="badge badge-code" style={{ fontSize: '12px' }}>
-                        {dept.departmentCode}
-                      </span>
-                    </td>
-                    <td>
-                      {editingDeptCode === dept.departmentCode ? (
-                        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                          <input 
-                            className="form-input" 
-                            value={editDeptName} 
-                            onChange={e => setEditDeptName(e.target.value)}
-                            style={{ maxWidth: '360px', height: '34px', fontSize: '13px' }}
-                          />
-                          <button className="btn btn-primary btn-sm" onClick={() => handleUpdateDepartment(dept.departmentCode)}>Save</button>
-                          <button className="btn btn-secondary btn-sm" onClick={() => setEditingDeptCode(null)}>Cancel</button>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  {colleges.map(c => {
+                    const isEditing = editingCollege === c.collegeCode;
+                    return (
+                      <div key={c.collegeCode} style={{
+                        padding: '18px 20px',
+                        borderRadius: '16px',
+                        border: '1px solid var(--border)',
+                        background: 'var(--canvas)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '16px',
+                        flexWrap: 'wrap',
+                      }}>
+                        <div style={{ flex: 1, minWidth: '220px' }}>
+                          <span className="badge badge-code">{c.collegeCode}</span>
+                          {isEditing ? (
+                            <div style={{ marginTop: '10px' }}>
+                              <input
+                                className="form-input"
+                                value={editCollegeName}
+                                onChange={e => setEditCollegeName(e.target.value)}
+                              />
+                              {collegeErr && <div className="nx-field-error">{collegeErr}</div>}
+                            </div>
+                          ) : (
+                            <div style={{ fontFamily: 'var(--font-serif)', fontSize: '19px', fontWeight: 600, color: 'var(--text)', marginTop: '6px' }}>
+                              {c.collegeName}
+                            </div>
+                          )}
                         </div>
-                      ) : (
-                        <div style={{ fontWeight: '600', color: 'var(--text-primary)', fontSize: '14px' }}>
-                          {dept.departmentName}
+                        <div style={{ display: 'flex', gap: '8px' }}>
+                          {isEditing ? (
+                            <>
+                              <button type="button" className="btn btn-primary btn-sm" onClick={() => handleUpdateCollege(c.collegeCode)}>Save</button>
+                              <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setEditingCollege(null); setCollegeErr(''); }}>Cancel</button>
+                            </>
+                          ) : (
+                            <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setEditingCollege(c.collegeCode); setEditCollegeName(c.collegeName || ''); setCollegeErr(''); }}>
+                              Edit Name
+                            </button>
+                          )}
                         </div>
-                      )}
-                    </td>
-                    <td style={{ textAlign: 'right' }}>
-                      {editingDeptCode !== dept.departmentCode && (
-                        <div style={{ display: 'inline-flex', gap: '8px' }}>
-                          <button 
-                            className="btn btn-secondary btn-sm"
-                            onClick={() => { setEditingDeptCode(dept.departmentCode); setEditDeptName(dept.departmentName); }}
-                          >
-                            Edit
-                          </button>
-                          <button 
-                            className="btn btn-danger btn-sm"
-                            onClick={() => handleDeleteDepartment(dept.departmentCode)}
-                          >
-                            Remove
-                          </button>
-                        </div>
-                      )}
-                    </td>
-                  </tr>
-                ))
+                      </div>
+                    );
+                  })}
+                </div>
               )}
-            </tbody>
-          </table>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
+                <div>
+                  <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: '24px', fontWeight: 600, color: 'var(--text)', margin: 0 }}>
+                    Departments
+                  </h2>
+                  <p style={{ fontSize: '14px', color: 'var(--text-muted)', marginTop: '4px' }}>
+                    {departments.length} academic departments registered.
+                  </p>
+                </div>
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => { setDeptErr(''); setIsDeptModalOpen(true); }}>
+                  + Add Department
+                </button>
+              </div>
+
+              {loading ? (
+                <SkeletonList rows={4} rowHeight="56px" />
+              ) : departments.length === 0 ? (
+                <StatePanel
+                  title="No departments yet"
+                  description="Add your first academic department to start assigning faculty and courses."
+                  actionLabel="+ Add Department"
+                  actionVariant="primary"
+                  onAction={() => setIsDeptModalOpen(true)}
+                />
+              ) : (
+                <div className="nx-table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Code</th>
+                        <th>Department Name</th>
+                        <th style={{ textAlign: 'right' }}>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {departments.map(d => {
+                        const isEditing = editingDeptCode === d.departmentCode;
+                        return (
+                          <tr key={d.departmentCode}>
+                            <td><span className="badge badge-code">{d.departmentCode}</span></td>
+                            <td>
+                              {isEditing ? (
+                                <input className="form-input" value={editDeptName} onChange={e => setEditDeptName(e.target.value)} style={{ maxWidth: '340px' }} />
+                              ) : (
+                                <span style={{ fontWeight: 600, color: 'var(--text)' }}>{d.departmentName}</span>
+                              )}
+                            </td>
+                            <td style={{ textAlign: 'right' }}>
+                              <div style={{ display: 'inline-flex', gap: '8px' }}>
+                                {isEditing ? (
+                                  <>
+                                    <button type="button" className="btn btn-primary btn-sm" onClick={() => handleUpdateDepartment(d.departmentCode)}>Save</button>
+                                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditingDeptCode(null)}>Cancel</button>
+                                  </>
+                                ) : (
+                                  <>
+                                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setEditingDeptCode(d.departmentCode); setEditDeptName(d.departmentName || ''); }}>Edit</button>
+                                    <button type="button" className="btn btn-danger btn-sm" onClick={() => handleDeleteDepartment(d.departmentCode)}>Delete</button>
+                                  </>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
-      {/* ── Modal: Add Department ── */}
+      {/* Add Department Modal */}
       {isDeptModalOpen && (
-        <div className="nx-modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) setIsDeptModalOpen(false); }}>
-          <form className="nx-modal-card" onSubmit={handleAddDepartment}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px', borderBottom: '1px solid var(--border-subtle)', paddingBottom: '12px' }}>
-              <h3 style={{ margin: 0, fontSize: '18px', fontWeight: '700', color: 'var(--text-primary)', fontFamily: 'var(--font-headline)' }}>
-                Add New Department
-              </h3>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setIsDeptModalOpen(false)} style={{ border: 'none' }}>✕</button>
-            </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', marginBottom: '24px' }}>
+        <div className="nx-modal-overlay" onClick={() => setIsDeptModalOpen(false)}>
+          <div className="nx-modal-card" onClick={e => e.stopPropagation()}>
+            <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: '24px', fontWeight: 600, color: 'var(--text)', marginBottom: '16px' }}>
+              Add Department
+            </h2>
+            <form onSubmit={handleAddDepartment} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
               <div>
-                <label className="form-label">Department Code (ID) *</label>
-                <input 
-                  className="form-input" 
-                  placeholder="e.g. 108" 
-                  required 
-                  value={newDeptCode} 
-                  onChange={e => setNewDeptCode(e.target.value)} 
-                />
-                <span style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px', display: 'block' }}>
-                  Institutional numeric or alpha code (e.g. 104, 108, CSE)
-                </span>
+                <label className="form-label" htmlFor="cs-dept-code">Department Code</label>
+                <input id="cs-dept-code" className="form-input" value={newDeptCode} onChange={e => setNewDeptCode(e.target.value)} placeholder="e.g. CSE" />
               </div>
               <div>
-                <label className="form-label">Department Name *</label>
-                <input 
-                  className="form-input" 
-                  placeholder="e.g. Biomedical Engineering" 
-                  required 
-                  value={newDeptName} 
-                  onChange={e => setNewDeptName(e.target.value)} 
-                />
+                <label className="form-label" htmlFor="cs-dept-name">Department Name</label>
+                <input id="cs-dept-name" className="form-input" value={newDeptName} onChange={e => setNewDeptName(e.target.value)} placeholder="e.g. Computer Science and Engineering" />
               </div>
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
-              <button type="button" className="btn btn-secondary" onClick={() => setIsDeptModalOpen(false)}>Cancel</button>
-              <button type="submit" className="btn btn-primary">Save Department</button>
-            </div>
-          </form>
+              {deptErr && <div className="nx-field-error">{deptErr}</div>}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px' }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setIsDeptModalOpen(false)}>Cancel</button>
+                <button type="submit" className="btn btn-primary">Add Department</button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 
+      <StickySaveBar
+        visible={section === 'branding' && brandingDirty}
+        message="Unsaved portal branding change"
+        saveLabel="Save Branding"
+        onSave={handleSaveBranding}
+        onDiscard={() => setHeaderInput(headerText || '')}
+      />
+
+      <style>{`
+        @media (max-width: 860px) {
+          .nx-settings-grid { grid-template-columns: 1fr !important; }
+        }
+      `}</style>
     </div>
   );
 };

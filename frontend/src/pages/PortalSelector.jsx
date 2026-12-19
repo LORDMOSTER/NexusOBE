@@ -1,170 +1,116 @@
 import React from 'react';
+import NexusLogo from '../components/NexusLogo';
+import BlurText from '../components/BlurText';
 
 const PortalSelector = ({ onNavigate }) => {
   return (
-    <div style={{
-      minHeight: '100vh', display: 'flex', flexDirection: 'column',
-      alignItems: 'center', justifyContent: 'center',
-      padding: '24px', backgroundColor: 'var(--surface)',
-      color: 'var(--text-primary)', position: 'relative', overflow: 'hidden',
-    }}>
-
-      {/* Ambient circles */}
-      <div style={{
-        position: 'absolute', width: '600px', height: '600px', borderRadius: '50%',
-        background: 'radial-gradient(circle, rgba(37,99,235,0.08) 0%, transparent 70%)',
-        top: '-200px', left: '-150px', pointerEvents: 'none',
-        animation: 'aurora-pulse 5s ease-in-out infinite',
-      }}/>
-      <div style={{
-        position: 'absolute', width: '500px', height: '500px', borderRadius: '50%',
-        background: 'radial-gradient(circle, rgba(99,102,241,0.06) 0%, transparent 70%)',
-        bottom: '-150px', right: '-100px', pointerEvents: 'none',
-        animation: 'aurora-pulse 6s ease-in-out infinite 2s',
-      }}/>
-
+    <div className="nx-auth-page" style={{ flexDirection: 'column', gap: '40px' }}>
       {/* Header */}
-      <div style={{ textAlign: 'center', marginBottom: '56px', position: 'relative', zIndex: 1 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '14px', marginBottom: '20px' }}>
-          <div style={{
-            width: 52, height: 52, borderRadius: 'var(--radius-lg)',
-            background: 'var(--primary-600)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            boxShadow: '0 4px 14px rgba(37,99,235,0.35)',
-          }}>
-            <span style={{
-              fontSize: '24px', fontWeight: 700, fontFamily: "var(--font-headline)",
-              color: '#ffffff',
-            }}>N</span>
-          </div>
+      <div style={{ textAlign: 'center', maxWidth: '520px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '10px', marginBottom: '12px' }}>
+          <NexusLogo size={46} />
           <h1 style={{
-            fontSize: '32px', fontWeight: 700, margin: 0,
-            fontFamily: "var(--font-headline)",
-            color: 'var(--text-primary)', letterSpacing: '-0.5px',
-          }}>Nexus OBE</h1>
+            fontFamily: 'var(--font-serif)',
+            fontSize: '36px',
+            fontWeight: 600,
+            margin: 0,
+            color: 'var(--text)',
+            letterSpacing: '-0.025em',
+          }}>
+            <BlurText text="Nexus OBE" />
+          </h1>
         </div>
-        <p style={{ fontSize: '16px', color: 'var(--text-muted)', margin: 0, fontFamily: "var(--font-body)" }}>
+        <div className="page-title-rule" style={{ margin: '0 auto 12px' }} />
+        <p style={{ fontSize: '15px', color: 'var(--text-muted)', margin: 0 }}>
           Select your portal to continue
         </p>
       </div>
 
-      {/* Cards */}
+      {/* Two clean white split portal cards */}
       <div style={{
-        display: 'flex',
-        flexDirection: window.innerWidth < 768 ? 'column' : 'row',
-        gap: '28px', maxWidth: '860px', width: '100%',
-        position: 'relative', zIndex: 1,
+        display: 'grid',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
+        gap: '24px',
+        maxWidth: '820px',
+        width: '100%',
       }}>
-
-        {/* ── Admin Card ── */}
-        <div
+        {/* Admin Card */}
+        <button
+          type="button"
           onClick={() => onNavigate('admin')}
           className="portal-admin-card"
           style={{
-            flex: 1, padding: '48px 36px',
-            display: 'flex', flexDirection: 'column',
-            alignItems: 'center', textAlign: 'center',
-          }}
-          onMouseEnter={e => {
-            e.currentTarget.style.transform = 'translateY(-6px)';
-            e.currentTarget.style.boxShadow = 'var(--shadow-3)';
-            e.currentTarget.style.borderColor = 'var(--border-strong)';
-          }}
-          onMouseLeave={e => {
-            e.currentTarget.style.transform = 'translateY(0)';
-            e.currentTarget.style.boxShadow = 'var(--shadow-1)';
-            e.currentTarget.style.borderColor = 'var(--border-default)';
+            padding: '44px 36px',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            textAlign: 'center',
+            width: '100%',
           }}
         >
-          {/* Icon */}
-          <div className="portal-icon" style={{
-            width: 72, height: 72, borderRadius: 'var(--radius-xl)',
-            background: 'var(--primary-600)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            marginBottom: '28px',
-            boxShadow: '0 4px 14px rgba(37,99,235,0.35)',
+          <div style={{
+            width: 68,
+            height: 68,
+            borderRadius: '20px',
+            background: 'var(--tint)',
+            border: '1px solid var(--border)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            marginBottom: '24px',
+            color: 'var(--primary)',
           }}>
-            <svg width="32" height="32" fill="none" stroke="white" viewBox="0 0 24 24" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="30" height="30" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
               <path d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/>
             </svg>
           </div>
-
-          <h2 style={{ fontSize: '22px', fontWeight: 700, marginBottom: '12px', fontFamily: "var(--font-headline)", color: 'var(--text-primary)' }}>
+          <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: '24px', fontWeight: 600, marginBottom: '10px', color: 'var(--text)' }}>
             Admin Control
           </h2>
-          <p style={{ color: 'var(--text-muted)', marginBottom: '28px', lineHeight: 1.6, fontFamily: "var(--font-body)", fontSize: '14px' }}>
-            Manage curriculum, users, and college settings. Full institutional oversight.
+          <p style={{ color: 'var(--text-muted)', marginBottom: '24px', lineHeight: 1.6, fontSize: '15px' }}>
+            Manage curriculum, users, exam header branding, and college settings.
           </p>
+          <span className="badge badge-admin">Administrator Access</span>
+        </button>
 
-          {/* CTA badge — neumorphic pill */}
-          <div style={{
-            display: 'inline-flex', alignItems: 'center', gap: '6px',
-            padding: '4px 12px', borderRadius: 'var(--radius-full)',
-            background: 'var(--primary-50)',
-            border: '1px solid var(--primary-200)',
-            color: 'var(--primary-700)', fontSize: '11px', fontWeight: 600,
-            fontFamily: "var(--font-mono)", letterSpacing: '0.04em',
-            textTransform: 'uppercase',
-          }}>
-            <svg width="8" height="8" fill="currentColor" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/></svg>
-            Administrator Access
-          </div>
-        </div>
-
-        {/* ── Faculty Card ── */}
-        <div
+        {/* Faculty Card */}
+        <button
+          type="button"
           onClick={() => onNavigate('faculty')}
           className="portal-faculty-card"
           style={{
-            flex: 1, padding: '48px 36px',
-            display: 'flex', flexDirection: 'column',
-            alignItems: 'center', textAlign: 'center',
-          }}
-          onMouseEnter={e => {
-            e.currentTarget.style.transform = 'translateY(-6px)';
-            e.currentTarget.style.boxShadow = 'var(--shadow-3)';
-            e.currentTarget.style.borderColor = 'var(--border-strong)';
-          }}
-          onMouseLeave={e => {
-            e.currentTarget.style.transform = 'translateY(0)';
-            e.currentTarget.style.boxShadow = 'var(--shadow-1)';
-            e.currentTarget.style.borderColor = 'var(--border-default)';
+            padding: '44px 36px',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            textAlign: 'center',
+            width: '100%',
           }}
         >
-          {/* Icon */}
-          <div className="portal-icon" style={{
-            width: 72, height: 72, borderRadius: 'var(--radius-xl)',
-            background: 'var(--secondary-500)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            marginBottom: '28px',
-            boxShadow: '0 4px 14px rgba(99,102,241,0.35)',
+          <div style={{
+            width: 68,
+            height: 68,
+            borderRadius: '20px',
+            background: 'var(--tint)',
+            border: '1px solid var(--border)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            marginBottom: '24px',
+            color: 'var(--primary)',
           }}>
-            <svg width="32" height="32" fill="none" stroke="white" viewBox="0 0 24 24" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="30" height="30" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
               <path d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"/>
             </svg>
           </div>
-
-          <h2 style={{ fontSize: '22px', fontWeight: 700, marginBottom: '12px', fontFamily: "var(--font-headline)", color: 'var(--text-primary)' }}>
+          <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: '24px', fontWeight: 600, marginBottom: '10px', color: 'var(--text)' }}>
             Faculty Portal
           </h2>
-          <p style={{ color: 'var(--text-muted)', marginBottom: '28px', lineHeight: 1.6, fontFamily: "var(--font-body)", fontSize: '14px' }}>
+          <p style={{ color: 'var(--text-muted)', marginBottom: '24px', lineHeight: 1.6, fontSize: '15px' }}>
             Access your courses, generate AI-powered exams, and track student outcomes.
           </p>
-
-          {/* CTA badge — neumorphic pill */}
-          <div style={{
-            display: 'inline-flex', alignItems: 'center', gap: '6px',
-            padding: '4px 12px', borderRadius: 'var(--radius-full)',
-            background: 'var(--secondary-50)',
-            border: '1px solid var(--secondary-200)',
-            color: 'var(--secondary-700)', fontSize: '11px', fontWeight: 600,
-            fontFamily: "var(--font-mono)", letterSpacing: '0.04em',
-            textTransform: 'uppercase',
-          }}>
-            <svg width="8" height="8" fill="currentColor" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/></svg>
-            Faculty Access
-          </div>
-        </div>
+          <span className="badge badge-faculty">Faculty Access</span>
+        </button>
       </div>
     </div>
   );

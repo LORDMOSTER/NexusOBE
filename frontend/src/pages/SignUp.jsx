@@ -1,123 +1,191 @@
-import React from 'react';
+import React, { useState } from 'react';
+import NexusLogo from '../components/NexusLogo';
+import './Login.css';
+
+const EyeIcon = () => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+    <circle cx="12" cy="12" r="3" />
+  </svg>
+);
+
+const EyeOffIcon = () => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+    <line x1="1" y1="1" x2="23" y2="23" />
+  </svg>
+);
 
 const SignUp = ({ onNavigateToLogin }) => {
+  const [collegeName, setCollegeName] = useState('');
+  const [collegeCode, setCollegeCode] = useState('');
+  const [adminName, setAdminName] = useState('');
+  const [adminEmail, setAdminEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [capsLockOn, setCapsLockOn] = useState(false);
+  const [errors, setErrors] = useState({});
+  const [loading, setLoading] = useState(false);
+
+  const checkCapsLock = (e) => {
+    if (typeof e.getModifierState === 'function') {
+      setCapsLockOn(e.getModifierState('CapsLock'));
+    }
+  };
+
+  const clearError = (key) => {
+    if (errors[key]) {
+      setErrors(prev => ({ ...prev, [key]: '' }));
+    }
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    const next = {};
+    if (!collegeName.trim()) next.collegeName = 'Enter the college name.';
+    if (!collegeCode.trim()) next.collegeCode = 'Enter the college code.';
+    if (!adminName.trim()) next.adminName = 'Enter the admin full name.';
+    if (!adminEmail.trim() || !adminEmail.includes('@')) next.adminEmail = 'Enter a valid email address.';
+    if (!password || password.length < 6) next.password = 'Enter at least 6 characters.';
+    setErrors(next);
+    if (Object.keys(next).length > 0) return;
+
+    // Preserves existing UI-only registration flow (no new API invented)
+    setLoading(true);
+    setTimeout(() => setLoading(false), 400);
+  };
+
   return (
-    <div style={{
-      minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center',
-      background: 'linear-gradient(135deg, #F8FAFC 0%, #EEF2F6 100%)', padding: '24px', position: 'relative', overflow: 'hidden',
-    }}>
-      {/* Background ambient accents */}
-      <div style={{
-        position: 'absolute', width: '600px', height: '600px', borderRadius: '50%',
-        background: 'radial-gradient(circle, rgba(37,99,235,0.06) 0%, transparent 70%)',
-        top: '-150px', left: '-150px', pointerEvents: 'none',
-      }}/>
-      <div style={{
-        position: 'absolute', width: '500px', height: '500px', borderRadius: '50%',
-        background: 'radial-gradient(circle, rgba(99,102,241,0.05) 0%, transparent 70%)',
-        bottom: '-120px', right: '-120px', pointerEvents: 'none',
-      }}/>
-
-      {/* Modern High-Contrast Card */}
-      <div 
-        className="card"
-        style={{
-          width: '100%', maxWidth: '460px', position: 'relative', zIndex: 1,
-          background: '#FFFFFF',
-          border: '1px solid #E2E8F0',
-          borderRadius: '20px', padding: '40px',
-          boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.08), 0 8px 10px -6px rgba(0, 0, 0, 0.04)',
-        }}
-      >
-        {/* Header */}
-        <div style={{ textAlign: 'center', marginBottom: '32px' }}>
-          <div style={{
-            width: 56, height: 56, borderRadius: '16px',
-            background: 'linear-gradient(135deg, #2563EB, #4F46E5)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            margin: '0 auto 16px',
-            boxShadow: '0 4px 12px rgba(37,99,235,0.3)',
-          }}>
-            <span style={{
-              fontSize: '26px', fontWeight: 800, fontFamily: "var(--font-headline, 'Space Grotesk', sans-serif)",
-              color: '#FFFFFF',
-            }}>N</span>
+    <section className="lg-right">
+        <div className="lg-form-wrap lg-form-wrap--register">
+          <div className="lg-mobile-logo">
+            <NexusLogo size={28} color="#1D4ED8" />
           </div>
-          <h2 style={{ fontFamily: "var(--font-headline, 'Space Grotesk', sans-serif)", fontSize: '24px', fontWeight: 700, color: '#0F172A', marginBottom: '6px' }}>
-            Register Institution
-          </h2>
-          <p style={{ fontFamily: "var(--font-body, 'Inter', sans-serif)", fontSize: '14px', color: '#64748B' }}>
-            Onboard your college to Nexus OBE platform
-          </p>
-        </div>
 
-        {/* Form fields */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          {[
-            { label: 'College Name', type: 'text', placeholder: 'e.g. Nandha College of Technology', id: 'su-college-name' },
-            { label: 'College Code', type: 'text', placeholder: 'e.g. 7321', id: 'su-college-code' },
-            { label: 'Admin Full Name', type: 'text', placeholder: 'Enter full name', id: 'su-admin-name' },
-            { label: 'Admin Email', type: 'email', placeholder: 'Enter email', id: 'su-admin-email' },
-            { label: 'Master Password', type: 'password', placeholder: 'Create master password', id: 'su-password' },
-          ].map(f => (
-            <div key={f.id}>
-              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#475569', marginBottom: '6px', fontFamily: "var(--font-body, 'Inter', sans-serif)" }}>
-                {f.label}
-              </label>
-              <input 
-                id={f.id} 
-                type={f.type} 
-                placeholder={f.placeholder}
-                className="form-input"
-                style={{
-                  width: '100%', padding: '11px 14px',
-                  borderRadius: '10px', background: '#FFFFFF',
-                  color: '#0F172A', fontSize: '14px',
-                  border: '1px solid #CBD5E1',
-                  fontFamily: "var(--font-body, 'Inter', sans-serif)",
-                  outline: 'none', transition: 'border-color 0.15s, box-shadow 0.15s',
-                  boxSizing: 'border-box',
-                }}
-                onFocus={e => {
-                  e.currentTarget.style.borderColor = '#2563EB';
-                  e.currentTarget.style.boxShadow = '0 0 0 3px rgba(37,99,235,0.15)';
-                }}
-                onBlur={e => {
-                  e.currentTarget.style.borderColor = '#CBD5E1';
-                  e.currentTarget.style.boxShadow = 'none';
-                }}
+          <h1 className="lg-heading">Register institution</h1>
+          <p className="lg-subtext">Set up your college on Nexus OBE</p>
+
+          <form className="lg-form lg-form--register" onSubmit={handleSubmit} noValidate>
+            {/* Row 1: College name */}
+            <div>
+              <label className="lg-label" htmlFor="su-college-name">College name</label>
+              <input
+                id="su-college-name"
+                type="text"
+                className={`lg-input${errors.collegeName ? ' lg-input-error' : ''}`}
+                placeholder="e.g. Your College Name"
+                value={collegeName}
+                onChange={e => { setCollegeName(e.target.value); clearError('collegeName'); }}
+                autoFocus
+                aria-invalid={Boolean(errors.collegeName)}
               />
+              {errors.collegeName && <div className="lg-field-msg" role="alert">{errors.collegeName}</div>}
             </div>
-          ))}
 
-          {/* 3D Tactile Pill Button */}
-          <button 
-            id="btn-register-institution" 
-            className="btn btn-primary"
-            style={{
-              marginTop: '10px',
-              padding: '14px', fontSize: '15px', fontWeight: 600, width: '100%',
-              borderRadius: '9999px',
-            }}
-          >
-            Register Institution
-          </button>
+            {/* Row 2: College code + Admin full name */}
+            <div className="lg-row-2">
+              <div>
+                <label className="lg-label" htmlFor="su-college-code">College code</label>
+                <input
+                  id="su-college-code"
+                  type="text"
+                  className={`lg-input${errors.collegeCode ? ' lg-input-error' : ''}`}
+                  placeholder="e.g. 7321"
+                  value={collegeCode}
+                  onChange={e => { setCollegeCode(e.target.value); clearError('collegeCode'); }}
+                  aria-invalid={Boolean(errors.collegeCode)}
+                />
+                {errors.collegeCode && <div className="lg-field-msg" role="alert">{errors.collegeCode}</div>}
+              </div>
 
-          <div style={{ textAlign: 'center', fontFamily: "var(--font-body, 'Inter', sans-serif)", fontSize: '13px', color: '#64748B', marginTop: '6px' }}>
-            Already registered?{' '}
-            <button onClick={onNavigateToLogin} style={{
-              background: 'none', border: 'none', color: '#2563EB',
-              fontWeight: 600, cursor: 'pointer', padding: 0,
-              fontFamily: 'inherit', fontSize: 'inherit',
-              textDecoration: 'underline', textUnderlineOffset: '3px',
-              transition: 'color 0.2s ease',
-            }}>
-              Sign in to portal
+              <div>
+                <label className="lg-label" htmlFor="su-admin-name">Admin full name</label>
+                <input
+                  id="su-admin-name"
+                  type="text"
+                  className={`lg-input${errors.adminName ? ' lg-input-error' : ''}`}
+                  placeholder="Enter full name"
+                  value={adminName}
+                  onChange={e => { setAdminName(e.target.value); clearError('adminName'); }}
+                  aria-invalid={Boolean(errors.adminName)}
+                />
+                {errors.adminName && <div className="lg-field-msg" role="alert">{errors.adminName}</div>}
+              </div>
+            </div>
+
+            {/* Row 3: Admin email */}
+            <div>
+              <label className="lg-label" htmlFor="su-admin-email">Admin email</label>
+              <input
+                id="su-admin-email"
+                type="email"
+                className={`lg-input${errors.adminEmail ? ' lg-input-error' : ''}`}
+                placeholder="admin@college.edu"
+                value={adminEmail}
+                onChange={e => { setAdminEmail(e.target.value); clearError('adminEmail'); }}
+                autoComplete="email"
+                aria-invalid={Boolean(errors.adminEmail)}
+              />
+              {errors.adminEmail && <div className="lg-field-msg" role="alert">{errors.adminEmail}</div>}
+            </div>
+
+            {/* Row 4: Master password with eye toggle */}
+            <div>
+              <label className="lg-label" htmlFor="su-password">Master password</label>
+              <div className="lg-pw-wrap">
+                <input
+                  id="su-password"
+                  type={showPassword ? 'text' : 'password'}
+                  className={`lg-input lg-pw-input${errors.password ? ' lg-input-error' : ''}`}
+                  placeholder="Create master password"
+                  value={password}
+                  onChange={e => { setPassword(e.target.value); clearError('password'); }}
+                  onKeyDown={checkCapsLock}
+                  onKeyUp={checkCapsLock}
+                  onBlur={() => setCapsLockOn(false)}
+                  autoComplete="new-password"
+                  aria-invalid={Boolean(errors.password)}
+                />
+                <button
+                  type="button"
+                  id="su-toggle-password"
+                  className="lg-eye-btn"
+                  onClick={() => setShowPassword(prev => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? <EyeOffIcon /> : <EyeIcon />}
+                </button>
+              </div>
+              {capsLockOn && (
+                <div className="lg-caps-warn" role="status">
+                  Caps Lock is on
+                </div>
+              )}
+              {errors.password && <div className="lg-field-msg" role="alert">{errors.password}</div>}
+            </div>
+
+            <button
+              id="btn-register-institution"
+              type="submit"
+              disabled={loading}
+              className="btn btn-primary btn-lg lg-submit-btn"
+            >
+              {loading ? 'Registering…' : 'Register Institution'}
             </button>
-          </div>
+
+            <div className="lg-register-row">
+              Already registered?{' '}
+              <button
+                type="button"
+                className="lg-register-link"
+                onClick={onNavigateToLogin}
+              >
+                Sign in
+              </button>
+            </div>
+          </form>
         </div>
-      </div>
-    </div>
+      </section>
   );
 };
 

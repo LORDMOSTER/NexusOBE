@@ -56,9 +56,9 @@ public class ChromaService {
                 meta.put("courseId", courseId != null ? courseId : "UNKNOWN");
                 meta.put("examYear", examYear != null ? examYear : 0);
                 meta.put("part", q.getPart() != null ? q.getPart() : "A");
-                meta.put("co", q.getCo() != null ? q.getCo() : "CO1");
-                meta.put("bloomLevel", q.getBloomLevel() != null ? q.getBloomLevel() : "K1");
-                meta.put("marks", q.getMarks());
+                meta.put("co", q.getCo() != null ? q.getCo() : "");
+                meta.put("bloomLevel", q.getBloomLevel() != null ? q.getBloomLevel() : "");
+                meta.put("marks", q.getMarks() != null ? q.getMarks() : 0);
                 metadatas.add(meta);
             }
 
@@ -115,6 +115,40 @@ public class ChromaService {
             logger.warn("ChromaDB query skipped: {}", e.getMessage());
         }
         return results;
+    }
+
+    /**
+     * Deletes vectorized historical questions from ChromaDB by their database IDs.
+     */
+    public void deleteQuestions(List<Long> questionIds) {
+        if (questionIds == null || questionIds.isEmpty()) {
+            return;
+        }
+        try {
+            String collectionId = getOrCreateCollection(DEFAULT_COLLECTION);
+            if (collectionId == null) {
+                logger.debug("ChromaDB unavailable; skipping vector deletion.");
+                return;
+            }
+            List<String> ids = new ArrayList<>();
+            for (Long id : questionIds) {
+                if (id != null) {
+                    ids.add("hq_" + id);
+                }
+            }
+            if (ids.isEmpty()) return;
+
+            Map<String, Object> body = Map.of("ids", ids);
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            HttpEntity<Map<String, Object>> entity = new HttpEntity<>(body, headers);
+
+            String deleteUrl = chromaUrl + "/api/v1/collections/" + collectionId + "/delete";
+            restTemplate.postForEntity(deleteUrl, entity, String.class);
+            logger.info("Deleted {} question vectors from ChromaDB collection '{}'", ids.size(), DEFAULT_COLLECTION);
+        } catch (Exception e) {
+            logger.warn("ChromaDB vector deletion unavailable: {}", e.getMessage());
+        }
     }
 
     private String getOrCreateCollection(String name) {

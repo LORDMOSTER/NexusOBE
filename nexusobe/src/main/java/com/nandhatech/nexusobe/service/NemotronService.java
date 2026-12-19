@@ -15,21 +15,23 @@ import java.util.HashMap;
 @Service
 public class NemotronService {
 
-    @Value("${nvidia.api.key}")
+    @Value("${nvidia.api.key:}")
     private String apiKey;
-    
-    private static final String OLLAMA_API_URL = "http://localhost:11434/v1/chat/completions";
+
+    @Value("${ollama.api.url:http://localhost:11434/v1/chat/completions}")
+    private String ollamaApiUrl;
+
+    @Value("${ollama.model:phi3:mini}")
+    private String ollamaModel;
 
     public String generateExamContent(String prompt) {
         RestTemplate restTemplate = new RestTemplate();
-        
+
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
-        // Authorization header is not required for local Ollama by default, but keeping it doesn't hurt or we can remove it.
-        // headers.setBearerAuth(apiKey);
-        
+
         Map<String, Object> requestBody = new HashMap<>();
-        requestBody.put("model", "phi4-mini:latest"); // using the best model under 3GB
+        requestBody.put("model", ollamaModel);
         requestBody.put("messages", List.of(
             Map.of("role", "user", "content", prompt)
         ));
@@ -37,9 +39,9 @@ public class NemotronService {
         requestBody.put("max_tokens", 4000);
 
         HttpEntity<Map<String, Object>> request = new HttpEntity<>(requestBody, headers);
-        
+
         try {
-            ResponseEntity<Map> response = restTemplate.postForEntity(OLLAMA_API_URL, request, Map.class);
+            ResponseEntity<Map> response = restTemplate.postForEntity(ollamaApiUrl, request, Map.class);
             if (response.getBody() != null && response.getBody().containsKey("choices")) {
                 List<Map<String, Object>> choices = (List<Map<String, Object>>) response.getBody().get("choices");
                 if (!choices.isEmpty()) {
@@ -51,7 +53,7 @@ public class NemotronService {
             e.printStackTrace();
             return "Error generating exam: " + e.getMessage();
         }
-        
+
         return "Failed to generate exam content.";
     }
 }

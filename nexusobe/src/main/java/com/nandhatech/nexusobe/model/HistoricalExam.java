@@ -39,6 +39,15 @@ public class HistoricalExam {
     @Column(name = "raw_ocr_text", columnDefinition = "TEXT")
     private String rawOcrText;
 
+    @Column(name = "page_count")
+    private Integer pageCount = 0;
+
+    @Column(name = "needs_review")
+    private Boolean needsReview = false;
+
+    @Column(name = "review_reason", columnDefinition = "TEXT")
+    private String reviewReason;
+
     @ManyToOne(fetch = FetchType.EAGER)
     @JoinColumn(name = "course_id", nullable = false)
     @JsonIgnoreProperties({"syllabusUnits", "college"})
@@ -85,6 +94,15 @@ public class HistoricalExam {
 
     public String getRawOcrText() { return rawOcrText; }
     public void setRawOcrText(String rawOcrText) { this.rawOcrText = rawOcrText; }
+
+    public Integer getPageCount() { return pageCount; }
+    public void setPageCount(Integer pageCount) { this.pageCount = pageCount; }
+
+    public Boolean getNeedsReview() { return Boolean.TRUE.equals(needsReview); }
+    public void setNeedsReview(Boolean needsReview) { this.needsReview = needsReview; }
+
+    public String getReviewReason() { return reviewReason; }
+    public void setReviewReason(String reviewReason) { this.reviewReason = reviewReason; }
 
     public Course getCourse() { return course; }
     public void setCourse(Course course) { this.course = course; }

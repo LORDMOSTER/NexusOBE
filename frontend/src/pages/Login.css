@@ -1,0 +1,341 @@
+/* ============================================================
+   Auth.css — Shared styles for Login.jsx & SignUp.jsx
+   Full-screen 55 / 45 split, 100dvh, zero scrollbar
+   ============================================================ */
+
+.lg-page {
+  display: flex;
+  width: 100%;
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: #FFFFFF;
+}
+
+/* ── LEFT HALF (55% — layered cobalt gradient + subtle static noise) ── */
+.lg-left {
+  position: relative;
+  width: 55%;
+  height: 100%;
+  background:
+    radial-gradient(circle at 22% 12%, rgba(47, 107, 245, 0.75), transparent 55%),
+    radial-gradient(circle at 85% 95%, rgba(34, 211, 238, 0.18), transparent 50%),
+    linear-gradient(160deg, #173A9E 0%, #0D2266 55%, #08143F 100%);
+  color: #FFFFFF;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding: clamp(24px, 4vh, 48px) clamp(24px, 3.5vw, 56px);
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.lg-left::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.04;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+  z-index: 0;
+}
+
+.lg-top-logo {
+  position: absolute;
+  top: clamp(20px, 3.5vh, 36px);
+  left: clamp(24px, 3.2vw, 44px);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  z-index: 1;
+}
+
+.lg-center-stack {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 720px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: clamp(4px, 1vh, 12px);
+}
+
+.lg-tech-wrap {
+  width: 100%;
+  height: clamp(120px, 22vh, 210px);
+  position: relative;
+}
+
+.lg-made-line {
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: clamp(15px, 1.45vw, 20px);
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.88);
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  margin: 0;
+}
+
+.lg-stroke-slot {
+  width: 100%;
+  max-width: 560px;
+  height: clamp(68px, 13vh, 108px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+  transition: opacity 260ms ease;
+}
+
+.lg-stroke-slot.is-fading { opacity: 0; }
+.lg-stroke-slot.is-visible { opacity: 1; }
+
+/* ── RIGHT HALF (45% — pure #FFFFFF) ── */
+.lg-right {
+  width: 45%;
+  height: 100%;
+  background: #FFFFFF;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(16px, 3.2vh, 44px) clamp(20px, 3.5vw, 44px);
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.lg-form-wrap {
+  width: 100%;
+  max-width: 380px;
+  animation: lg-form-in 200ms ease-out forwards;
+}
+
+.lg-form-wrap--register {
+  max-width: 440px;
+}
+
+@keyframes lg-form-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+.lg-mobile-logo {
+  display: none;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: clamp(12px, 2vh, 20px);
+}
+
+.lg-heading {
+  font-family: var(--font-serif);
+  font-size: clamp(24px, 2.6vw, 34px);
+  font-weight: 600;
+  color: #0B1324;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+
+.lg-subtext {
+  font-family: var(--font-body);
+  font-size: clamp(13.5px, 1.05vw, 15px);
+  color: #526079;
+  margin: 6px 0 0 0;
+}
+
+.lg-form {
+  margin-top: clamp(14px, 2.6vh, 30px);
+  display: flex;
+  flex-direction: column;
+  gap: clamp(10px, 1.9vh, 18px);
+}
+
+.lg-row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.lg-label {
+  display: block;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 500;
+  color: #0B1324;
+  margin-bottom: 5px;
+}
+
+.lg-input {
+  width: 100%;
+  height: 44px;
+  padding: 0 13px;
+  font-family: var(--font-body);
+  font-size: 14.5px;
+  color: #0B1324;
+  background: #FFFFFF;
+  border: 1px solid #C9D2E4;
+  border-radius: 6px;
+  outline: none;
+  box-sizing: border-box;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.lg-input::placeholder { color: #6E7F9A; }
+
+.lg-input:focus {
+  border-color: #1D4ED8;
+  box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.22);
+}
+
+.lg-input-error { border-color: #B42318; }
+.lg-input-error:focus {
+  border-color: #B42318;
+  box-shadow: 0 0 0 3px rgba(180, 35, 24, 0.18);
+}
+
+.lg-pw-wrap { position: relative; }
+.lg-pw-input { padding-right: 44px; }
+
+.lg-eye-btn {
+  position: absolute;
+  right: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 30px;
+  height: 30px;
+  background: none;
+  border: none;
+  color: #526079;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+}
+.lg-eye-btn:hover { color: #0B1324; }
+.lg-eye-btn:focus-visible { outline: 2px solid #1D4ED8; outline-offset: 1px; }
+
+.lg-field-msg {
+  margin-top: 3px;
+  font-size: 11.5px;
+  line-height: 1.25;
+  font-weight: 500;
+  color: #B42318;
+}
+
+.lg-caps-warn {
+  margin-top: 4px;
+  font-size: 11.5px;
+  line-height: 1.2;
+  font-weight: 500;
+  color: #6A4600;
+  background: #FFF0C2;
+  border-radius: 4px;
+  padding: 3px 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lg-submit-btn {
+  width: 100%;
+  margin-top: 2px;
+}
+
+.lg-register-row {
+  text-align: center;
+  font-family: var(--font-body);
+  font-size: 14px;
+  color: #526079;
+}
+
+.lg-register-link {
+  background: none;
+  border: none;
+  color: #1D4ED8;
+  font-weight: 600;
+  font-family: inherit;
+  font-size: inherit;
+  cursor: pointer;
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.lg-register-link:hover { color: #142766; }
+
+/* ── Compact fit for shorter laptop screens (e.g. 1366x650) ── */
+@media (max-height: 740px) {
+  .lg-left {
+    padding-top: 18px;
+    padding-bottom: 18px;
+  }
+  .lg-stroke-slot { height: 76px; }
+  .lg-form {
+    margin-top: 12px;
+    gap: 10px;
+  }
+  .lg-form--register {
+    gap: 8px;
+  }
+  .lg-form--register .lg-label {
+    margin-bottom: 3px;
+    font-size: 12.5px;
+  }
+  .lg-form--register .lg-input {
+    height: 40px;
+  }
+  .lg-form--register .lg-submit-btn {
+    padding: 11px 24px !important;
+  }
+}
+
+@media (max-height: 660px) {
+  .lg-form--register .lg-heading {
+    font-size: 24px;
+  }
+  .lg-form--register .lg-subtext {
+    margin-top: 3px;
+    font-size: 13px;
+  }
+  .lg-form--register .lg-form {
+    margin-top: 10px;
+    gap: 7px;
+  }
+  .lg-form--register .lg-input {
+    height: 36px;
+    font-size: 14px;
+  }
+  .lg-form--register .lg-field-msg {
+    font-size: 11px;
+    margin-top: 2px;
+  }
+}
+
+/* ── Responsive: below 900px hide left half, show small logo above form ── */
+@media (max-width: 900px) {
+  .lg-left { display: none; }
+  .lg-right { width: 100%; }
+  .lg-mobile-logo { display: flex; }
+}
+
+/* ── Register two-column row collapses below 520px ── */
+@media (max-width: 520px) {
+  .lg-row-2 {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+}
+
+/* ── Reduced motion ── */
+@media (prefers-reduced-motion: reduce) {
+  .lg-form-wrap,
+  .lg-stroke-slot {
+    animation: none !important;
+    transition: none !important;
+    opacity: 1 !important;
+  }
+}

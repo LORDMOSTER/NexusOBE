@@ -6,11 +6,17 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nandhatech.nexusobe.model.Course;
 import com.nandhatech.nexusobe.model.HistoricalExam;
 import com.nandhatech.nexusobe.model.HistoricalQuestion;
+import com.nandhatech.nexusobe.model.SyllabusUnit;
 import com.nandhatech.nexusobe.repository.CourseRepository;
 import com.nandhatech.nexusobe.repository.HistoricalExamRepository;
+import com.nandhatech.nexusobe.repository.HistoricalQuestionRepository;
+import com.nandhatech.nexusobe.service.QuestionCropperService.CropBox;
+import com.nandhatech.nexusobe.service.QuestionCropperService.CropResult;
+import com.nandhatech.nexusobe.service.QuestionCropperService.CroppedQuestion;
 import net.sourceforge.tess4j.Tesseract;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -19,41 +25,59 @@ import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.time.LocalDate;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 @Service
 public class HistoricalExamService {
 
     private static final Logger logger = LoggerFactory.getLogger(HistoricalExamService.class);
+    private static final String DEFAULT_TESSDATA = "src/main/resources/tessdata";
+
+    @Value("${app.uploads.dir:./uploads/historical-exams}")
+    private String uploadsDir;
 
     private final CourseRepository courseRepository;
     private final HistoricalExamRepository historicalExamRepository;
+    private final HistoricalQuestionRepository historicalQuestionRepository;
     private final ImagePreprocessorService imagePreprocessorService;
+    private final QuestionCropperService questionCropperService;
+    private final QuestionTaggingService questionTaggingService;
     private final NemotronService nemotronService;
     private final ChromaService chromaService;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public HistoricalExamService(CourseRepository courseRepository,
                                  HistoricalExamRepository historicalExamRepository,
+                                 HistoricalQuestionRepository historicalQuestionRepository,
                                  ImagePreprocessorService imagePreprocessorService,
+                                 QuestionCropperService questionCropperService,
+                                 QuestionTaggingService questionTaggingService,
                                  NemotronService nemotronService,
                                  ChromaService chromaService) {
         this.courseRepository = courseRepository;
         this.historicalExamRepository = historicalExamRepository;
+        this.historicalQuestionRepository = historicalQuestionRepository;
         this.imagePreprocessorService = imagePreprocessorService;
+        this.questionCropperService = questionCropperService;
+        this.questionTaggingService = questionTaggingService;
         this.nemotronService = nemotronService;
         this.chromaService = chromaService;
     }
 
     /**
-     * Executes the end-to-end ingestion pipeline:
-     * PDF/Image -> Watermark Eradication -> Tess4J OCR -> Local LLM Structured JSON -> PostgreSQL + ChromaDB.
+     * End-to-end ingestion pipeline:
+     * PDF/Image -> 200 DPI grayscale + Gaussian background division + deskew
+     * -> Tess4J line-level anchor detection & cropping (with multi-page continuation)
+     * -> Save cleaned pages & crop PNGs
+     * -> Per-crop OCR -> Per-question Ollama CO/Bloom tagging (strictly null if invalid)
+     * -> PostgreSQL + ChromaDB
      */
     @Transactional
     public HistoricalExam processAndSaveHistoricalExam(MultipartFile file,
@@ -69,455 +93,690 @@ public class HistoricalExamService {
             throw new IllegalArgumentException("Uploaded file is empty");
         }
 
-        // 1. Save uploaded file to temp directory
-        File tempFile = File.createTempFile("exam_upload_", "_" + file.getOriginalFilename());
+        File tempFile = File.createTempFile("exam_upload_", "_" + sanitizeFileName(file.getOriginalFilename()));
         try (FileOutputStream fos = new FileOutputStream(tempFile)) {
             fos.write(file.getBytes());
         }
 
-        StringBuilder aggregateOcrText = new StringBuilder();
-
+        List<BufferedImage> cleanedPages;
+        CropResult cropResult;
         try {
-            // 2. Preprocess document & eradicate watermarks
-            List<BufferedImage> cleanedPages = imagePreprocessorService.processDocument(tempFile);
-            logger.info("Preprocessed {} pages for OCR extraction", cleanedPages.size());
-
-            // 3. Initialize Tess4J OCR Engine
-            Tesseract tesseract = new Tesseract();
-            tesseract.setDatapath("src/main/resources/tessdata");
-            tesseract.setLanguage("eng");
-
-            for (int p = 0; p < cleanedPages.size(); p++) {
-                try {
-                    String pageText = tesseract.doOCR(cleanedPages.get(p));
-                    aggregateOcrText.append("\n--- PAGE ").append(p + 1).append(" ---\n").append(pageText);
-                } catch (Exception e) {
-                    logger.warn("OCR failed on page {}: {}", p + 1, e.getMessage());
-                }
+            cleanedPages = imagePreprocessorService.processDocument(tempFile);
+            if (cleanedPages.isEmpty()) {
+                throw new RuntimeException("Could not render any pages from the uploaded file.");
             }
+            cropResult = questionCropperService.detectAndCrop(cleanedPages, DEFAULT_TESSDATA);
         } finally {
             if (tempFile.exists()) {
                 tempFile.delete();
             }
         }
 
-        String rawOcr = aggregateOcrText.toString().trim();
-        if (rawOcr.isEmpty()) {
-            throw new RuntimeException("OCR extraction yielded empty text. Please ensure the document is clear.");
-        }
+        // Resolve header metadata: explicit form value wins, otherwise OCR header
+        HeaderInfo headerInfo = extractHeaderFromOcr(cropResult.headerText);
+        int finalYear = (inputYear != null && inputYear > 1900) ? inputYear
+                : (headerInfo.examYear != null && headerInfo.examYear > 1900 ? headerInfo.examYear : LocalDate.now().getYear());
+        String finalMonth = (inputMonth != null && !inputMonth.trim().isEmpty()) ? inputMonth.trim()
+                : (headerInfo.examMonth != null && !headerInfo.examMonth.trim().isEmpty() ? headerInfo.examMonth.trim() : "April/May");
+        String finalQpCode = (inputQpCode != null && !inputQpCode.trim().isEmpty()) ? inputQpCode.trim().toUpperCase()
+                : (headerInfo.qpCode != null && !headerInfo.qpCode.trim().isEmpty() ? headerInfo.qpCode.trim().toUpperCase() : courseId + "-" + finalYear);
 
-        // 4. Send to Local LLM (Ollama / Nemotron) with User's Exact Deterministic Prompt
-        String systemPrompt = "You are a deterministic data extraction engine. Your ONLY task is to parse the provided noisy OCR text from an engineering question paper into a strict JSON array. \n" +
-                "CRITICAL CONSTRAINTS:\n" +
-                "1. Extract EVERY SINGLE QUESTION present in the text (typically 10 for Part A, 10 for Part B choices, and 1-2 for Part C). Do not stop until the end of the document.\n" +
-                "2. DO NOT invent, hallucinate, or generate any questions. Extract exact text only.\n" +
-                "3. Map each question to its corresponding section (Part A, Part B, or Part C).\n" +
-                "4. Output ONLY a valid JSON array matching the exact schema below. Do not include markdown formatting or explanations.\n\n" +
-                "[\n" +
-                "  {\n" +
-                "    \"qNo\": \"1\",\n" +
-                "    \"text\": \"Define Time Complexity of an algorithm.\",\n" +
-                "    \"part\": \"A\",\n" +
-                "    \"co\": \"CO1\",\n" +
-                "    \"bloomLevel\": \"K1\",\n" +
-                "    \"marks\": 2\n" +
-                "  }\n" +
-                "]\n\n" +
-                "OCR TEXT:\n" + rawOcr;
-
-        logger.info("Requesting structured parsing from Local LLM (phi4-mini)...");
-        String llmResponse = nemotronService.generateExamContent(systemPrompt);
-        logger.debug("Raw LLM response: {}", llmResponse);
-
-        // 5. Sanitize and Parse LLM JSON Output
-        ParsedExamData parsedData = parseLlmResponse(llmResponse, rawOcr);
-
-        // 6. Merge User Form Inputs (overrides if user explicitly specified)
-        int finalYear = inputYear != null && inputYear > 1900 ? inputYear :
-                (parsedData.examYear != null && parsedData.examYear > 1900 ? parsedData.examYear : LocalDate.now().getYear());
-        String finalMonth = (inputMonth != null && !inputMonth.trim().isEmpty()) ? inputMonth.trim() :
-                (parsedData.examMonth != null && !parsedData.examMonth.trim().isEmpty() ? parsedData.examMonth.trim() : "April/May");
-        String finalQpCode = (inputQpCode != null && !inputQpCode.trim().isEmpty()) ? inputQpCode.trim().toUpperCase() :
-                (parsedData.qpCode != null && !parsedData.qpCode.trim().isEmpty() ? parsedData.qpCode.trim().toUpperCase() : courseId + "-" + finalYear);
-
-        // 7. Persist HistoricalExam Entity
+        // Save exam first so we have an ID for the upload directory
         HistoricalExam exam = new HistoricalExam();
         exam.setCourse(course);
         exam.setExamYear(finalYear);
         exam.setExamMonth(finalMonth);
         exam.setQpCode(finalQpCode);
         exam.setTitle(finalMonth + " " + finalYear + " (" + courseId + ")");
-        exam.setRawOcrText(rawOcr);
+        exam.setRawOcrText(cropResult.headerText);
+        exam.setPageCount(cleanedPages.size());
+        exam.setNeedsReview(cropResult.needsReview);
+        exam.setReviewReason(cropResult.reviewReasons.isEmpty() ? null : String.join("; ", cropResult.reviewReasons));
+        exam = historicalExamRepository.save(exam);
 
-        List<HistoricalQuestion> questionEntities = new ArrayList<>();
-        for (ParsedQuestion pq : parsedData.questions) {
-            HistoricalQuestion hq = new HistoricalQuestion();
-            hq.setQuestionNumber(pq.questionNumber != null ? pq.questionNumber : String.valueOf(questionEntities.size() + 1));
-            hq.setText(pq.text != null ? pq.text.trim() : "Question text unavailable");
-            hq.setPart(pq.part != null ? pq.part.toUpperCase() : "A");
-            hq.setCo(pq.co != null ? pq.co.toUpperCase() : "CO1");
-            hq.setBloomLevel(pq.bloomLevel != null ? pq.bloomLevel.toUpperCase() : "K1");
-            hq.setMarks(pq.marks > 0 ? pq.marks : ("A".equalsIgnoreCase(hq.getPart()) ? 2 : ("B".equalsIgnoreCase(hq.getPart()) ? 13 : 15)));
-            hq.setSubChoice(pq.subChoice);
-            hq.setHistoricalExam(exam);
-            questionEntities.add(hq);
+        Path examDir = getExamDir(exam.getId());
+        Files.createDirectories(examDir);
+
+        // Persist cleaned full-page PNGs for later re-cropping
+        for (int p = 0; p < cleanedPages.size(); p++) {
+            Path pagePath = resolveSafe(examDir, "page_" + (p + 1) + ".png");
+            imagePreprocessorService.savePng(cleanedPages.get(p), pagePath);
         }
 
-        exam.setQuestions(questionEntities);
-        HistoricalExam savedExam = historicalExamRepository.save(exam);
-        logger.info("Saved HistoricalExam id={} with {} questions in PostgreSQL", savedExam.getId(), questionEntities.size());
+        // Prepare syllabus context for per-question CO/Bloom tagging
+        List<SyllabusUnit> syllabusUnits = course.getSyllabusUnits() != null ? course.getSyllabusUnits() : Collections.emptyList();
+        String syllabusContext = buildSyllabusContext(syllabusUnits);
 
-        // 8. Vectorize and push to ChromaDB for future anti-duplication
+        Tesseract cropTesseract = new Tesseract();
+        cropTesseract.setDatapath(DEFAULT_TESSDATA);
+        cropTesseract.setLanguage("eng");
+        cropTesseract.setPageSegMode(6); // Assume uniform block of text inside each crop
+
+        List<HistoricalQuestion> savedQuestions = new ArrayList<>();
+        StringBuilder fullOcr = new StringBuilder();
+        if (cropResult.headerText != null && !cropResult.headerText.isEmpty()) {
+            fullOcr.append(cropResult.headerText).append("\n\n");
+        }
+
+        for (int qi = 0; qi < cropResult.questions.size(); qi++) {
+            CroppedQuestion cq = cropResult.questions.get(qi);
+
+            List<CropBox> persistedBoxes = new ArrayList<>();
+            StringBuilder qText = new StringBuilder();
+
+            for (int ci = 0; ci < cq.crops.size(); ci++) {
+                CropBox box = cq.crops.get(ci);
+                int pageIdx = box.page - 1;
+                if (pageIdx < 0 || pageIdx >= cleanedPages.size()) continue;
+
+                BufferedImage subImg = questionCropperService.cropImage(cleanedPages.get(pageIdx), box);
+                String fileName = "q_" + qi + "_" + ci + "_" + System.nanoTime() + ".png";
+                Path cropPath = resolveSafe(examDir, fileName);
+                imagePreprocessorService.savePng(subImg, cropPath);
+
+                persistedBoxes.add(new CropBox(fileName, box.page, box.x, box.y, box.w, box.h));
+
+                try {
+                    String ocrPart = cropTesseract.doOCR(subImg);
+                    if (ocrPart != null && !ocrPart.trim().isEmpty()) {
+                        if (qText.length() > 0) qText.append("\n");
+                        qText.append(ocrPart.trim());
+                    }
+                } catch (Exception e) {
+                    logger.warn("Crop OCR failed for Q{} image {}: {}", cq.questionNumber, ci, e.getMessage());
+                }
+            }
+
+            String finalText = qText.toString().trim();
+            if (!finalText.isEmpty()) {
+                fullOcr.append(cq.questionNumber).append(": ").append(finalText).append("\n");
+            }
+
+            // Tag Bloom (verb rules first, Ollama only if no verb matches) & CO (Ollama + keyword overlap)
+            QuestionTaggingService.TagOutcome outcome = questionTaggingService.tagQuestion(course, finalText);
+
+            HistoricalQuestion hq = new HistoricalQuestion();
+            hq.setHistoricalExam(exam);
+            hq.setQuestionNumber(cq.questionNumber);
+            hq.setText(finalText.isEmpty() ? "" : finalText);
+            hq.setPart(cq.part != null ? cq.part : "A");
+            hq.setSubChoice(cq.subChoice);
+            hq.setMarks(cq.marks);
+            hq.setCo(outcome.co);
+            hq.setBloomLevel(outcome.bloomLevel);
+            hq.setTagStatus("SUGGESTED");
+            hq.setCropsJson(objectMapper.writeValueAsString(persistedBoxes));
+
+            boolean qReview = cq.needsReview || outcome.flagged;
+            List<String> qReasons = new ArrayList<>(cq.reviewReasons);
+            qReasons.addAll(outcome.flagReasons);
+            hq.setNeedsReview(qReview);
+            hq.setReviewReason(qReasons.isEmpty() ? null : String.join("; ", qReasons));
+
+            savedQuestions.add(hq);
+        }
+
+        exam.setRawOcrText(fullOcr.toString().trim());
+        exam.setQuestions(savedQuestions);
+        HistoricalExam savedExam = historicalExamRepository.save(exam);
+
+        // Push to ChromaDB (non-fatal if offline)
         try {
             chromaService.upsertQuestions(courseId, finalYear, savedExam.getQuestions());
         } catch (Exception ex) {
-            logger.warn("ChromaDB push encountered non-fatal error: {}", ex.getMessage());
+            logger.warn("ChromaDB push skipped: {}", ex.getMessage());
         }
 
         return savedExam;
     }
 
     public List<HistoricalExam> getHistoricalExamsByCourse(String courseId) {
-        return historicalExamRepository.findByCourse_CourseIdOrderByExamYearDescExamMonthDesc(courseId);
+        List<HistoricalExam> exams = historicalExamRepository.findByCourse_CourseIdOrderByExamYearDescExamMonthDesc(courseId);
+        for (HistoricalExam exam : exams) {
+            sortExamQuestions(exam);
+        }
+        return exams;
     }
 
     public HistoricalExam getHistoricalExamById(Long id) {
-        return historicalExamRepository.findById(id).orElse(null);
-    }
-
-    public void deleteHistoricalExam(Long id) {
-        historicalExamRepository.deleteById(id);
-    }
-
-    /**
-     * Sanitizes raw LLM output and maps into structured DTOs.
-     * Supplements from OCR regex parser if LLM dropped any questions.
-     */
-    private ParsedExamData parseLlmResponse(String rawResponse, String rawOcr) {
-        ParsedExamData result = new ParsedExamData();
-        extractHeaderFromOcr(rawOcr, result);
-
-        if (rawResponse != null && !rawResponse.trim().isEmpty()) {
-            String cleaned = rawResponse.trim();
-            cleaned = cleaned.replaceAll("(?s)```json\\s*(.*?)\\s*```", "$1");
-            cleaned = cleaned.replaceAll("(?s)```\\s*(.*?)\\s*```", "$1");
-            cleaned = cleaned.trim();
-
-            int firstObj = cleaned.indexOf('{');
-            int lastObj = cleaned.lastIndexOf('}');
-            int firstArr = cleaned.indexOf('[');
-            int lastArr = cleaned.lastIndexOf(']');
-
-            try {
-                if (firstArr != -1 && lastArr > firstArr && (firstObj == -1 || firstArr < firstObj)) {
-                    // Direct JSON Array of questions as requested by user prompt
-                    String jsonStr = cleaned.substring(firstArr, lastArr + 1);
-                    List<JsonNode> list = objectMapper.readValue(jsonStr, new TypeReference<List<JsonNode>>() {});
-                    int idx = 1;
-                    for (JsonNode qNode : list) {
-                        result.questions.add(mapNodeToQuestion(qNode, idx++));
-                    }
-                } else if (firstObj != -1 && lastObj > firstObj) {
-                    String jsonStr = cleaned.substring(firstObj, lastObj + 1);
-                    JsonNode root = objectMapper.readTree(jsonStr);
-
-                    if (root.has("examYear") && !root.get("examYear").isNull()) {
-                        result.examYear = root.get("examYear").asInt();
-                    }
-                    if (root.has("examMonth") && !root.get("examMonth").isNull()) {
-                        result.examMonth = root.get("examMonth").asText();
-                    }
-                    if (root.has("qpCode") && !root.get("qpCode").isNull()) {
-                        result.qpCode = root.get("qpCode").asText();
-                    }
-
-                    if (root.has("questions") && root.get("questions").isArray()) {
-                        int idx = 1;
-                        for (JsonNode qNode : root.get("questions")) {
-                            result.questions.add(mapNodeToQuestion(qNode, idx++));
-                        }
-                    }
-                }
-            } catch (Exception e) {
-                logger.error("JSON parsing error on LLM response: {}. Fallback heuristic applied.", e.getMessage());
-            }
+        HistoricalExam exam = historicalExamRepository.findById(id).orElse(null);
+        if (exam != null) {
+            sortExamQuestions(exam);
         }
-
-        // Completeness & Deduplication: If OCR regex extracted complete paper (>= 10 questions),
-        // use ocrExtracted as canonical to ensure all (a) and (b) choices are neatly split without duplicates.
-        List<ParsedQuestion> ocrExtracted = extractAllQuestionsFromOcr(rawOcr);
-        if (ocrExtracted.size() >= 10) {
-            logger.info("OCR regex extracted {} canonical questions. Enriching with LLM CO/Bloom classifications.", ocrExtracted.size());
-            Map<Integer, ParsedQuestion> llmByNum = new HashMap<>();
-            for (ParsedQuestion lq : result.questions) {
-                int num = parseLeadingInt(lq.questionNumber);
-                if (num > 0 && !llmByNum.containsKey(num)) {
-                    llmByNum.put(num, lq);
-                }
-            }
-            for (ParsedQuestion oq : ocrExtracted) {
-                int num = parseLeadingInt(oq.questionNumber);
-                if (llmByNum.containsKey(num)) {
-                    ParsedQuestion lq = llmByNum.get(num);
-                    if (lq.co != null && lq.co.matches("CO[1-5]")) {
-                        oq.co = lq.co;
-                    }
-                    if (lq.bloomLevel != null && lq.bloomLevel.matches("K[1-6]")) {
-                        oq.bloomLevel = lq.bloomLevel;
-                    }
-                }
-            }
-            result.questions = ocrExtracted;
-        } else if (result.questions.isEmpty()) {
-            result.questions = ocrExtracted;
-        }
-
-        return result;
+        return exam;
     }
 
-    private String normalizeQNum(String qNum) {
-        if (qNum == null) return "";
-        return qNum.replaceAll("[^a-zA-Z0-9]", "").toLowerCase();
+    private void sortExamQuestions(HistoricalExam exam) {
+        if (exam == null || exam.getQuestions() == null) return;
+        exam.getQuestions().sort((a, b) -> {
+            int pa = partRank(a.getPart());
+            int pb = partRank(b.getPart());
+            if (pa != pb) return Integer.compare(pa, pb);
+
+            String naStr = a.getQuestionNumber() != null ? a.getQuestionNumber().trim() : "";
+            String nbStr = b.getQuestionNumber() != null ? b.getQuestionNumber().trim() : "";
+            int na = parseLeadingInt(naStr);
+            int nb = parseLeadingInt(nbStr);
+            if (na != nb) return Integer.compare(na, nb);
+
+            int strCmp = naStr.compareToIgnoreCase(nbStr);
+            if (strCmp != 0) return strCmp;
+
+            String sa = a.getSubChoice() != null ? a.getSubChoice().trim().toLowerCase() : "";
+            String sb = b.getSubChoice() != null ? b.getSubChoice().trim().toLowerCase() : "";
+            int subCmp = sa.compareTo(sb);
+            if (subCmp != 0) return subCmp;
+
+            long ia = a.getId() != null ? a.getId() : Long.MAX_VALUE;
+            long ib = b.getId() != null ? b.getId() : Long.MAX_VALUE;
+            return Long.compare(ia, ib);
+        });
     }
 
-    private int compareQNums(String a, String b) {
-        int numA = parseLeadingInt(a);
-        int numB = parseLeadingInt(b);
-        if (numA != numB) return Integer.compare(numA, numB);
-        return a.compareToIgnoreCase(b);
+    private int partRank(String part) {
+        if (part == null) return 3;
+        return switch (part.trim().toUpperCase()) {
+            case "A" -> 0;
+            case "B" -> 1;
+            case "C" -> 2;
+            default -> 3;
+        };
     }
 
     private int parseLeadingInt(String s) {
-        if (s == null) return 0;
-        Matcher m = Pattern.compile("^(\\d+)").matcher(s.trim());
-        return m.find() ? Integer.parseInt(m.group(1)) : 0;
-    }
-
-    private ParsedQuestion mapNodeToQuestion(JsonNode node, int fallbackIndex) {
-        ParsedQuestion pq = new ParsedQuestion();
-        if (node.has("qNo") && !node.get("qNo").isNull()) {
-            pq.questionNumber = node.get("qNo").asText().trim();
-        } else if (node.has("questionNumber") && !node.get("questionNumber").isNull()) {
-            pq.questionNumber = node.get("questionNumber").asText().trim();
-        } else {
-            pq.questionNumber = String.valueOf(fallbackIndex);
+        if (s == null || s.isBlank()) return Integer.MAX_VALUE;
+        StringBuilder digits = new StringBuilder();
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (Character.isDigit(c)) digits.append(c);
+            else break;
         }
-
-        if (node.has("text") && !node.get("text").isNull()) {
-            pq.text = node.get("text").asText().trim();
-        } else {
-            pq.text = "Question text unavailable";
-        }
-
-        if (node.has("part") && !node.get("part").isNull()) {
-            pq.part = node.get("part").asText().trim().toUpperCase();
-        } else {
-            pq.part = fallbackIndex <= 10 ? "A" : (fallbackIndex <= 20 ? "B" : "C");
-        }
-
-        if (node.has("co") && !node.get("co").isNull()) {
-            String coVal = node.get("co").asText().trim().toUpperCase();
-            pq.co = coVal.matches("CO[1-5]") ? coVal : ("CO" + (((fallbackIndex - 1) % 5) + 1));
-        } else {
-            pq.co = "CO" + (((fallbackIndex - 1) % 5) + 1);
-        }
-
-        if (node.has("bloomLevel") && !node.get("bloomLevel").isNull()) {
-            String bl = node.get("bloomLevel").asText().trim().toUpperCase();
-            pq.bloomLevel = bl.matches("K[1-6]") ? bl : ("A".equalsIgnoreCase(pq.part) ? "K1" : "K3");
-        } else if (node.has("bloom") && !node.get("bloom").isNull()) {
-            String bl = node.get("bloom").asText().trim().toUpperCase();
-            pq.bloomLevel = bl.matches("K[1-6]") ? bl : ("A".equalsIgnoreCase(pq.part) ? "K1" : "K3");
-        } else {
-            pq.bloomLevel = "A".equalsIgnoreCase(pq.part) ? "K1" : "K3";
-        }
-
-        if (node.has("marks") && !node.get("marks").isNull() && node.get("marks").asInt() > 0) {
-            pq.marks = node.get("marks").asInt();
-        } else {
-            pq.marks = "A".equalsIgnoreCase(pq.part) ? 2 : ("B".equalsIgnoreCase(pq.part) ? 13 : 15);
-        }
-
-        // SubChoice detection
-        if (node.has("subChoice") && !node.get("subChoice").isNull()) {
-            pq.subChoice = node.get("subChoice").asText().trim().toLowerCase();
-        } else if (pq.questionNumber.toLowerCase().contains("(b)") || pq.questionNumber.toLowerCase().endsWith("b")) {
-            pq.subChoice = "b";
-        } else if (pq.questionNumber.toLowerCase().contains("(a)") || pq.questionNumber.toLowerCase().endsWith("a")) {
-            pq.subChoice = "a";
-        }
-
-        return pq;
-    }
-
-    private void extractHeaderFromOcr(String rawOcr, ParsedExamData data) {
-        if (rawOcr == null) return;
-        Pattern yearPattern = Pattern.compile("\\b(20\\d{2})\\b");
-        Matcher ym = yearPattern.matcher(rawOcr);
-        if (ym.find()) {
-            try {
-                data.examYear = Integer.parseInt(ym.group(1));
-            } catch (Exception ignored) {}
-        }
-        if (rawOcr.toUpperCase().contains("NOV") || rawOcr.toUpperCase().contains("DEC")) {
-            data.examMonth = "Nov/Dec";
-        } else if (rawOcr.toUpperCase().contains("APR") || rawOcr.toUpperCase().contains("MAY")) {
-            data.examMonth = "April/May";
-        }
-        Pattern qpPattern = Pattern.compile("(?:QP\\s*CODE|Q\\.P\\.|CODE)\\s*[:\\-]?\\s*(\\d{4,6})", Pattern.CASE_INSENSITIVE);
-        Matcher qm = qpPattern.matcher(rawOcr);
-        if (qm.find()) {
-            data.qpCode = qm.group(1);
+        if (digits.length() == 0) return Integer.MAX_VALUE;
+        try {
+            return Integer.parseInt(digits.toString());
+        } catch (NumberFormatException e) {
+            return Integer.MAX_VALUE;
         }
     }
 
     /**
-     * Deterministic regex extractor that parses Part A, Part B, and Part C questions directly from raw OCR text.
+     * Deletes an exam from PostgreSQL, removes its upload directory (cleaned pages & crops),
+     * and deletes its vectors from ChromaDB (non-fatal if ChromaDB is offline).
      */
-    private List<ParsedQuestion> extractAllQuestionsFromOcr(String text) {
-        List<ParsedQuestion> questions = new ArrayList<>();
-        if (text == null || text.trim().isEmpty()) return questions;
-
-        Pattern partAPattern = Pattern.compile("PART\\s*A\\b", Pattern.CASE_INSENSITIVE);
-        Pattern partBPattern = Pattern.compile("PART\\s*B\\b", Pattern.CASE_INSENSITIVE);
-        Pattern partCPattern = Pattern.compile("PART\\s*C\\b", Pattern.CASE_INSENSITIVE);
-
-        Matcher ma = partAPattern.matcher(text);
-        Matcher mb = partBPattern.matcher(text);
-        Matcher mc = partCPattern.matcher(text);
-
-        String partAText = "";
-        String partBText = "";
-        String partCText = "";
-
-        int startA = ma.find() ? ma.start() : -1;
-        int startB = mb.find() ? mb.start() : -1;
-        int startC = mc.find() ? mc.start() : -1;
-
-        if (startA != -1 && startB != -1) {
-            partAText = text.substring(startA, startB);
+    @Transactional
+    public void deleteHistoricalExam(Long id) {
+        HistoricalExam exam = historicalExamRepository.findById(id).orElse(null);
+        if (exam != null) {
+            List<Long> qIds = new ArrayList<>();
+            if (exam.getQuestions() != null) {
+                for (HistoricalQuestion q : exam.getQuestions()) {
+                    if (q.getId() != null) qIds.add(q.getId());
+                }
+            }
+            chromaService.deleteQuestions(qIds);
+            historicalExamRepository.delete(exam);
+            deleteDirectoryQuietly(getExamDir(id));
+        } else {
+            historicalExamRepository.deleteById(id);
+            deleteDirectoryQuietly(getExamDir(id));
         }
-        if (startB != -1) {
-            int endB = startC != -1 ? startC : text.length();
-            partBText = text.substring(startB, endB);
+    }
+
+    /**
+     * Loads a question's crop PNG at index with path traversal protection.
+     */
+    public byte[] loadQuestionCropImage(Long questionId, int index) throws IOException {
+        HistoricalQuestion q = historicalQuestionRepository.findById(questionId)
+                .orElseThrow(() -> new NoSuchElementException("Question not found: " + questionId));
+        List<CropBox> boxes = parseCropsJson(q.getCropsJson());
+        if (index < 0 || index >= boxes.size()) {
+            throw new NoSuchElementException("Crop image index out of range: " + index);
         }
-        if (startC != -1) {
-            partCText = text.substring(startC);
+        String fileName = boxes.get(index).file;
+        if (fileName == null || fileName.isBlank()) {
+            throw new NoSuchElementException("Crop file missing at index: " + index);
+        }
+        Path examDir = getExamDir(q.getHistoricalExam().getId());
+        Path filePath = resolveSafe(examDir, fileName);
+        if (!Files.exists(filePath)) {
+            throw new NoSuchElementException("Crop image file not found on disk: " + fileName);
+        }
+        return Files.readAllBytes(filePath);
+    }
+
+    /**
+     * Loads a cleaned full page PNG (1-based pageNumber) with path traversal protection.
+     */
+    public byte[] loadCleanedPageImage(Long examId, int pageNumber) throws IOException {
+        if (pageNumber < 1) {
+            throw new IllegalArgumentException("Page number must be >= 1");
+        }
+        Path examDir = getExamDir(examId);
+        Path pagePath = resolveSafe(examDir, "page_" + pageNumber + ".png");
+        if (!Files.exists(pagePath)) {
+            throw new NoSuchElementException("Cleaned page image not found: page_" + pageNumber + ".png");
+        }
+        return Files.readAllBytes(pagePath);
+    }
+
+    /**
+     * Replaces a question's crop boxes, regenerates PNGs from the saved cleaned page images,
+     * re-runs OCR on each new crop, updates cropsJson and text, and persists.
+     */
+    @Transactional
+    public HistoricalQuestion updateQuestionCrops(Long questionId, List<CropBox> newBoxes) throws IOException {
+        HistoricalQuestion q = historicalQuestionRepository.findById(questionId)
+                .orElseThrow(() -> new NoSuchElementException("Question not found: " + questionId));
+        Long examId = q.getHistoricalExam().getId();
+        Path examDir = getExamDir(examId);
+        Files.createDirectories(examDir);
+
+        // Delete old crop PNGs
+        List<CropBox> oldBoxes = parseCropsJson(q.getCropsJson());
+        for (CropBox old : oldBoxes) {
+            if (old.file != null && !old.file.isBlank()) {
+                try {
+                    Files.deleteIfExists(resolveSafe(examDir, old.file));
+                } catch (Exception ignored) {}
+            }
         }
 
-        // Part A: 1. to 10.
-        Pattern qPatternA = Pattern.compile("(?m)^\\s*([1-9]|10)\\.\\s+(.+?)(?=(?:^\\s*(?:[1-9]|10)\\.|\\Z|PART))", Pattern.DOTALL);
-        Matcher matcherA = qPatternA.matcher(partAText);
-        while (matcherA.find()) {
-            String qNum = matcherA.group(1).trim();
-            String qText = matcherA.group(2).replaceAll("\\s+", " ").trim();
-            ParsedQuestion pq = new ParsedQuestion();
-            pq.questionNumber = qNum;
-            pq.text = qText;
-            pq.part = "A";
-            pq.marks = 2;
-            int num = Integer.parseInt(qNum);
-            pq.co = "CO" + (((num - 1) % 5) + 1);
-            pq.bloomLevel = "K1";
-            questions.add(pq);
-        }
+        List<CropBox> savedBoxes = new ArrayList<>();
+        StringBuilder newText = new StringBuilder();
 
-        // Part B: 11 to 15 (a) and (b)
-        String[] bBlocks = partBText.split("(?m)(?=^\\s*(?:1[1-5])\\.\\s*)");
-        for (String block : bBlocks) {
-            Pattern pA = Pattern.compile("^\\s*(1[1-5])\\.\\s*(?:\\(a\\))?\\s*(.+?)(?=(?:^\\s*(?:Or|\\(b\\)|(?:\\([1lI]\\))))|\\Z)", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
-            Matcher mA = pA.matcher(block.trim());
-            if (mA.find()) {
-                String qNum = mA.group(1).trim();
-                String qTextA = mA.group(2).replaceAll("\\s+", " ").trim();
-                int num = Integer.parseInt(qNum);
+        Tesseract cropTesseract = new Tesseract();
+        cropTesseract.setDatapath(DEFAULT_TESSDATA);
+        cropTesseract.setLanguage("eng");
+        cropTesseract.setPageSegMode(6);
 
-                ParsedQuestion pqA = new ParsedQuestion();
-                pqA.questionNumber = qNum + "(a)";
-                pqA.text = qTextA;
-                pqA.part = "B";
-                pqA.marks = 13;
-                pqA.co = "CO" + (((num - 1) % 5) + 1);
-                pqA.bloomLevel = "K3";
-                pqA.subChoice = "a";
-                questions.add(pqA);
+        if (newBoxes != null) {
+            for (int i = 0; i < newBoxes.size(); i++) {
+                CropBox box = newBoxes.get(i);
+                if (box.page < 1) {
+                    throw new IllegalArgumentException("Invalid page number in crop box: " + box.page);
+                }
+                Path pagePath = resolveSafe(examDir, "page_" + box.page + ".png");
+                if (!Files.exists(pagePath)) {
+                    throw new NoSuchElementException("Cleaned page not found for re-cropping: page " + box.page);
+                }
+                BufferedImage pageImg = imagePreprocessorService.loadPng(pagePath);
+                BufferedImage subImg = questionCropperService.cropImage(pageImg, box);
 
-                // Option (b)
-                Pattern pB = Pattern.compile("(?:Or|\\bOR\\b)[\\s\\S]*?(?:\\([b1lI]\\)\\s*)?([A-Z].+)", Pattern.DOTALL);
-                Matcher mB = pB.matcher(block);
-                if (mB.find()) {
-                    String qTextB = mB.group(1).replaceAll("\\s+", " ").replaceAll("\\d+\\s+\\d{4,6}$", "").trim();
-                    if (qTextB.length() > 10) {
-                        ParsedQuestion pqB = new ParsedQuestion();
-                        pqB.questionNumber = qNum + "(b)";
-                        pqB.text = qTextB;
-                        pqB.part = "B";
-                        pqB.marks = 13;
-                        pqB.co = "CO" + (((num - 1) % 5) + 1);
-                        pqB.bloomLevel = "K3";
-                        pqB.subChoice = "b";
-                        questions.add(pqB);
+                String fileName = "q_" + q.getId() + "_" + i + "_" + System.nanoTime() + ".png";
+                Path outPath = resolveSafe(examDir, fileName);
+                imagePreprocessorService.savePng(subImg, outPath);
+
+                CropBox saved = new CropBox(
+                        fileName,
+                        box.page,
+                        Math.max(0, box.x),
+                        Math.max(0, box.y),
+                        Math.max(1, box.w),
+                        Math.max(1, box.h)
+                );
+                savedBoxes.add(saved);
+
+                try {
+                    String ocr = cropTesseract.doOCR(subImg);
+                    if (ocr != null && !ocr.trim().isEmpty()) {
+                        if (newText.length() > 0) newText.append("\n");
+                        newText.append(ocr.trim());
                     }
+                } catch (Exception e) {
+                    logger.warn("Re-crop OCR failed for Q{} box {}: {}", q.getQuestionNumber(), i, e.getMessage());
                 }
             }
         }
 
-        // Part C: 16 (a) and (b)
-        String[] cBlocks = partCText.split("(?m)(?=^\\s*(?:1[6-9])\\.\\s*)");
-        for (String block : cBlocks) {
-            Pattern pA = Pattern.compile("^\\s*(1[6-9])\\.\\s*(?:\\(a\\))?\\s*(.+?)(?=(?:^\\s*(?:Or|\\(b\\)|(?:\\([b1lI]\\))))|\\Z)", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
-            Matcher mA = pA.matcher(block.trim());
-            if (mA.find()) {
-                String qNum = mA.group(1).trim();
-                String qTextA = mA.group(2).replaceAll("\\s+", " ").trim();
+        q.setCropsJson(objectMapper.writeValueAsString(savedBoxes));
+        q.setText(newText.toString().trim());
+        HistoricalQuestion saved = historicalQuestionRepository.save(q);
+        return saved;
+    }
 
-                ParsedQuestion pqA = new ParsedQuestion();
-                pqA.questionNumber = qNum + "(a)";
-                pqA.text = qTextA;
-                pqA.part = "C";
-                pqA.marks = 15;
-                pqA.co = "CO5";
-                pqA.bloomLevel = "K4";
-                pqA.subChoice = "a";
-                questions.add(pqA);
+    /**
+     * Updates a question's editable metadata (numbering, part, subChoice, marks, CO, Bloom, review flags).
+     */
+    @Transactional
+    public HistoricalQuestion updateQuestionMeta(Long questionId,
+                                                 String questionNumber,
+                                                 String part,
+                                                 String subChoice,
+                                                 Integer marks,
+                                                 String co,
+                                                 String bloomLevel,
+                                                 Boolean needsReview,
+                                                 String reviewReason,
+                                                 String tagStatus) {
+        HistoricalQuestion q = historicalQuestionRepository.findById(questionId)
+                .orElseThrow(() -> new NoSuchElementException("Question not found: " + questionId));
+        if (questionNumber != null) q.setQuestionNumber(questionNumber.trim());
+        if (part != null && !part.isBlank()) q.setPart(part.trim().toUpperCase());
+        if (subChoice != null) q.setSubChoice(subChoice.isBlank() ? null : subChoice.trim().toLowerCase());
+        if (marks != null) q.setMarks(marks > 0 ? marks : null);
+        // Allow explicitly clearing CO / Bloom to null
+        if (co != null) q.setCo(co.isBlank() ? null : co.trim().toUpperCase());
+        if (bloomLevel != null) q.setBloomLevel(bloomLevel.isBlank() ? null : bloomLevel.trim().toUpperCase());
+        if (needsReview != null) q.setNeedsReview(needsReview);
+        if (reviewReason != null) q.setReviewReason(reviewReason.isBlank() ? null : reviewReason.trim());
+        if (tagStatus != null && !tagStatus.isBlank()) q.setTagStatus(tagStatus.trim().toUpperCase());
+        return historicalQuestionRepository.save(q);
+    }
 
-                // Option (b)
-                Pattern pB = Pattern.compile("(?:Or|\\bOR\\b)[\\s\\S]*?(?:\\([by1lI]\\)\\s*)?([A-Z].+)", Pattern.DOTALL);
-                Matcher mB = pB.matcher(block);
-                if (mB.find()) {
-                    String qTextB = mB.group(1).replaceAll("\\s+", " ").replaceAll("\\d+\\s+\\d{4,6}$", "").trim();
-                    if (qTextB.length() > 10) {
-                        ParsedQuestion pqB = new ParsedQuestion();
-                        pqB.questionNumber = qNum + "(b)";
-                        pqB.text = qTextB;
-                        pqB.part = "C";
-                        pqB.marks = 15;
-                        pqB.co = "CO5";
-                        pqB.bloomLevel = "K4";
-                        pqB.subChoice = "b";
-                        questions.add(pqB);
-                    }
-                }
+    /**
+     * Adds a new question with initial crop boxes to an existing historical exam.
+     */
+    @Transactional
+    public HistoricalQuestion addQuestion(Long examId,
+                                          String questionNumber,
+                                          String part,
+                                          String subChoice,
+                                          Integer marks,
+                                          String co,
+                                          String bloomLevel,
+                                          List<CropBox> boxes) throws IOException {
+        HistoricalExam exam = historicalExamRepository.findById(examId)
+                .orElseThrow(() -> new NoSuchElementException("Historical exam not found: " + examId));
+        HistoricalQuestion q = new HistoricalQuestion();
+        q.setHistoricalExam(exam);
+        q.setQuestionNumber(questionNumber != null && !questionNumber.isBlank() ? questionNumber.trim() : "NEW");
+        q.setPart(part != null && !part.isBlank() ? part.trim().toUpperCase() : "A");
+        q.setSubChoice(subChoice != null && !subChoice.isBlank() ? subChoice.trim().toLowerCase() : null);
+        q.setMarks(marks != null && marks > 0 ? marks : null);
+        q.setCo(co != null && !co.isBlank() ? co.trim().toUpperCase() : null);
+        q.setBloomLevel(bloomLevel != null && !bloomLevel.isBlank() ? bloomLevel.trim().toUpperCase() : null);
+        q.setText("");
+        q.setCropsJson("[]");
+        q = historicalQuestionRepository.save(q);
+        if (boxes != null && !boxes.isEmpty()) {
+            q = updateQuestionCrops(q.getId(), boxes);
+        }
+        return q;
+    }
+
+    /**
+     * Deletes a single question, its crop PNGs, and its ChromaDB vector.
+     */
+    @Transactional
+    public void deleteQuestion(Long questionId) {
+        HistoricalQuestion q = historicalQuestionRepository.findById(questionId)
+                .orElseThrow(() -> new NoSuchElementException("Question not found: " + questionId));
+        Path examDir = getExamDir(q.getHistoricalExam().getId());
+        for (CropBox box : parseCropsJson(q.getCropsJson())) {
+            if (box.file != null && !box.file.isBlank()) {
+                try {
+                    Files.deleteIfExists(resolveSafe(examDir, box.file));
+                } catch (Exception ignored) {}
+            }
+        }
+        chromaService.deleteQuestions(List.of(questionId));
+        HistoricalExam exam = q.getHistoricalExam();
+        exam.getQuestions().remove(q);
+        historicalQuestionRepository.delete(q);
+    }
+
+    /**
+     * Merges sourceQuestion's crops and text into targetQuestion, then deletes sourceQuestion.
+     */
+    @Transactional
+    public HistoricalQuestion mergeQuestions(Long targetQuestionId, Long sourceQuestionId) throws IOException {
+        if (Objects.equals(targetQuestionId, sourceQuestionId)) {
+            throw new IllegalArgumentException("Cannot merge a question with itself.");
+        }
+        HistoricalQuestion target = historicalQuestionRepository.findById(targetQuestionId)
+                .orElseThrow(() -> new NoSuchElementException("Target question not found: " + targetQuestionId));
+        HistoricalQuestion source = historicalQuestionRepository.findById(sourceQuestionId)
+                .orElseThrow(() -> new NoSuchElementException("Source question not found: " + sourceQuestionId));
+        if (!Objects.equals(target.getHistoricalExam().getId(), source.getHistoricalExam().getId())) {
+            throw new IllegalArgumentException("Questions must belong to the same exam.");
+        }
+
+        List<CropBox> combined = new ArrayList<>(parseCropsJson(target.getCropsJson()));
+        combined.addAll(parseCropsJson(source.getCropsJson()));
+        target.setCropsJson(objectMapper.writeValueAsString(combined));
+
+        String tText = target.getText() != null ? target.getText().trim() : "";
+        String sText = source.getText() != null ? source.getText().trim() : "";
+        String mergedText = (tText.isEmpty() ? sText : (sText.isEmpty() ? tText : tText + "\n" + sText));
+        target.setText(mergedText);
+
+        historicalQuestionRepository.save(target);
+        chromaService.deleteQuestions(List.of(sourceQuestionId));
+        source.getHistoricalExam().getQuestions().remove(source);
+        historicalQuestionRepository.delete(source);
+
+        return target;
+    }
+
+    /**
+     * Re-tags all non-CONFIRMED questions in an existing exam without re-uploading.
+     * CONFIRMED questions are strictly left untouched.
+     */
+    @Transactional
+    public HistoricalExam retagExam(Long examId) {
+        HistoricalExam exam = historicalExamRepository.findById(examId)
+                .orElseThrow(() -> new NoSuchElementException("Historical exam not found: " + examId));
+        Course course = exam.getCourse();
+        List<String> examReasons = new ArrayList<>();
+        boolean examFlag = false;
+
+        for (HistoricalQuestion q : exam.getQuestions()) {
+            if ("CONFIRMED".equalsIgnoreCase(q.getTagStatus())) {
+                continue; // Never overwrite confirmed values
+            }
+            QuestionTaggingService.TagOutcome outcome = questionTaggingService.tagQuestion(course, q.getText());
+            q.setCo(outcome.co);
+            q.setBloomLevel(outcome.bloomLevel);
+            q.setTagStatus("SUGGESTED");
+            q.setNeedsReview(outcome.flagged);
+            q.setReviewReason(outcome.flagReasons.isEmpty() ? null : String.join("; ", outcome.flagReasons));
+            if (outcome.flagged) {
+                examFlag = true;
+                examReasons.add("Q" + q.getQuestionNumber() + ": " + String.join("; ", outcome.flagReasons));
             }
         }
 
-        return questions;
+        exam.setNeedsReview(examFlag);
+        exam.setReviewReason(examReasons.isEmpty() ? null : String.join(" | ", examReasons));
+        return historicalExamRepository.save(exam);
     }
 
-    public static class ParsedExamData {
-        public Integer examYear;
-        public String examMonth;
-        public String qpCode;
-        public List<ParsedQuestion> questions = new ArrayList<>();
+    /**
+     * Marks all questions in an exam as CONFIRMED and clears review flags.
+     */
+    @Transactional
+    public HistoricalExam confirmAllTags(Long examId) {
+        HistoricalExam exam = historicalExamRepository.findById(examId)
+                .orElseThrow(() -> new NoSuchElementException("Historical exam not found: " + examId));
+        for (HistoricalQuestion q : exam.getQuestions()) {
+            q.setTagStatus("CONFIRMED");
+            q.setNeedsReview(false);
+            q.setReviewReason(null);
+        }
+        exam.setNeedsReview(false);
+        exam.setReviewReason(null);
+        return historicalExamRepository.save(exam);
     }
 
-    public static class ParsedQuestion {
-        public String questionNumber;
-        public String text;
-        public String part = "A";
-        public String co = "CO1";
-        public String bloomLevel = "K1";
-        public int marks = 2;
-        public String subChoice;
+    /**
+     * Marks an exam's needsReview flag (e.g., cleared after admin review).
+     */
+    @Transactional
+    public HistoricalExam updateExamReviewStatus(Long examId, boolean needsReview, String reviewReason) {
+        HistoricalExam exam = historicalExamRepository.findById(examId)
+                .orElseThrow(() -> new NoSuchElementException("Historical exam not found: " + examId));
+        exam.setNeedsReview(needsReview);
+        exam.setReviewReason(reviewReason != null && !reviewReason.isBlank() ? reviewReason.trim() : null);
+        return historicalExamRepository.save(exam);
+    }
+
+    private TagResult tagQuestionWithLlm(Course course, String syllabusContext, int unitCount,
+                                         String part, Integer marks, String questionText) {
+        TagResult res = new TagResult();
+        if (questionText == null || questionText.isBlank()) {
+            return res; // Keep null
+        }
+
+        String maxCo = String.valueOf(Math.max(5, unitCount));
+        String prompt = "You are an Outcome-Based Education (OBE) expert.\n" +
+                "Given the course syllabus units and ONE exam question below, return ONLY a valid JSON object " +
+                "with keys \"co\" (CO1..CO" + maxCo + ") and \"bloomLevel\" (K1..K6). " +
+                "Do not include markdown fences or explanations. If unsure, use null.\n\n" +
+                "COURSE: " + course.getCourseId() + " - " + course.getCourseName() + "\n" +
+                "SYLLABUS UNITS:\n" + syllabusContext + "\n" +
+                "PART: " + (part != null ? part : "") + " | MARKS: " + (marks != null ? marks : "") + "\n" +
+                "QUESTION:\n" + questionText + "\n\n" +
+                "OUTPUT FORMAT: {\"co\":\"CO1\",\"bloomLevel\":\"K2\"}";
+
+        try {
+            String raw = nemotronService.generateExamContent(prompt);
+            if (raw == null || raw.isBlank() || raw.startsWith("Error generating") || raw.startsWith("Failed to generate")) {
+                return res;
+            }
+            String cleaned = raw.trim()
+                    .replaceAll("(?s)```json\\s*(.*?)\\s*```", "$1")
+                    .replaceAll("(?s)```\\s*(.*?)\\s*```", "$1")
+                    .trim();
+            int start = cleaned.indexOf('{');
+            int end = cleaned.lastIndexOf('}');
+            if (start == -1 || end <= start) {
+                return res;
+            }
+            JsonNode node = objectMapper.readTree(cleaned.substring(start, end + 1));
+
+            if (node.has("co") && !node.get("co").isNull()) {
+                String coVal = node.get("co").asText().trim().toUpperCase();
+                if (coVal.matches("CO[1-" + maxCo + "]")) {
+                    res.co = coVal;
+                }
+            }
+            if (node.has("bloomLevel") && !node.get("bloomLevel").isNull()) {
+                String bl = node.get("bloomLevel").asText().trim().toUpperCase();
+                if (bl.matches("K[1-6]")) {
+                    res.bloomLevel = bl;
+                }
+            } else if (node.has("bloom") && !node.get("bloom").isNull()) {
+                String bl = node.get("bloom").asText().trim().toUpperCase();
+                if (bl.matches("K[1-6]")) {
+                    res.bloomLevel = bl;
+                }
+            }
+        } catch (Exception e) {
+            logger.warn("Per-question LLM tagging failed (storing null): {}", e.getMessage());
+        }
+        return res;
+    }
+
+    private String buildSyllabusContext(List<SyllabusUnit> units) {
+        if (units == null || units.isEmpty()) {
+            return "(No syllabus units configured for this course.)";
+        }
+        StringBuilder sb = new StringBuilder();
+        units.stream()
+                .sorted(Comparator.comparingInt(u -> u.getUnitNumber() != null ? u.getUnitNumber() : 0))
+                .forEach(u -> {
+                    sb.append("Unit ").append(u.getUnitNumber()).append(" (CO").append(u.getUnitNumber()).append("): ")
+                            .append(u.getUnitTitle()).append(" - ");
+                    String c = u.getContent() != null ? u.getContent().replaceAll("\\s+", " ").trim() : "";
+                    if (c.length() > 350) c = c.substring(0, 350) + "...";
+                    sb.append(c).append("\n");
+                });
+        return sb.toString();
+    }
+
+    private HeaderInfo extractHeaderFromOcr(String headerText) {
+        HeaderInfo info = new HeaderInfo();
+        if (headerText == null || headerText.isBlank()) return info;
+
+        String upper = headerText.toUpperCase();
+
+        Matcher ym = Pattern.compile("\\b(20\\d{2})\\b").matcher(upper);
+        if (ym.find()) {
+            try {
+                info.examYear = Integer.parseInt(ym.group(1));
+            } catch (NumberFormatException ignored) {}
+        }
+
+        if (upper.contains("NOVEMBER") || upper.contains("DECEMBER") || upper.contains("NOV/DEC") || upper.contains("NOV")) {
+            info.examMonth = "Nov/Dec";
+        } else if (upper.contains("APRIL") || upper.contains("MAY") || upper.contains("APR/MAY") || upper.contains("APR")) {
+            info.examMonth = "April/May";
+        } else if (upper.contains("JANUARY") || upper.contains("FEBRUARY") || upper.contains("JAN/FEB") || upper.contains("JAN")) {
+            info.examMonth = "Jan/Feb";
+        }
+
+        Matcher qm = Pattern.compile("(?:QUESTION\\s*PAPER\\s*CODE|QP\\s*CODE|Q\\.P\\.|CODE)\\s*[:\\-]?\\s*([A-Z0-9]{4,8})", Pattern.CASE_INSENSITIVE).matcher(headerText);
+        if (qm.find()) {
+            info.qpCode = qm.group(1).trim().toUpperCase();
+        }
+        return info;
+    }
+
+    private List<CropBox> parseCropsJson(String cropsJson) {
+        if (cropsJson == null || cropsJson.isBlank()) return new ArrayList<>();
+        try {
+            return objectMapper.readValue(cropsJson, new TypeReference<List<CropBox>>() {});
+        } catch (Exception e) {
+            return new ArrayList<>();
+        }
+    }
+
+    public Path getUploadsRoot() {
+        return Paths.get(uploadsDir).toAbsolutePath().normalize();
+    }
+
+    public Path getExamDir(Long examId) {
+        if (examId == null) {
+            throw new IllegalArgumentException("Exam ID is required");
+        }
+        Path root = getUploadsRoot();
+        Path examDir = root.resolve("exam_" + examId).normalize();
+        if (!examDir.startsWith(root)) {
+            throw new SecurityException("Invalid exam directory path.");
+        }
+        return examDir;
+    }
+
+    public Path resolveSafe(Path baseDir, String fileName) {
+        if (fileName == null || fileName.isBlank() || fileName.contains("..") || fileName.contains("/") || fileName.contains("\\")) {
+            throw new SecurityException("Invalid file name (path traversal blocked): " + fileName);
+        }
+        Path normalizedBase = baseDir.toAbsolutePath().normalize();
+        Path target = normalizedBase.resolve(fileName).normalize();
+        if (!target.startsWith(normalizedBase)) {
+            throw new SecurityException("Path traversal blocked: " + fileName);
+        }
+        return target;
+    }
+
+    private String sanitizeFileName(String original) {
+        if (original == null || original.isBlank()) return "upload.pdf";
+        return original.replaceAll("[^a-zA-Z0-9._-]", "_");
+    }
+
+    private void deleteDirectoryQuietly(Path dir) {
+        if (dir == null || !Files.exists(dir)) return;
+        try (Stream<Path> walk = Files.walk(dir)) {
+            walk.sorted(Comparator.reverseOrder()).forEach(p -> {
+                try {
+                    Files.deleteIfExists(p);
+                } catch (IOException e) {
+                    logger.warn("Could not delete {}: {}", p, e.getMessage());
+                }
+            });
+        } catch (IOException e) {
+            logger.warn("Could not walk directory {}: {}", dir, e.getMessage());
+        }
+    }
+
+    private static class HeaderInfo {
+        Integer examYear;
+        String examMonth;
+        String qpCode;
+    }
+
+    private static class TagResult {
+        String co = null;
+        String bloomLevel = null;
     }
 }

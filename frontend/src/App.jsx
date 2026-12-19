@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import Login from './pages/Login';
 import SignUp from './pages/SignUp';
+import AuthBrandPanel from './components/AuthBrandPanel';
+import './pages/Login.css';
 import AdminLayout from './components/AdminLayout';
 import FacultyLayout from './components/FacultyLayout';
 import PortalSelector from './pages/PortalSelector';
@@ -61,8 +63,18 @@ function AppContent() {
   };
 
   const renderView = () => {
-    if (currentView === 'signup') return <SignUp onNavigateToLogin={() => handleNavigate('login')} />;
-    if (currentView === 'login' || !isAuthenticated) return <Login onLogin={handleLoginSuccess} onNavigateToSignUp={() => handleNavigate('signup')} />;
+    if (currentView === 'signup' || currentView === 'login' || !isAuthenticated) {
+      return (
+        <main className="lg-page">
+          <AuthBrandPanel />
+          {currentView === 'signup' ? (
+            <SignUp onNavigateToLogin={() => handleNavigate('login')} />
+          ) : (
+            <Login onLogin={handleLoginSuccess} onNavigateToSignUp={() => handleNavigate('signup')} />
+          )}
+        </main>
+      );
+    }
 
     if (currentView === 'selector') {
       return (
