@@ -155,16 +155,23 @@ public class ExamTemplateBuilder {
                 
                 // Sub-question (a)
                 html.append("<tr>");
-                html.append("<td style=\"text-align: center;\" rowspan=\"2\">").append(i).append(". (a)</td>");
+                html.append("<td style=\"text-align: center;\">").append(i).append(". (a)</td>");
                 html.append("<td>[QUESTION_B_").append(i).append("_a]</td>");
-                html.append("<td style=\"text-align: center;\" rowspan=\"2\">").append(co).append("</td>");
-                html.append("<td style=\"text-align: center;\" rowspan=\"2\">[K_LEVEL]</td>");
-                html.append("<td style=\"text-align: center;\" rowspan=\"2\">").append(partBQuestionMarks).append("</td>");
+                html.append("<td style=\"text-align: center;\" rowspan=\"3\">").append(co).append("</td>");
+                html.append("<td style=\"text-align: center;\" rowspan=\"3\">[K_LEVEL]</td>");
+                html.append("<td style=\"text-align: center;\" rowspan=\"3\">").append(partBQuestionMarks).append("</td>");
                 html.append("</tr>");
-                
+
+                // Separate (OR) box row
+                html.append("<tr>");
+                html.append("<td style=\"text-align: center;\"></td>");
+                html.append("<td style=\"text-align: center; font-weight: bold;\">(OR)</td>");
+                html.append("</tr>");
+
                 // Sub-question (b)
                 html.append("<tr>");
-                html.append("<td><div style=\"text-align: center; font-weight: bold;\">(OR)</div><br/>(b) [QUESTION_B_").append(i).append("_b]</td>");
+                html.append("<td style=\"text-align: center;\">").append(i).append(". (b)</td>");
+                html.append("<td>[QUESTION_B_").append(i).append("_b]</td>");
                 html.append("</tr>");
             }
         } else if ("C".equalsIgnoreCase(part) && patternType == 2) {
@@ -174,13 +181,17 @@ public class ExamTemplateBuilder {
             html.append("<tr>");
             html.append("<td style=\"text-align: center;\">16. (a)</td>");
             html.append("<td>[QUESTION_C_16_a]</td>");
-            html.append("<td style=\"text-align: center;\" rowspan=\"2\">").append(partCCo).append("</td>");
-            html.append("<td style=\"text-align: center;\" rowspan=\"2\">[K_LEVEL]</td>");
-            html.append("<td style=\"text-align: center;\" rowspan=\"2\">15</td>");
+            html.append("<td style=\"text-align: center;\" rowspan=\"3\">").append(partCCo).append("</td>");
+            html.append("<td style=\"text-align: center;\" rowspan=\"3\">[K_LEVEL]</td>");
+            html.append("<td style=\"text-align: center;\" rowspan=\"3\">15</td>");
             html.append("</tr>");
             html.append("<tr>");
-            html.append("<td style=\"text-align: center;\">(b)</td>");
-            html.append("<td><div style=\"text-align: center; font-weight: bold;\">(OR)</div><br/>[QUESTION_C_16_b]</td>");
+            html.append("<td style=\"text-align: center;\"></td>");
+            html.append("<td style=\"text-align: center; font-weight: bold;\">(OR)</td>");
+            html.append("</tr>");
+            html.append("<tr>");
+            html.append("<td style=\"text-align: center;\">16. (b)</td>");
+            html.append("<td>[QUESTION_C_16_b]</td>");
             html.append("</tr>");
         }
 

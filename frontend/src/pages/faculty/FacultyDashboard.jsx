@@ -4,6 +4,7 @@ import StatePanel from '../../components/StatePanel';
 import BlurText from '../../components/BlurText';
 import CountUp from '../../components/CountUp';
 import SpotlightCard from '../../components/SpotlightCard';
+import { downloadExamPdf } from '../../utils/examPdf';
 
 const FacultyDashboard = ({ onNavigate, currentUser }) => {
   const [stats, setStats] = useState({ coursesAssigned: 0, questionsContributed: 0, examsDrafted: 0 });
@@ -19,16 +20,20 @@ const FacultyDashboard = ({ onNavigate, currentUser }) => {
     setLoading(true);
     setError('');
     try {
-      const [statsRes, examsRes] = await Promise.all([
-        fetch(`http://localhost:8080/api/faculty/${currentUser.id}/stats`),
-        fetch(`http://localhost:8080/api/exams/teacher/${currentUser.id}`),
-      ]);
+      const statsRes = await fetch(`http://localhost:8080/api/faculty/${currentUser.id}/stats`);
       if (!statsRes.ok) throw new Error('Unable to load your dashboard metrics.');
       const statsData = await statsRes.json();
       setStats(statsData);
-      if (examsRes.ok) {
-        const examsData = await examsRes.json();
-        setRecentExams(Array.isArray(examsData) ? examsData : []);
+
+      // Recent exams endpoint is optional; never block dashboard load if absent
+      try {
+        const examsRes = await fetch(`http://localhost:8080/api/exams/teacher/${currentUser.id}`);
+        if (examsRes.ok) {
+          const examsData = await examsRes.json();
+          setRecentExams(Array.isArray(examsData) ? examsData : []);
+        }
+      } catch {
+        setRecentExams([]);
       }
     } catch (err) {
       setError(err.message || 'Network error while loading faculty workspace.');
@@ -224,7 +229,20 @@ const FacultyDashboard = ({ onNavigate, currentUser }) => {
                       </div>
                     </div>
 
-                    <span className="badge badge-blue">{exam.status || 'DRAFT'}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      {exam.htmlContent && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => downloadExamPdf(exam.htmlContent, exam.title)}
+                        >
+                          Download PDF
+                        </button>
+                      )}
+                      <span className={exam.status === 'COMPLETED' ? 'badge badge-green' : 'badge badge-blue'}>
+                        {exam.status || 'DRAFT'}
+                      </span>
+                    </div>
                   </div>
                 ))}
               </div>

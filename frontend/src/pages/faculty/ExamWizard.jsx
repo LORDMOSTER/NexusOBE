@@ -8,6 +8,8 @@ import { TableHeader } from '@tiptap/extension-table-header';
 import { TextAlign } from '@tiptap/extension-text-align';
 import { Color } from '@tiptap/extension-color';
 import { TextStyle } from '@tiptap/extension-text-style';
+import { useToast } from '../../components/Notifications';
+import { downloadExamPdf } from '../../utils/examPdf';
 
 /* ── Aurora spin keyframes & TipTap styles injected once ── */
 const STYLES = `
@@ -46,41 +48,22 @@ const STYLES = `
 }
 .tiptap-editor-container .ProseMirror table {
   border-collapse: collapse;
-  table-layout: fixed !important;
-  width: 100% !important;
+  table-layout: fixed;
+  width: 100%;
   margin: 0;
   overflow: hidden;
 }
-.tiptap-editor-container .ProseMirror table colgroup col:nth-child(1),
 .tiptap-editor-container .ProseMirror table th:nth-child(1) {
-  width: 8% !important;
-  max-width: 8% !important;
   text-align: center !important;
 }
-.tiptap-editor-container .ProseMirror table colgroup col:nth-child(2),
 .tiptap-editor-container .ProseMirror table th:nth-child(2) {
-  width: 62% !important;
-  max-width: 62% !important;
   text-align: left !important;
   word-break: normal;
   overflow-wrap: break-word;
 }
-.tiptap-editor-container .ProseMirror table colgroup col:nth-child(3),
-.tiptap-editor-container .ProseMirror table th:nth-child(3) {
-  width: 10% !important;
-  max-width: 10% !important;
-  text-align: center !important;
-}
-.tiptap-editor-container .ProseMirror table colgroup col:nth-child(4),
-.tiptap-editor-container .ProseMirror table th:nth-child(4) {
-  width: 10% !important;
-  max-width: 10% !important;
-  text-align: center !important;
-}
-.tiptap-editor-container .ProseMirror table colgroup col:nth-child(5),
+.tiptap-editor-container .ProseMirror table th:nth-child(3),
+.tiptap-editor-container .ProseMirror table th:nth-child(4),
 .tiptap-editor-container .ProseMirror table th:nth-child(5) {
-  width: 10% !important;
-  max-width: 10% !important;
   text-align: center !important;
 }
 
@@ -88,7 +71,7 @@ const STYLES = `
 .tiptap-editor-container .ProseMirror table th {
   min-width: 1em;
   border: 1px solid black;
-  padding: 4px 6px;
+  padding: 6px 8px;
   vertical-align: top;
   box-sizing: border-box;
   position: relative;
@@ -97,30 +80,16 @@ const STYLES = `
   font-weight: bold;
 }
 .tiptap-editor-container .ProseMirror table tr > td:first-child:not([colspan]) {
-  width: 8% !important;
-  max-width: 8% !important;
   text-align: center !important;
 }
 .tiptap-editor-container .ProseMirror table tr > td:nth-child(2):not([colspan]) {
-  width: 62% !important;
-  max-width: 62% !important;
   text-align: left !important;
   word-break: normal;
   overflow-wrap: break-word;
 }
-.tiptap-editor-container .ProseMirror table tr > td:nth-child(3):not([colspan]) {
-  width: 10% !important;
-  max-width: 10% !important;
-  text-align: center !important;
-}
-.tiptap-editor-container .ProseMirror table tr > td:nth-child(4):not([colspan]) {
-  width: 10% !important;
-  max-width: 10% !important;
-  text-align: center !important;
-}
+.tiptap-editor-container .ProseMirror table tr > td:nth-child(3):not([colspan]),
+.tiptap-editor-container .ProseMirror table tr > td:nth-child(4):not([colspan]),
 .tiptap-editor-container .ProseMirror table tr > td:nth-child(5):not([colspan]) {
-  width: 10% !important;
-  max-width: 10% !important;
   text-align: center !important;
 }
 .tiptap-editor-container .ProseMirror table td[colspan],
@@ -137,14 +106,19 @@ const STYLES = `
   background: rgba(29, 78, 216, 0.4);
   pointer-events: none;
 }
+.tiptap-editor-container .ProseMirror.resize-cursor {
+  cursor: col-resize;
+}
 .tiptap-editor-container .ProseMirror .column-resize-handle {
   position: absolute;
   right: -2px;
   top: 0;
   bottom: -2px;
-  width: 4px;
-  background-color: #E3ECFD;
-  pointer-events: none;
+  width: 5px;
+  background-color: rgba(29, 78, 216, 0.5);
+  cursor: col-resize;
+  pointer-events: auto;
+  z-index: 20;
 }
 `;
 
@@ -241,28 +215,28 @@ const AuroraOrb = ({ part }) => (
   </div>
 );
 
-/* ── TipTap Toolbar ── */
+/* ── TipTap Toolbar (seamless inside floating pill/card) ── */
 const MenuBar = ({ editor }) => {
   if (!editor) return null;
 
   return (
-    <div style={{ padding: '8px 16px', borderBottom: '1px solid #DCE2EC', display: 'flex', gap: '8px', flexWrap: 'wrap', background: '#F4F6FA' }}>
-      <button onClick={() => editor.chain().focus().toggleBold().run()} disabled={!editor.can().chain().focus().toggleBold().run()} className={`neo-button ${editor.isActive('bold') ? 'active' : ''}`}>Bold</button>
-      <button onClick={() => editor.chain().focus().toggleItalic().run()} disabled={!editor.can().chain().focus().toggleItalic().run()} className={`neo-button ${editor.isActive('italic') ? 'active' : ''}`}>Italic</button>
-      <button onClick={() => editor.chain().focus().setTextAlign('left').run()} className={`neo-button ${editor.isActive({ textAlign: 'left' }) ? 'active' : ''}`}>Left</button>
-      <button onClick={() => editor.chain().focus().setTextAlign('center').run()} className={`neo-button ${editor.isActive({ textAlign: 'center' }) ? 'active' : ''}`}>Center</button>
-      <button onClick={() => editor.chain().focus().setTextAlign('right').run()} className={`neo-button ${editor.isActive({ textAlign: 'right' }) ? 'active' : ''}`}>Right</button>
+    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+      <button type="button" onClick={() => editor.chain().focus().toggleBold().run()} disabled={!editor.can().chain().focus().toggleBold().run()} className={`neo-button btn-sm ${editor.isActive('bold') ? 'active' : ''}`}>Bold</button>
+      <button type="button" onClick={() => editor.chain().focus().toggleItalic().run()} disabled={!editor.can().chain().focus().toggleItalic().run()} className={`neo-button btn-sm ${editor.isActive('italic') ? 'active' : ''}`}>Italic</button>
+      <button type="button" onClick={() => editor.chain().focus().setTextAlign('left').run()} className={`neo-button btn-sm ${editor.isActive({ textAlign: 'left' }) ? 'active' : ''}`}>Left</button>
+      <button type="button" onClick={() => editor.chain().focus().setTextAlign('center').run()} className={`neo-button btn-sm ${editor.isActive({ textAlign: 'center' }) ? 'active' : ''}`}>Center</button>
+      <button type="button" onClick={() => editor.chain().focus().setTextAlign('right').run()} className={`neo-button btn-sm ${editor.isActive({ textAlign: 'right' }) ? 'active' : ''}`}>Right</button>
       
-      <div style={{ width: '1px', background: '#DCE2EC', margin: '0 4px' }}></div>
+      <div style={{ width: '1px', height: '20px', background: '#DCE2EC', margin: '0 2px' }} />
       
-      <button onClick={() => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} className="neo-button">Insert Table</button>
-      <button onClick={() => editor.chain().focus().addColumnBefore().run()} disabled={!editor.can().addColumnBefore()} className="neo-button">Add Col Before</button>
-      <button onClick={() => editor.chain().focus().addColumnAfter().run()} disabled={!editor.can().addColumnAfter()} className="neo-button">Add Col After</button>
-      <button onClick={() => editor.chain().focus().deleteColumn().run()} disabled={!editor.can().deleteColumn()} className="neo-button">Delete Col</button>
-      <button onClick={() => editor.chain().focus().addRowBefore().run()} disabled={!editor.can().addRowBefore()} className="neo-button">Add Row Before</button>
-      <button onClick={() => editor.chain().focus().addRowAfter().run()} disabled={!editor.can().addRowAfter()} className="neo-button">Add Row After</button>
-      <button onClick={() => editor.chain().focus().deleteRow().run()} disabled={!editor.can().deleteRow()} className="neo-button">Delete Row</button>
-      <button onClick={() => editor.chain().focus().deleteTable().run()} disabled={!editor.can().deleteTable()} className="neo-button">Delete Table</button>
+      <button type="button" onClick={() => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} className="neo-button btn-sm">Insert Table</button>
+      <button type="button" onClick={() => editor.chain().focus().addColumnBefore().run()} disabled={!editor.can().addColumnBefore()} className="neo-button btn-sm">Add Col Before</button>
+      <button type="button" onClick={() => editor.chain().focus().addColumnAfter().run()} disabled={!editor.can().addColumnAfter()} className="neo-button btn-sm">Add Col After</button>
+      <button type="button" onClick={() => editor.chain().focus().deleteColumn().run()} disabled={!editor.can().deleteColumn()} className="neo-button btn-sm">Delete Col</button>
+      <button type="button" onClick={() => editor.chain().focus().addRowBefore().run()} disabled={!editor.can().addRowBefore()} className="neo-button btn-sm">Add Row Before</button>
+      <button type="button" onClick={() => editor.chain().focus().addRowAfter().run()} disabled={!editor.can().addRowAfter()} className="neo-button btn-sm">Add Row After</button>
+      <button type="button" onClick={() => editor.chain().focus().deleteRow().run()} disabled={!editor.can().deleteRow()} className="neo-button btn-sm">Delete Row</button>
+      <button type="button" onClick={() => editor.chain().focus().deleteTable().run()} disabled={!editor.can().deleteTable()} className="neo-button btn-sm" style={{ color: 'var(--danger-edge)' }}>Delete Table</button>
     </div>
   );
 };
@@ -270,13 +244,25 @@ const MenuBar = ({ editor }) => {
 /* ─────────────────────────────────────────────────────────────
    MAIN COMPONENT
    ───────────────────────────────────────────────────────────── */
-const ExamWizard = () => {
+const ExamWizard = ({ currentUser }) => {
+  const toast = useToast();
   const [wizardStep, setWizardStep] = useState(1); // 1: Configure, 2: Generate, 3: Edit
-  const setIsSessionActive = (active) => setWizardStep(active ? 2 : 1);
+  const [savedExamId, setSavedExamId] = useState(null);
+  const [savingStatus, setSavingStatus] = useState(null);
+
+  const resolvedTeacherId = (() => {
+    if (currentUser?.id) return currentUser.id;
+    try {
+      const stored = JSON.parse(localStorage.getItem('user') || '{}');
+      return stored?.id || 1;
+    } catch {
+      return 1;
+    }
+  })();
 
   const [config, setConfig] = useState({
     subject: '', examType: 'CAT-1', pattern: 1,
-    teacherId: 1, courseId: 101,
+    teacherId: resolvedTeacherId, courseId: '',
     date: '', department: '', yearSem: '',
     maxMarks: '100', duration: '3 Hours',
     degreeExamTitle: 'B.E. / B.Tech. DEGREE EXAMINATIONS',
@@ -482,11 +468,11 @@ const ExamWizard = () => {
     
     t += `
       <tr>
-        <th style="width: 5%; text-align: center;">Q.No</th>
-        <th style="width: 65%; text-align: left;">Questions</th>
-        <th style="width: 10%; text-align: center;">CO</th>
-        <th style="width: 10%; text-align: center;">K1 - K6</th>
-        <th style="width: 10%; text-align: center;">Marks</th>
+        <th data-colwidth="56" style="text-align: center;">Q.No</th>
+        <th data-colwidth="640" style="text-align: left;">Questions</th>
+        <th data-colwidth="72" style="text-align: center;">CO</th>
+        <th data-colwidth="78" style="text-align: center;">K1 - K6</th>
+        <th data-colwidth="68" style="text-align: center;">Marks</th>
       </tr>
     `;
 
@@ -507,8 +493,7 @@ const ExamWizard = () => {
     }
 
     t += '</tbody></table>';
-    const final = headerHtml + t;
-    if (editor) editor.commands.setContent(final);
+    if (editor) editor.commands.setContent(t);
   };
 
   const handleGeneratePart = async part => {
@@ -516,7 +501,14 @@ const ExamWizard = () => {
     try {
       const res = await fetch('http://localhost:8080/api/exam/generate', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ examType: config.examType, units: '', subject: config.subject, pattern: parseInt(config.pattern), part }),
+        body: JSON.stringify({
+          examType: config.examType,
+          units: '',
+          subject: config.subject,
+          courseId: config.courseId || '',
+          pattern: parseInt(config.pattern),
+          part,
+        }),
       });
       const aiHtml = await res.text();
       let nA = partAHtml, nB = partBHtml, nC = partCHtml;
@@ -531,21 +523,64 @@ const ExamWizard = () => {
     }
   };
 
+  const buildFullPaperHtml = () => {
+    if (!editor) return '';
+    return buildHeaderHtml(settings, config) + editor.getHTML();
+  };
+
+  const handleDownloadPdf = () => {
+    const content = buildFullPaperHtml();
+    if (!content) {
+      toast?.('Nothing to export yet.', 'error');
+      return;
+    }
+    const title = `${config.examType || 'Exam'} - ${config.subject || 'Question Paper'}`;
+    const opened = downloadExamPdf(content, title);
+    if (!opened) {
+      toast?.('Pop-up blocked. Please allow pop-ups to download the PDF.', 'error');
+    }
+  };
+
   const handleSave = async (status) => {
     if (!editor) return;
-    const content = editor.getHTML();
+    const content = buildFullPaperHtml();
+    const title = `${config.examType} - ${config.subject || 'Untitled Subject'}`;
+    setSavingStatus(status);
     try {
       const res = await fetch('http://localhost:8080/api/exams/add', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ teacherId: config.teacherId, courseId: config.courseId, htmlContent: content, title: `${config.examType} - ${config.subject}`, status }),
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          examId: savedExamId,
+          teacherId: resolvedTeacherId,
+          courseId: config.courseId || '',
+          htmlContent: content,
+          title,
+          status,
+        }),
       });
-      if (res.ok) {
-        alert('Exam saved successfully!');
-        setIsSessionActive(false); // Close session on successful save
-      } else {
-        alert('Failed to save exam.');
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || 'Failed to save exam.');
       }
-    } catch (err) { console.error(err); alert('Error saving exam.'); }
+      const saved = await res.json();
+      if (saved?.id) setSavedExamId(saved.id);
+
+      if (status === 'DRAFT') {
+        toast?.('Draft saved! You can continue editing anytime.', 'success');
+      } else {
+        toast?.('Exam completed and saved!', 'success');
+        const opened = downloadExamPdf(content, title);
+        if (!opened) {
+          toast?.('Exam saved. Allow pop-ups to open the PDF download.', 'info');
+        }
+      }
+    } catch (err) {
+      console.error(err);
+      toast?.(err.message || 'Error saving exam.', 'error');
+    } finally {
+      setSavingStatus(null);
+    }
   };
 
   const partsList = ['A', 'B', ...(config.pattern.toString() === '2' ? ['C'] : [])];
@@ -573,11 +608,29 @@ const ExamWizard = () => {
           </div>
           {wizardStep === 3 && (
             <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-              <button type="button" onClick={() => handleSave('DRAFT')} disabled={generatingPart !== null} className="btn btn-secondary">
-                Save as Draft
+              <button
+                type="button"
+                onClick={handleDownloadPdf}
+                disabled={generatingPart !== null || savingStatus !== null}
+                className="btn btn-secondary"
+              >
+                Download PDF
               </button>
-              <button type="button" onClick={() => handleSave('COMPLETED')} disabled={generatingPart !== null} className="btn btn-success">
-                Complete &amp; Save
+              <button
+                type="button"
+                onClick={() => handleSave('DRAFT')}
+                disabled={generatingPart !== null || savingStatus !== null}
+                className="btn btn-secondary"
+              >
+                {savingStatus === 'DRAFT' ? 'Saving Draft...' : 'Save as Draft'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSave('COMPLETED')}
+                disabled={generatingPart !== null || savingStatus !== null}
+                className="btn btn-success"
+              >
+                {savingStatus === 'COMPLETED' ? 'Saving...' : 'Complete & Save'}
               </button>
             </div>
           )}
@@ -595,8 +648,8 @@ const ExamWizard = () => {
                 role="tab"
                 aria-selected={active}
                 onClick={() => {
-                  if (s.id === 3 && !editor?.getHTML()?.includes('REGISTER No.')) {
-                    updateEditorContent(partA, partB, partC);
+                  if (s.id === 3 && !editor?.getHTML()?.includes('<table')) {
+                    updateEditorContent(partAHtml, partBHtml, partCHtml);
                   }
                   setWizardStep(s.id);
                 }}
@@ -789,7 +842,7 @@ const ExamWizard = () => {
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
               {partsList.map(part => {
-                const content = part === 'A' ? partA : part === 'B' ? partB : partC;
+                const content = part === 'A' ? partAHtml : part === 'B' ? partBHtml : partCHtml;
                 const ready = Boolean(content && content.trim());
                 return (
                   <div key={part} style={{
@@ -836,7 +889,7 @@ const ExamWizard = () => {
                 type="button"
                 className="btn btn-primary"
                 onClick={() => {
-                  updateEditorContent(partA, partB, partC);
+                  updateEditorContent(partAHtml, partBHtml, partCHtml);
                   setWizardStep(3);
                 }}
               >
@@ -851,7 +904,7 @@ const ExamWizard = () => {
           <div className="nx-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '16px', width: '100%', position: 'relative' }}>
             {generatingPart !== null && <AuroraOrb part={generatingPart} />}
 
-            {/* Floating toolbar pill above the full-width paper */}
+            {/* Floating toolbar card above the full-width paper */}
             <div style={{
               position: 'sticky',
               top: '92px',
@@ -865,21 +918,20 @@ const ExamWizard = () => {
                 background: 'rgba(255, 255, 255, 0.96)',
                 backdropFilter: 'blur(12px)',
                 border: '1px solid var(--border-strong)',
-                borderRadius: '9999px',
+                borderRadius: '18px',
                 boxShadow: 'var(--shadow-3)',
-                padding: '6px 12px',
+                padding: '10px 14px',
                 display: 'flex',
                 alignItems: 'center',
-                gap: '8px',
+                gap: '10px',
                 flexWrap: 'wrap',
                 maxWidth: '100%',
               }}>
                 <button type="button" className="btn btn-secondary btn-sm" onClick={() => setWizardStep(2)}>
                   ← Generate
                 </button>
-                <div style={{ overflowX: 'auto', display: 'flex', alignItems: 'center' }}>
-                  <MenuBar editor={editor} />
-                </div>
+                <div style={{ width: '1px', height: '20px', background: 'var(--border)' }} />
+                <MenuBar editor={editor} />
               </div>
             </div>
 
@@ -891,7 +943,7 @@ const ExamWizard = () => {
               padding: '28px 20px',
             }}>
               <div style={{
-                maxWidth: '860px',
+                maxWidth: '980px',
                 width: '100%',
                 margin: '0 auto',
                 background: '#FFFFFF',
@@ -900,8 +952,12 @@ const ExamWizard = () => {
                 boxShadow: '0 8px 30px rgba(11, 19, 36, 0.10)',
                 padding: '32px',
                 minHeight: '600px',
-              }} className="tiptap-editor-container">
-                <EditorContent editor={editor} />
+              }}>
+                {/* Exact College Header (rendered outside TipTap so boxes/borders are preserved) */}
+                <div dangerouslySetInnerHTML={{ __html: buildHeaderHtml(settings, config) }} />
+                <div className="tiptap-editor-container">
+                  <EditorContent editor={editor} />
+                </div>
               </div>
             </div>
           </div>

@@ -45,7 +45,7 @@ const FacultyLayout = ({ onLogout, currentUser }) => {
       case 'dashboard':
         return <FacultyDashboard onNavigate={setActiveTab} currentUser={currentUser} />;
       case 'generate':
-        return <ExamWizard />;
+        return <ExamWizard currentUser={currentUser} />;
       case 'questions':
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '24px', width: '100%' }}>

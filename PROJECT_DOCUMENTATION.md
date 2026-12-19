@@ -1,8 +1,8 @@
 # 🌐 Nexus OBE — Comprehensive Project Architecture & Code Documentation
 
-> **Document Version:** 1.0.0  
+> **Document Version:** 2.0.0  
 > **Repository:** `Nexus`  
-> **Last Updated:** October 2026  
+> **Last Updated:** December 2026  
 > **Target Audience:** Engineering Leads, Full-Stack Developers, Academic Administrators, and Evaluators  
 
 ---
@@ -314,11 +314,20 @@ All models reside in `com.nandhatech.nexusobe.model` and map directly to Postgre
 - **Table:** `exams`
 - **Fields:**
   - `id` (Long, PK, Auto-increment).
-  - `title` (String): Exam paper title (e.g., `"CAT-1 - CS3301"`).
-  - `status` (String): `"DRAFT"` or `"PUBLISHED"`.
-  - `faculty` (`@ManyToOne` -> `Faculty`): Associated author.
+  - `title` (String): Exam paper title (e.g., `"CAT-1 - CS3351 Digital Principles and Computer Organization"`).
+  - `status` (String): `"DRAFT"` or `"COMPLETED"`.
+  - `courseId` (String, optional): Associated course code.
+  - `htmlContent` (TEXT): Full persisted header + TipTap table HTML for PDF export and resuming.
+  - `createdAt`, `updatedAt` (LocalDateTime): Lifecycle timestamps.
+  - `faculty` (`@ManyToOne` -> `Faculty`): Associated author (`faculty_ref_id`).
 
-#### 7. [Question.java](file:///c:/Users/hsri5/OneDrive/Desktop/Nexus/nexusobe/src/main/java/com/nandhatech/nexusobe/model/Question.java)
+#### 7. [HistoricalExam.java](file:///c:/Users/hsri5/OneDrive/Desktop/Nexus/nexusobe/src/main/java/com/nandhatech/nexusobe/model/HistoricalExam.java) & [HistoricalQuestion.java](file:///c:/Users/hsri5/OneDrive/Desktop/Nexus/nexusobe/src/main/java/com/nandhatech/nexusobe/model/HistoricalQuestion.java)
+- **Tables:** `historical_exams`, `historical_questions`
+- **Key Fields:**
+  - `HistoricalExam`: `course`, `examYear`, `examMonth`, `fileName`, `needsReview`, `reviewReason`, `questions`.
+  - `HistoricalQuestion`: `part`, `questionNumber`, `subChoice`, `text` (OCR text), `cropsJson` (PNG crop coordinates & filenames), `co`, `bloomLevel`, `marks`, `tagStatus` (`SUGGESTED` / `CONFIRMED`), `needsReview`, `reviewReason`.
+
+#### 8. [Question.java](file:///c:/Users/hsri5/OneDrive/Desktop/Nexus/nexusobe/src/main/java/com/nandhatech/nexusobe/model/Question.java)
 - **Table:** `questions`
 - **Fields:**
   - `id` (Long, PK, Auto-increment).
@@ -328,13 +337,15 @@ All models reside in `com.nandhatech.nexusobe.model` and map directly to Postgre
   - `marks` (int): Weightage (e.g. 2, 13, 15, 16).
   - `faculty` (`@ManyToOne` -> `Faculty`).
 
-#### 8. [InstitutionSettings.java](file:///c:/Users/hsri5/OneDrive/Desktop/Nexus/nexusobe/src/main/java/com/nandhatech/nexusobe/model/InstitutionSettings.java)
+#### 9. [InstitutionSettings.java](file:///c:/Users/hsri5/OneDrive/Desktop/Nexus/nexusobe/src/main/java/com/nandhatech/nexusobe/model/InstitutionSettings.java)
 - **Table:** `institution_settings`
 - **Fields:**
   - `id` (Long, PK): Singleton row `1L`.
   - `institutionName` (String): e.g., `"NANDHA COLLEGE OF TECHNOLOGY (AUTONOMOUS)"`.
   - `affiliationText` (String): e.g., `"(Approved by AICTE, New Delhi | Affiliated to Anna University)"`.
   - `logoUrl` (String): Base64 or URL string of the institutional seal.
+  - `rollNoBoxes` (Integer): Configurable Register No. box count (1–15).
+  - `qpCodeBoxes` (Integer): Configurable Question Paper Code box count (1–7).
 
 ---
 
@@ -374,16 +385,22 @@ All interfaces extend `JpaRepository<Entity, ID>`:
   - `transferDepartment`: Re-assigns department and re-calculates a brand new `facultyId` under the destination department's sequence.
 
 #### 3. [ExamTemplateBuilder.java](file:///c:/Users/hsri5/OneDrive/Desktop/Nexus/nexusobe/src/main/java/com/nandhatech/nexusobe/service/ExamTemplateBuilder.java)
-- **Responsibilities:** Assembles the HTML table boilerplate for Anna University examination patterns:
+- **Responsibilities:** Assembles the HTML header and table boilerplate for Anna University examination patterns:
   - **Part A:** 10 questions x 2 marks = 20 Marks. Table columns: `Q.No`, `Questions`, `CO`, `K1 - K6`, `Marks`.
-  - **Part B:** 5 questions x 16 marks (Pattern 1) OR 5 questions x 13 marks (Pattern 2). Uses `(a)` and `(b)` with an `(OR)` divider row.
-  - **Part C:** 1 question x 15 marks (Pattern 2 only). Comprehensive high-order Bloom question.
+  - **Part B:** 5 questions x 16 marks (Pattern 1) OR 5 questions x 13 marks (Pattern 2). Each question renders 3 separate rows: `(a)`, centered `(OR)` box, and `(b)`, with `CO`, `K1 - K6`, and `Marks` spanning `rowspan="3"`.
+  - **Part C:** 1 question x 15 marks (Pattern 2 only) with the same 3-row `(a)` / `(OR)` / `(b)` structure.
   - Dynamically injects `[QUESTION_X_Y]` placeholders and extracts Course Outcomes (`CO1`–`CO5`) from provided syllabus strings.
 
 #### 4. [NemotronService.java](file:///c:/Users/hsri5/OneDrive/Desktop/Nexus/nexusobe/src/main/java/com/nandhatech/nexusobe/service/NemotronService.java)
 - **Responsibilities:** Local/Remote AI Generation Bridge.
-- **Working:** Communicates with Ollama running locally at `http://localhost:11434/v1/chat/completions` using Spring `RestTemplate`.
-- **Configuration:** Prompts `phi4-mini:latest` (or NVIDIA Nemotron) with temperature `0.3` and 4000 max tokens to fill the HTML table placeholders with academically rigorous questions.
+- **Working:** Communicates with Ollama running locally at `http://localhost:11434/v1/chat/completions` using Spring `RestTemplate` (`ollama.model` configurable in `application.properties`, default `phi3:mini`, temperature `0.1`, max tokens `4000`).
+
+#### 5. [ImagePreprocessorService.java](file:///c:/Users/hsri5/OneDrive/Desktop/Nexus/nexusobe/src/main/java/com/nandhatech/nexusobe/service/ImagePreprocessorService.java), [QuestionCropperService.java](file:///c:/Users/hsri5/OneDrive/Desktop/Nexus/nexusobe/src/main/java/com/nandhatech/nexusobe/service/QuestionCropperService.java), [QuestionTaggingService.java](file:///c:/Users/hsri5/OneDrive/Desktop/Nexus/nexusobe/src/main/java/com/nandhatech/nexusobe/service/QuestionTaggingService.java) & [ChromaService.java](file:///c:/Users/hsri5/OneDrive/Desktop/Nexus/nexusobe/src/main/java/com/nandhatech/nexusobe/service/ChromaService.java)
+- **Historical Paper Pipeline:**
+  - `ImagePreprocessorService`: Renders PDFs at 200 DPI grayscale, divides by Gaussian-blurred background (`sigma = 25`), and deskews (`-3°` to `+3°`).
+  - `QuestionCropperService`: Uses Tess4J line-level word boxes (`PSM 4`) to locate question anchors, crops per-question PNGs (supporting multi-page continuation), and flags `needsReview` for numbering/structure anomalies.
+  - `QuestionTaggingService`: Assigns Bloom levels from `bloom-verbs.properties` (highest verb match, LLM fallback) and COs via Ollama JSON unit matching + keyword overlap scoring.
+  - `ChromaService`: Upserts, queries, and deletes historical question embeddings in ChromaDB (`http://localhost:8000`).
 
 #### 5. [CollegeService.java](file:///c:/Users/hsri5/OneDrive/Desktop/Nexus/nexusobe/src/main/java/com/nandhatech/nexusobe/service/CollegeService.java) & [DepartmentService.java](file:///c:/Users/hsri5/OneDrive/Desktop/Nexus/nexusobe/src/main/java/com/nandhatech/nexusobe/service/DepartmentService.java)
 - Handle entity mutations, validation, and retrieval for institutional structure.
@@ -396,7 +413,9 @@ All interfaces extend `JpaRepository<Entity, ID>`:
 | :--- | :--- | :--- |
 | **`FacultyController`** | `/api/faculty` | `POST /login` — Authenticate faculty<br>`POST /add` — Create faculty with auto-ID<br>`GET /all` — Retrieve all faculty<br>`PUT /updateRole/{id}` — Change user role<br>`PUT /update/{id}` — Update name/email<br>`PUT /resetPassword/{id}` — Reset password<br>`DELETE /delete/{id}` — Remove staff member<br>`PUT /{id}/transfer` — Departmental transfer<br>`GET /{id}/stats` — Return authored exams and questions count |
 | **`CourseController`** | `/api/courses` | `POST /add` — Add course with strictly 5 units<br>`GET /all` — Retrieve all courses & syllabus<br>`GET /{courseId}` — Fetch single course<br>`PUT /update/{courseId}` — Modify 5-unit syllabus |
-| **`ExamGenerationController`** | `/api/exam` | `POST /generate` — Takes `examType`, `pattern`, `units`, `subject`, and `part` (`A`, `B`, or `C`). Builds template, calls AI service, and sanitizes output (strips markdown fences, ensures valid `<table>` structure). |
+| **`ExamController`** | `/api/exams` | `POST /add` — Save or update draft/completed exam (`htmlContent`, `status`, `courseId`)<br>`GET /teacher/{facultyId}` — List faculty's saved exams<br>`GET /{id}` — Fetch exam by ID<br>`DELETE /{id}` — Delete exam |
+| **`ExamGenerationController`** | `/api/exam` | `POST /generate` — Takes `examType`, `pattern`, `units`, `subject`, `courseId`, and `part` (`A`, `B`, or `C`). Resolves syllabus units + stored previous-year questions, calls AI service, and sanitizes HTML output. |
+| **`HistoricalExamController`** | `/api/historical-exams` | `POST /upload` — Upload & crop historical QP<br>`GET /course/{courseId}` — List archived papers<br>`GET /questions/{id}/images/{index}` & `GET /{id}/pages/{n}` — Serve PNG crops & cleaned pages<br>`PUT /questions/{id}/crops` — Update crop boxes & re-OCR<br>`POST /{examId}/retag` & `POST /{examId}/confirm-all` — Re-tag or confirm CO/Bloom tags<br>`DELETE /{id}` — Delete exam, PNGs, and ChromaDB vectors |
 | **`OcrController`** | `/api/ocr` | `POST /extract` — Receives `MultipartFile`, initializes Tess4J Tesseract OCR with `eng.traineddata`, extracts textual content from image, cleans up temporary files. |
 | **`InstitutionSettingsController`**| `/api/settings` | `GET /` — Fetch branding details<br>`PUT /` — Update institution name, affiliation, and logo |
 | **`DepartmentController`** | `/api/department` | `GET /all`, `POST /add`, `DELETE /delete/{code}`, `PUT /update/{code}` |
@@ -542,10 +561,10 @@ The frontend is a reactive Single Page Application (SPA) designed with a custom 
   - **Part-by-Part AI Generation:**
     - Dedicated buttons to trigger AI synthesis for **Part A**, **Part B**, or **Part C**.
     - Displays a glowing **Aurora AI Orb Animation** during inference.
-  - **WYSIWYG TipTap Document Editor:**
-    - Seamlessly integrates the generated exam header and table.
-    - Toolbar with full table control: Add Row Before/After, Add Column Before/After, Delete Row, Delete Column, Delete Table, Bold, Italic, and Text Alignment.
-  - **Save & Export:** Saves complete HTML document to `/api/exams/add`.
+  - **Step 3 — Full-Width WYSIWYG TipTap Editor:**
+    - Renders the institutional header above a full-width TipTap editor with wide `Questions` column defaults (`data-colwidth`), draggable column-resize borders, and separate `(OR)` row boxes in Part B & Part C.
+    - Floating toolbar with Bold, Italic, Alignment, and full table manipulation (`Add/Delete Row`, `Add/Delete Col`, `Insert/Delete Table`).
+  - **Save as Draft, Complete & Save, & PDF Download:** Persists drafts and completed papers to `/api/exams/add` (updating existing drafts by `examId`), and exports clean black-on-white A4 PDFs via [examPdf.js](file:///c:/Users/hsri5/OneDrive/Desktop/Nexus/frontend/src/utils/examPdf.js).
 
 #### 3. [ExamGenerator.jsx](file:///c:/Users/hsri5/OneDrive/Desktop/Nexus/frontend/src/pages/faculty/ExamGenerator.jsx)
 - Lightweight generation preview component for quick verification.
@@ -557,10 +576,9 @@ The frontend is a reactive Single Page Application (SPA) designed with a custom 
 The repository provides zero-configuration batch scripts for Windows environments:
 
 ### 1. [start_all.bat](file:///c:/Users/hsri5/OneDrive/Desktop/Nexus/start_all.bat)
-- **Action:** Spawns two independent terminal windows:
+- **Action:** Verifies PostgreSQL (port `5432`), Ollama (port `11434`), and ChromaDB (port `8000`), then launches:
   1. `Nexus OBE - Backend` (executes `start_backend.bat`).
   2. `Nexus - Frontend` (executes `start_frontend.bat`).
-- Automatically manages launch order with a 2-second timeout.
 
 ### 2. [start_backend.bat](file:///c:/Users/hsri5/OneDrive/Desktop/Nexus/start_backend.bat)
 - Validates the existence of `nexusobe\gradlew.bat`.

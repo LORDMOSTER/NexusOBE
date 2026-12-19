@@ -53,7 +53,7 @@ if %ERRORLEVEL% neq 0 (
         timeout /t 2 /nobreak >nul
         echo [OK] ChromaDB launched.
     ) else (
-        echo [INFO] ChromaDB CLI not installed (vector anti-duplication optional).
+        echo [INFO] ChromaDB CLI not installed - vector anti-duplication skipped.
     )
 ) else (
     echo [OK] ChromaDB already running on port 8000.
