@@ -207,18 +207,29 @@ public class ExamSlotValidatorService {
                                          List<HistoricalQuestion> archiveQuestions,
                                          List<String> acceptedPaperTexts,
                                          double duplicateThresholdOverride) {
-        return validateSlot(slot, content, archiveQuestions, acceptedPaperTexts, duplicateThresholdOverride, false);
+        return validateSlot(slot, content, archiveQuestions, acceptedPaperTexts, duplicateThresholdOverride, false, null);
     }
 
-    /**
-     * Pure-Java validation of a single generated slot against all rules loaded from blueprints.json.
-     */
     public ValidationResult validateSlot(PlannedSlot slot,
                                          SlotContent rawContent,
                                          List<HistoricalQuestion> archiveQuestions,
                                          List<String> acceptedPaperTexts,
                                          double duplicateThresholdOverride,
                                          boolean allowLongerOverride) {
+        return validateSlot(slot, rawContent, archiveQuestions, acceptedPaperTexts, duplicateThresholdOverride, allowLongerOverride, null);
+    }
+
+    /**
+     * Pure-Java validation of a single generated slot against all rules loaded from blueprints.json
+     * plus optional ParsedInstruction constraints from chat edits.
+     */
+    public ValidationResult validateSlot(PlannedSlot slot,
+                                         SlotContent rawContent,
+                                         List<HistoricalQuestion> archiveQuestions,
+                                         List<String> acceptedPaperTexts,
+                                         double duplicateThresholdOverride,
+                                         boolean allowLongerOverride,
+                                         ParsedInstruction instruction) {
         ValidationResult res = new ValidationResult();
         BlueprintRules rules = blueprintConfigService.getRules();
         double threshold = duplicateThresholdOverride > 0 ? duplicateThresholdOverride : rules.duplicateThreshold;
@@ -308,13 +319,14 @@ public class ExamSlotValidatorService {
                             res.violations.add("Sub-part " + (i + 1) + " must be at most " + rules.partBSubpartMaxWords
                                     + " words (found " + spWords + " words).");
                         }
+                        validateNoPastedHeading(spText, slot, rules, res.violations);
                         validateSentenceTasksAndAnswerLeak(spText, slot.bloomLevel, false, rules.maxTasksPerSentence, res.violations);
                     }
                     if (sum != slot.marks) {
                         res.violations.add("Subpart marks sum (" + sum + ") does not equal slot marks (" + slot.marks + ").");
                     }
-                    // Check stem-repeat / >60% overlap between sub-parts
-                    checkSubpartOverlap(content.subparts, rules.maxSubpartWordOverlap, res.violations);
+                    // Check stem-repeat, same-verb start, and >75% similarity between sub-parts
+                    checkSubpartOverlap(content.subparts, rules.maxSubpartWordOverlap, rules.maxSubpartSimilarity, res.violations);
                 }
                 if ("C".equals(part) && !allowLongerOverride && res.wordCount > rules.partCCaseMaxWords) {
                     res.violations.add("Part C total words (" + res.wordCount + ") exceed max " + rules.partCCaseMaxWords + ".");
@@ -331,6 +343,10 @@ public class ExamSlotValidatorService {
                             + rules.partBCSingleMaxSentences + " sentences (found " + sentences + ").");
                 }
                 int words = countWords(sText);
+                if (slot.marks >= 13 && words < rules.partBLongAnswerMinWords) {
+                    res.violations.add(slot.marks + "-mark single question is too short (" + words
+                            + " < " + rules.partBLongAnswerMinWords + " words). Expand with expected analysis or illustration.");
+                }
                 if (!allowLongerOverride) {
                     if ("B".equals(part) && words > rules.partBSingleMaxWords) {
                         res.violations.add("Part B single question must be at most " + rules.partBSingleMaxWords
@@ -342,13 +358,30 @@ public class ExamSlotValidatorService {
                         }
                     }
                 }
+                if (slot.marks >= 13) {
+                    validateDepthVerbByMarks(sText, content, slot, rules, res.violations);
+                }
+                validateNoPastedHeading(sText, slot, rules, res.violations);
                 validateSentenceTasksAndAnswerLeak(sText, slot.bloomLevel, "C".equals(part) && sentences > 1, rules.maxTasksPerSentence, res.violations);
             }
         }
 
+        // 2b. No pasted headings on Part A too
+        if ("A".equals(part) && content.stem != null && !content.stem.isBlank()) {
+            validateNoPastedHeading(content.stem.trim(), slot, rules, res.violations);
+        }
+
+        // 2c. No phantom data references & numerical K3 >= 3 row table requirement
+        validateDataAndTableRules(combinedText, content, slot, rules, res.violations);
+
         // 3. First action verb belongs to slot's K level and not a higher tier
         String primaryActionText = extractPrimaryPromptText(content);
         validateFirstActionVerb(slot.bloomLevel, primaryActionText, res.violations);
+
+        // 3b. Enforce chat edit ParsedInstruction directive if provided
+        if (instruction != null) {
+            validateInstructionSatisfied(instruction, content, slot, rules, res.violations);
+        }
 
         // 4. Topic & unit relevance check (stem or subparts must reference planner topic)
         if (!isRelevantToTopicOrUnit(combinedText, slot.topic, slot.unitTitle)) {
@@ -449,12 +482,28 @@ public class ExamSlotValidatorService {
         return count;
     }
 
-    private void checkSubpartOverlap(List<SubpartItem> subparts, double maxOverlap, List<String> violations) {
+    private void checkSubpartOverlap(List<SubpartItem> subparts,
+                                     double maxOverlap,
+                                     double maxSimilarity,
+                                     List<String> violations) {
         if (subparts == null || subparts.size() < 2) return;
         for (int i = 0; i < subparts.size(); i++) {
             for (int j = i + 1; j < subparts.size(); j++) {
-                Set<String> w1 = extractOverlapWords(subparts.get(i).text);
-                Set<String> w2 = extractOverlapWords(subparts.get(j).text);
+                String t1 = subparts.get(i).text != null ? subparts.get(i).text.trim() : "";
+                String t2 = subparts.get(j).text != null ? subparts.get(j).text.trim() : "";
+                String v1 = extractLeadingWord(t1);
+                String v2 = extractLeadingWord(t2);
+                if (!v1.isEmpty() && v1.equals(v2)) {
+                    violations.add("Sub-parts (" + (i + 1) + ") and (" + (j + 1) + ") must start with different verbs (both start with '" + v1 + "').");
+                }
+                double cosSim = ChromaService.computeTextSimilarity(t1, t2);
+                if (cosSim > maxSimilarity) {
+                    violations.add(String.format(Locale.ROOT,
+                            "Sub-part %d and %d are too similar (similarity=%.2f > %.2f). Test two distinct subtopics.",
+                            i + 1, j + 1, cosSim, maxSimilarity));
+                }
+                Set<String> w1 = extractOverlapWords(t1);
+                Set<String> w2 = extractOverlapWords(t2);
                 if (w1.isEmpty() || w2.isEmpty()) continue;
                 int common = 0;
                 for (String w : w1) {
@@ -466,6 +515,158 @@ public class ExamSlotValidatorService {
                             "Sub-part %d repeats %.0f%% of sub-part %d words (max %.0f%%). Ask two distinct questions.",
                             j + 1, ratio * 100.0, i + 1, maxOverlap * 100.0));
                 }
+            }
+        }
+    }
+
+    public String extractLeadingWord(String text) {
+        if (text == null || text.isBlank()) return "";
+        String clean = sanitizeQuestionText(text);
+        if (clean.isEmpty()) return "";
+        return clean.split("\\s+")[0].replaceAll("[^a-zA-Z]", "").toLowerCase(Locale.ROOT);
+    }
+
+    private void validateDepthVerbByMarks(String text,
+                                          SlotContent content,
+                                          PlannedSlot slot,
+                                          BlueprintRules rules,
+                                          List<String> violations) {
+        String lead = extractLeadingWord(text);
+        if (lead.isEmpty()) return;
+        boolean hasTable = content.table != null && content.table.rows != null && !content.table.rows.isEmpty();
+        Set<String> shortSet = new HashSet<>(rules.shortAnswerVerbs != null ? rules.shortAnswerVerbs : List.of());
+        Set<String> calcSet = new HashSet<>(rules.calculationVerbs != null ? rules.calculationVerbs : List.of());
+        if (shortSet.contains(lead) && !(hasTable && calcSet.contains(lead))) {
+            violations.add("Short-answer verb '" + lead + "' is not suitable for a " + slot.marks
+                    + "-mark single question. Use Explain, Discuss, Illustrate, Outline, Compare, Analyze, Evaluate, Design, or attach a table for Find/Calculate.");
+        }
+    }
+
+    private void validateNoPastedHeading(String text,
+                                         PlannedSlot slot,
+                                         BlueprintRules rules,
+                                         List<String> violations) {
+        if (text == null || text.isBlank()) return;
+        String withoutMath = text.replaceAll("\\$[^$]*\\$", "MATH");
+        if (withoutMath.contains(":")) {
+            violations.add("Question contains ':' (looks like a pasted syllabus heading). Write a clean question without colons.");
+        }
+        String stripped = withoutMath.replaceAll("[?.!\\s]+$", "").trim();
+        if (!stripped.isEmpty()) {
+            String[] words = stripped.split("\\s+");
+            String last = words[words.length - 1].replaceAll("[^a-zA-Z]", "").toLowerCase(Locale.ROOT);
+            if (rules.headingTrailingWords != null && rules.headingTrailingWords.contains(last)) {
+                violations.add("Question ends with heading word '" + last + "' instead of asking an exam question.");
+            }
+        }
+        if (slot.topic != null && !slot.topic.isBlank()) {
+            double topicSim = ChromaService.computeTextSimilarity(withoutMath, slot.topic);
+            if (topicSim > rules.maxHeadingSimilarity) {
+                violations.add(String.format(Locale.ROOT,
+                        "Question copies the syllabus topic heading verbatim (similarity=%.2f > %.2f).",
+                        topicSim, rules.maxHeadingSimilarity));
+            }
+        }
+        if (slot.unitTitle != null && !slot.unitTitle.isBlank()) {
+            double unitSim = ChromaService.computeTextSimilarity(withoutMath, slot.unitTitle);
+            if (unitSim > rules.maxHeadingSimilarity) {
+                violations.add(String.format(Locale.ROOT,
+                        "Question copies the unit title verbatim (similarity=%.2f > %.2f).",
+                        unitSim, rules.maxHeadingSimilarity));
+            }
+        }
+    }
+
+    private void validateDataAndTableRules(String combinedText,
+                                           SlotContent content,
+                                           PlannedSlot slot,
+                                           BlueprintRules rules,
+                                           List<String> violations) {
+        String lower = combinedText == null ? "" : combinedText.toLowerCase(Locale.ROOT);
+        int rowCount = (content.table != null && content.table.rows != null) ? content.table.rows.size() : 0;
+
+        if (rowCount == 0 && rules.phantomDataPhrases != null) {
+            for (String phrase : rules.phantomDataPhrases) {
+                if (lower.contains(phrase.toLowerCase(Locale.ROOT))) {
+                    violations.add("Question refers to '" + phrase + "' without providing an actual table in the JSON \"table\" field.");
+                    break;
+                }
+            }
+        }
+
+        if ("K3".equalsIgnoreCase(slot.bloomLevel) && isNumericalK3Prompt(lower) && rowCount < rules.numericalK3MinTableRows) {
+            violations.add("Numerical K3 question must include a real \"table\" with at least "
+                    + rules.numericalK3MinTableRows + " data rows (found " + rowCount + ").");
+        }
+    }
+
+    private boolean isNumericalK3Prompt(String lower) {
+        if (lower == null || lower.isBlank()) return false;
+        String lead = extractLeadingWord(lower);
+        if (Set.of("calculate", "compute", "solve").contains(lead)) return true;
+        return Pattern.compile("\\b(calculate|compute|mean|median|variance|standard deviation|correlation coefficient|regression|entropy|information gain|confusion matrix|frequency|histogram|matrix|shortest path|dataset|marks scored|values)\\b")
+                .matcher(lower).find();
+    }
+
+    public void validateInstructionSatisfied(ParsedInstruction instruction,
+                                             SlotContent content,
+                                             PlannedSlot slot,
+                                             BlueprintRules rules,
+                                             List<String> violations) {
+        if (instruction == null || content == null) return;
+        boolean hasSubparts = content.subparts != null && !content.subparts.isEmpty();
+
+        if ("SINGLE".equals(instruction.shape)) {
+            if (hasSubparts || content.stem == null || content.stem.isBlank()) {
+                violations.add("Instruction requires a SINGLE question (stem non-empty, subparts must be []).");
+            }
+        } else if ("SPLIT".equals(instruction.shape)) {
+            int expected = instruction.subpartCount > 0 ? instruction.subpartCount : 2;
+            if (!hasSubparts || content.subparts.size() != expected || (content.stem != null && !content.stem.isBlank())) {
+                violations.add("Instruction requires SPLIT into " + expected + " sub-parts with stem=\"\".");
+            } else if (instruction.subMarks != null && !instruction.subMarks.isEmpty()) {
+                int targetSum = instruction.subMarks.stream().mapToInt(Integer::intValue).sum();
+                int actualSum = content.subparts.stream().mapToInt(s -> s.marks).sum();
+                if (actualSum != targetSum) {
+                    violations.add("Instruction split marks sum (" + actualSum + ") must equal " + targetSum + ".");
+                }
+            }
+        }
+
+        if (instruction.marks != null) {
+            if (hasSubparts) {
+                int sum = content.subparts.stream().mapToInt(s -> s.marks).sum();
+                if (sum != instruction.marks) {
+                    violations.add("Requested " + instruction.marks + " marks, but subparts sum to " + sum + ".");
+                }
+            } else if (slot.marks != instruction.marks) {
+                violations.add("Requested " + instruction.marks + " marks, got " + slot.marks + ".");
+            }
+        }
+
+        if (instruction.kLevel != null && !instruction.kLevel.isBlank()) {
+            String primary = extractPrimaryPromptText(content);
+            int expectedTier = parseTier(instruction.kLevel);
+            String lead = extractLeadingWord(primary);
+            List<String> expectedVerbs = getPermittedVerbs(instruction.kLevel);
+            if (expectedTier > 0 && !expectedVerbs.contains(lead)) {
+                violations.add("Instruction requested " + instruction.kLevel
+                        + " (starter verb must be one of " + expectedVerbs + ", got '" + lead + "').");
+            }
+        }
+
+        if (instruction.addTable) {
+            int rows = (content.table != null && content.table.rows != null) ? content.table.rows.size() : 0;
+            int minRows = Math.max(2, rules != null ? rules.numericalK3MinTableRows : 3);
+            if (rows < minRows) {
+                violations.add("Instruction requested a table, so \"table\" must be non-null with at least " + minRows + " rows.");
+            }
+        }
+
+        if (instruction.addEquation) {
+            String raw = flattenSlotText(content);
+            if (!raw.contains("$") && !raw.contains("=")) {
+                violations.add("Instruction requested an equation/formula in LaTeX ($...$).");
             }
         }
     }

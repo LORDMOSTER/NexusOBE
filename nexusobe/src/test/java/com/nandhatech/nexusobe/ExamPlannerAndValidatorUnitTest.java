@@ -368,4 +368,122 @@ public class ExamPlannerAndValidatorUnitTest {
         String stripped2 = validatorService.sanitizeQuestionText("ii. Explain marker rules [6 marks]");
         assertEquals("Explain marker rules", stripped2);
     }
+
+    @Test
+    void testInstructionParserAndQuestionQualityRules() {
+        InstructionParser parser = new InstructionParser();
+
+        // 1. Single 16-mark instruction parsing
+        ParsedInstruction dSingle = parser.parse("change 13 a to a single 16 mark question", 13, List.of(7, 6));
+        assertEquals("SINGLE", dSingle.shape);
+        assertEquals(16, dSingle.marks);
+
+        // 2. Explicit split + K4 + table parsing
+        ParsedInstruction dSplit = parser.parse("make this a two part 8+8 question in K4 with a table", 16, List.of(16));
+        assertEquals("SPLIT", dSplit.shape);
+        assertEquals(List.of(8, 8), dSplit.subMarks);
+        assertEquals("K4", dSplit.kLevel);
+        assertTrue(dSplit.addTable);
+
+        // 3. InstructionSatisfied: returning subparts for a SINGLE instruction must FAIL
+        PlannedSlot single16 = new PlannedSlot();
+        single16.id = "B13a"; single16.part = "B"; single16.qNo = "13. (a)";
+        single16.marks = 16; single16.unit = 2; single16.unitTitle = "Data Wrangling";
+        single16.topic = "outlier detection"; single16.co = "CO2";
+        single16.bloomLevel = "K2"; single16.subMarks = List.of(16);
+
+        SlotContent wrongSubparts = new SlotContent();
+        wrongSubparts.stem = "";
+        SubpartItem ws1 = new SubpartItem(); ws1.marks = 10; ws1.text = "Explain outlier detection steps.";
+        SubpartItem ws2 = new SubpartItem(); ws2.marks = 6; ws2.text = "Describe z-score.";
+        wrongSubparts.subparts = List.of(ws1, ws2);
+        ValidationResult rSingleFail = validatorService.validateSlot(
+                single16, wrongSubparts, Collections.emptyList(), Collections.emptyList(), 0.82, false, dSingle);
+        assertFalse(rSingleFail.valid, "Subparts must fail a SINGLE instruction");
+
+        // 4. Depth by marks: short verb ("Define") or <14 words fails 16-mark single item
+        SlotContent shallowSingle = new SlotContent();
+        shallowSingle.stem = "Define outlier detection.";
+        ValidationResult rShallow = validatorService.validateSlot(
+                single16, shallowSingle, Collections.emptyList(), Collections.emptyList(), 0.82, false, dSingle);
+        assertFalse(rShallow.valid);
+        assertTrue(rShallow.violations.stream().anyMatch(v -> v.contains("too short")));
+        assertTrue(rShallow.violations.stream().anyMatch(v -> v.toLowerCase(Locale.ROOT).contains("short-answer verb")));
+
+        // 5. Proper 16-mark single question (>= 14 words, long-answer verb) passes cleanly
+        SlotContent deepSingle = new SlotContent();
+        deepSingle.stem = "Explain outlier detection techniques using interquartile range and clustering approaches for noisy numerical datasets.";
+        ValidationResult rDeep = validatorService.validateSlot(
+                single16, deepSingle, Collections.emptyList(), Collections.emptyList(), 0.82, false, dSingle);
+        assertTrue(rDeep.valid, "Valid single 16-mark stem failed: " + rDeep.violations);
+
+        // 6. No pasted headings: colon or trailing Overview fails
+        PlannedSlot a1 = new PlannedSlot();
+        a1.id = "A1"; a1.part = "A"; a1.qNo = "1"; a1.marks = 2;
+        a1.unit = 1; a1.unitTitle = "Data Science Process"; a1.topic = "Data Science Process";
+        a1.co = "CO1"; a1.bloomLevel = "K1"; a1.subMarks = List.of(2);
+
+        SlotContent headingStem = new SlotContent();
+        headingStem.stem = "Define Data Science Process: Overview.";
+        ValidationResult rHeading = validatorService.validateSlot(
+                a1, headingStem, Collections.emptyList(), Collections.emptyList(), 0.82);
+        assertFalse(rHeading.valid);
+        assertTrue(rHeading.violations.stream().anyMatch(v -> v.contains("colon") || v.contains("heading")));
+
+        // 7. Phantom data & Numerical K3 >= 3 row table requirement
+        PlannedSlot k3Num = new PlannedSlot();
+        k3Num.id = "B14a"; k3Num.part = "B"; k3Num.qNo = "14. (a)";
+        k3Num.marks = 16; k3Num.unit = 2; k3Num.unitTitle = "Statistics";
+        k3Num.topic = "correlation coefficient"; k3Num.co = "CO2";
+        k3Num.bloomLevel = "K3"; k3Num.subMarks = List.of(16);
+
+        SlotContent phantomData = new SlotContent();
+        phantomData.stem = "Calculate Karl Pearson correlation coefficient for the given data points across X and Y observations.";
+        ValidationResult rPhantom = validatorService.validateSlot(
+                k3Num, phantomData, Collections.emptyList(), Collections.emptyList(), 0.82);
+        assertFalse(rPhantom.valid);
+        assertTrue(rPhantom.violations.stream().anyMatch(v -> v.contains("Phantom data") || v.contains("without providing an actual table")));
+        assertTrue(rPhantom.violations.stream().anyMatch(v -> v.contains("at least 3 data rows")));
+
+        // Attach a real 3-row table -> passes cleanly
+        SlotTable realTbl = new SlotTable();
+        realTbl.headers = List.of("X", "Y");
+        realTbl.rows = List.of(List.of("10", "12"), List.of("15", "18"), List.of("20", "24"));
+        phantomData.table = realTbl;
+        ValidationResult rRealTbl = validatorService.validateSlot(
+                k3Num, phantomData, Collections.emptyList(), Collections.emptyList(), 0.82);
+        assertTrue(rRealTbl.valid, "Expected numerical K3 with 3-row table to pass, got: " + rRealTbl.violations);
+
+        // 8. Split subparts starting with same verb fail + Planner populates 2 distinct subtopics
+        Course sample = buildSampleCourse("K2");
+        ExamPlan p = plannerService.buildPlan(sample, "CAT-1", 2, Collections.emptyList(), 2026);
+        p.slots.stream()
+                .filter(s -> s.subMarks != null && s.subMarks.size() > 1)
+                .forEach(s -> {
+                    assertEquals(s.subMarks.size(), s.subtopics.size(), "Split slot " + s.id + " must have distinct subtopics");
+                    assertNotEquals(s.subtopics.get(0), s.subtopics.get(1));
+                });
+
+        // 9. Header HTML puts 26mm logo in top-left corner, spellcheck="false", and QP code box
+        String hdrHtml = templateBuilder.buildExamHeaderHtml(
+                "Nandha College of Technology",
+                "Autonomous",
+                "/logo.png",
+                13,
+                "B.E. / B.Tech. DEGREE EXAMINATIONS",
+                "CAT-1",
+                "CSE",
+                "III / V",
+                "CS3352 Foundations of Data Science",
+                "2026-12-23",
+                "FN",
+                "3 Hours",
+                "100",
+                "2026-27",
+                "CS3352-CAT1-DEC26-01"
+        );
+        assertTrue(hdrHtml.contains("nx-hdr-logo-corner"));
+        assertTrue(hdrHtml.contains("spellcheck=\"false\""));
+        assertTrue(hdrHtml.contains("CS3352-CAT1-DEC26-01"));
+    }
 }

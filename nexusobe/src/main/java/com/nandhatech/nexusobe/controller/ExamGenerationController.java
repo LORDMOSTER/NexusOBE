@@ -66,6 +66,9 @@ public class ExamGenerationController {
     @Autowired
     private FacultyRepository facultyRepository;
 
+    @Autowired
+    private InstructionParser instructionParser;
+
     @Value("${exam.duplicate.threshold:0.82}")
     private double duplicateThreshold;
 
@@ -80,6 +83,10 @@ public class ExamGenerationController {
         public String part; // "A", "B", or "C"
         public Long examId;
         public String model;
+        public Long teacherId;
+        public String title;
+        public String examDate;
+        public String session;
     }
 
     public static class GeneratePaperRequest {
@@ -104,11 +111,13 @@ public class ExamGenerationController {
         public String selectedText;
         public List<String> otherSlotTexts;
         public String model;
+        public boolean checkOnly;
     }
 
     /**
      * Per-part generation endpoint kept backward-compatible for ExamWizard.jsx,
      * now executed through the deterministic planner -> per-slot JSON generator -> validator -> HTML renderer pipeline.
+     * Also assigns/preserves examId and paperCode via X-Exam-Id / X-Paper-Code headers when examDate is provided.
      */
     @PostMapping("/generate")
     public ResponseEntity<String> generateExam(@RequestBody ExamGenerationRequest request) {
@@ -116,6 +125,56 @@ public class ExamGenerationController {
         int pattern = (request.pattern == 2) ? 2 : 1;
         String examType = (request.examType != null && !request.examType.isBlank()) ? request.examType : "CAT-1";
         String part = (request.part != null && !request.part.isBlank()) ? request.part.trim().toUpperCase(Locale.ROOT) : "A";
+
+        Long resolvedExamId = request.examId;
+        String resolvedPaperCode = null;
+        if (resolvedExamId != null || (request.examDate != null && !request.examDate.isBlank())) {
+            Exam existing = resolvedExamId != null ? examRepository.findById(resolvedExamId).orElse(null) : null;
+            LocalDate effectiveDate = existing != null ? existing.getExamDate() : null;
+            if (request.examDate != null && !request.examDate.isBlank()) {
+                LocalDate parsedDate = examCodeService.parseExamDate(request.examDate);
+                if (existing == null || !parsedDate.equals(existing.getExamDate())) {
+                    examCodeService.validateExamDateNotPast(parsedDate);
+                }
+                effectiveDate = parsedDate;
+            }
+            if (effectiveDate != null) {
+                Faculty faculty = existing != null && existing.getFaculty() != null
+                        ? existing.getFaculty()
+                        : (request.teacherId != null ? facultyRepository.findById(request.teacherId).orElse(null) : null);
+                if (faculty == null) {
+                    List<Faculty> allFaculty = facultyRepository.findAll();
+                    if (!allFaculty.isEmpty()) faculty = allFaculty.get(0);
+                }
+                if (faculty != null) {
+                    Exam targetExam = existing != null ? existing : new Exam();
+                    String previousStatus = existing != null ? existing.getStatus() : null;
+                    targetExam.setFaculty(faculty);
+                    targetExam.setTitle(request.title != null && !request.title.isBlank()
+                            ? request.title.trim()
+                            : (examType + " - " + (request.subject != null && !request.subject.isBlank() ? request.subject.trim() : course.getCourseName())));
+                    targetExam.setCourseId(course.getCourseId());
+                    targetExam.setExamDate(effectiveDate);
+                    targetExam.setSession(examCodeService.normalizeSession(
+                            request.session != null && !request.session.isBlank()
+                                    ? request.session
+                                    : (existing != null ? existing.getSession() : null)));
+                    if (targetExam.getStatus() == null || targetExam.getStatus().isBlank()) {
+                        targetExam.setStatus("DRAFT");
+                    }
+                    if (targetExam.getCreatedAt() == null) {
+                        targetExam.setCreatedAt(LocalDateTime.now());
+                    }
+                    targetExam.setUpdatedAt(LocalDateTime.now());
+                    String resolvedCourseCode = (course.getCourseId() != null && !course.getCourseId().isBlank())
+                            ? course.getCourseId() : request.subject;
+                    Exam saved = examCodeService.saveExamWithCodePolicy(
+                            targetExam, previousStatus, resolvedCourseCode, examType, effectiveDate, false);
+                    resolvedExamId = saved.getId();
+                    resolvedPaperCode = saved.getPaperCode();
+                }
+            }
+        }
 
         ExamPlan plan = plannerService.buildPlan(course, examType, pattern);
         List<HistoricalQuestion> archive = (course.getCourseId() != null && !course.getCourseId().isBlank())
@@ -126,10 +185,18 @@ public class ExamGenerationController {
                 plan, part, archive, request.model, null);
 
         String renderedHtml = templateBuilder.renderPartHtmlFromSlots(plan, slotResults, part);
-        if (request.examId != null) {
-            savePartialReport(request.examId, plan, slotResults);
+        if (resolvedExamId != null) {
+            savePartialReport(resolvedExamId, plan, slotResults);
         }
-        return ResponseEntity.ok(renderedHtml);
+        ResponseEntity.BodyBuilder builder = ResponseEntity.ok()
+                .header("Access-Control-Expose-Headers", "X-Exam-Id, X-Paper-Code");
+        if (resolvedExamId != null) {
+            builder.header("X-Exam-Id", String.valueOf(resolvedExamId));
+        }
+        if (resolvedPaperCode != null && !resolvedPaperCode.isBlank()) {
+            builder.header("X-Paper-Code", resolvedPaperCode);
+        }
+        return builder.body(renderedHtml);
     }
 
     /**
@@ -319,6 +386,37 @@ public class ExamGenerationController {
                 : Collections.emptyList();
 
         List<String> otherTexts = request.otherSlotTexts != null ? request.otherSlotTexts : Collections.emptyList();
+        ParsedInstruction directive = instructionParser.parse(
+                request.instruction, targetSlot.marks, targetSlot.subMarks);
+
+        if (request.checkOnly && request.currentSlot != null) {
+            ValidationResult checkVr = validatorService.validateSlot(
+                    targetSlot, request.currentSlot, archive, otherTexts, duplicateThreshold, false, null);
+            boolean checkIsSplit = request.currentSlot.subparts != null && request.currentSlot.subparts.size() > 1;
+            Map<String, Object> checkOut = new LinkedHashMap<>();
+            checkOut.put("slotId", targetSlot.id);
+            checkOut.put("proposal", request.currentSlot);
+            checkOut.put("renderedHtml", templateBuilder.renderSlotQuestionHtml(request.currentSlot));
+            checkOut.put("valid", checkVr.valid);
+            checkOut.put("needsReview", !checkVr.valid);
+            checkOut.put("reviewReason", checkVr.valid ? null : String.join("; ", checkVr.violations));
+            checkOut.put("violations", checkVr.violations);
+            checkOut.put("similarity", checkVr.maxSimilarity);
+            checkOut.put("matchedDuplicate", checkVr.matchedDuplicate);
+            checkOut.put("attemptLogs", Collections.emptyList());
+            checkOut.put("instructionSummary", "Check question rules");
+            checkOut.put("parsedShape", "KEEP");
+            checkOut.put("effectiveShape", checkIsSplit ? "SPLIT" : "SINGLE");
+            checkOut.put("effectiveMarks", targetSlot.marks);
+            checkOut.put("effectiveBloom", targetSlot.bloomLevel);
+            checkOut.put("effectiveSubMarks", targetSlot.subMarks);
+            checkOut.put("shapeChanged", false);
+            return ResponseEntity.ok(checkOut);
+        }
+
+        boolean allowLonger = request.instruction != null
+                && request.instruction.toLowerCase(Locale.ROOT).matches(".*\\b(longer|expand|more words|lengthy|more detail)\\b.*");
+
         GeneratedSlotResult res = slotGeneratorService.generateSingleSlotWithRetries(
                 plan.courseName,
                 targetSlot,
@@ -330,20 +428,45 @@ public class ExamGenerationController {
                 request.model
         );
 
+        PlannedSlot effectiveSlot = res.slot != null ? res.slot : targetSlot;
         ValidationResult finalVr = validatorService.validateSlot(
-                targetSlot, res.content, archive, otherTexts, duplicateThreshold);
+                effectiveSlot, res.content, archive, otherTexts, duplicateThreshold, allowLonger, directive);
+
+        // Merge any failed self-check or attempt violations if finalValid is false
+        LinkedHashSet<String> mergedViolations = new LinkedHashSet<>(finalVr.violations);
+        if (!res.finalValid && res.attemptLogs != null && !res.attemptLogs.isEmpty()) {
+            SlotAttemptLog lastLog = res.attemptLogs.get(res.attemptLogs.size() - 1);
+            if (lastLog.violations != null) {
+                mergedViolations.addAll(lastLog.violations);
+            }
+        }
+        boolean overallValid = res.finalValid && finalVr.valid && mergedViolations.isEmpty();
+
+        boolean wasSplit = request.currentSlot != null
+                && request.currentSlot.subparts != null && request.currentSlot.subparts.size() > 1;
+        boolean isNowSplit = res.content != null
+                && res.content.subparts != null && res.content.subparts.size() > 1;
+        boolean shapeChanged = !"KEEP".equals(directive.shape)
+                || (request.currentSlot != null && wasSplit != isNowSplit);
 
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("slotId", targetSlot.id);
+        out.put("slotId", effectiveSlot.id);
         out.put("proposal", res.content);
         out.put("renderedHtml", templateBuilder.renderSlotQuestionHtml(res.content));
-        out.put("valid", res.finalValid);
-        out.put("needsReview", res.needsReview);
-        out.put("reviewReason", res.reviewReason);
-        out.put("violations", finalVr.violations);
+        out.put("valid", overallValid);
+        out.put("needsReview", !overallValid || res.needsReview);
+        out.put("reviewReason", overallValid ? null : String.join("; ", mergedViolations));
+        out.put("violations", new ArrayList<>(mergedViolations));
         out.put("similarity", res.maxSimilarity);
         out.put("matchedDuplicate", res.matchedDuplicate);
         out.put("attemptLogs", res.attemptLogs);
+        out.put("instructionSummary", directive.summary);
+        out.put("parsedShape", directive.shape);
+        out.put("effectiveShape", isNowSplit ? "SPLIT" : "SINGLE");
+        out.put("effectiveMarks", effectiveSlot.marks);
+        out.put("effectiveBloom", effectiveSlot.bloomLevel);
+        out.put("effectiveSubMarks", effectiveSlot.subMarks);
+        out.put("shapeChanged", shapeChanged);
         return ResponseEntity.ok(out);
     }
 

@@ -167,6 +167,11 @@ public class ExamPlannerService {
                 ps.subMarks = pickSubMarks(bs);
             }
 
+            // Pick distinct subtopics for split questions (avoiding overlap between (i) and (ii))
+            if (ps.subMarks != null && ps.subMarks.size() > 1) {
+                ps.subtopics = pickSplitSubtopics(ps.topic, chosenUnit, ps.unitHalf, su, confirmedRecent, topicPoolCache, usedTopicKeys);
+            }
+
             // Populate ChromaDB/archive style examples & 5 nearest avoid questions
             populateHistoricalHints(ps, plan.courseId, allArchiveQuestions);
 
@@ -248,6 +253,51 @@ public class ExamPlannerService {
         }
         String fallback = primary.get(0).phrase + " (variant " + (usedTopicKeys.size() + 1) + ")";
         return new RankedTopic(fallback, primary.get(0).confirmedCount);
+    }
+
+    /**
+     * Picks two distinct subtopics from the unit for a split question so (i) and (ii)
+     * test different concepts instead of repeating the same phrase.
+     */
+    private List<String> pickSplitSubtopics(String primaryTopic,
+                                            int unitNum,
+                                            String half,
+                                            SyllabusUnit su,
+                                            List<HistoricalQuestion> confirmedRecent,
+                                            Map<String, List<RankedTopic>> cache,
+                                            Set<String> usedTopicKeys) {
+        List<String> result = new ArrayList<>();
+        result.add(primaryTopic);
+
+        List<RankedTopic> primaryPool = getRankedTopics(unitNum, half, su, confirmedRecent, cache);
+        for (RankedTopic rt : primaryPool) {
+            if (!normalizeTopicKey(rt.phrase).equals(normalizeTopicKey(primaryTopic))
+                    && !usedTopicKeys.contains(normalizeTopicKey(rt.phrase))) {
+                result.add(rt.phrase);
+                usedTopicKeys.add(normalizeTopicKey(rt.phrase));
+                return result;
+            }
+        }
+        if (!"FULL".equalsIgnoreCase(half)) {
+            List<RankedTopic> fullPool = getRankedTopics(unitNum, "FULL", su, confirmedRecent, cache);
+            for (RankedTopic rt : fullPool) {
+                if (!normalizeTopicKey(rt.phrase).equals(normalizeTopicKey(primaryTopic))
+                        && !usedTopicKeys.contains(normalizeTopicKey(rt.phrase))) {
+                    result.add(rt.phrase);
+                    usedTopicKeys.add(normalizeTopicKey(rt.phrase));
+                    return result;
+                }
+            }
+        }
+        // Fallback: pick another distinct phrase from the unit, or a distinct analytical aspect
+        for (RankedTopic rt : getRankedTopics(unitNum, "FULL", su, confirmedRecent, cache)) {
+            if (!normalizeTopicKey(rt.phrase).equals(normalizeTopicKey(primaryTopic))) {
+                result.add(rt.phrase);
+                return result;
+            }
+        }
+        result.add(primaryTopic + " algorithmic implementation and complexity");
+        return result;
     }
 
     private List<RankedTopic> getRankedTopics(int unitNum,

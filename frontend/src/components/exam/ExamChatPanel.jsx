@@ -26,6 +26,7 @@ const ExamChatPanel = ({
   onRetryProposal,
 }) => {
   const [input, setInput] = useState('');
+  const [pairSyncMap, setPairSyncMap] = useState({});
   const listRef = useRef(null);
 
   useEffect(() => {
@@ -42,35 +43,58 @@ const ExamChatPanel = ({
     onSendPrompt({ instruction: trimmed });
   };
 
-  const renderSlotPreviewBox = (slotObj, renderedHtmlOverride = null) => {
-    if (!slotObj && !renderedHtmlOverride) return <span style={{ color: 'var(--text-muted)' }}>Empty</span>;
-    if (renderedHtmlOverride) {
-      return (
-        <div
-          style={{ fontSize: '12px', lineHeight: 1.45, color: '#0B1324' }}
-          dangerouslySetInnerHTML={{ __html: renderLatexInHtml(renderedHtmlOverride) }}
-        />
-      );
-    }
+  const escapeHtml = (str) =>
+    String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+  const slotJsonToPaperHtml = (slotObj) => {
+    if (!slotObj) return '';
     const parts = [];
-    const hasSubparts = Array.isArray(slotObj?.subparts) && slotObj.subparts.length > 0;
-    if (!hasSubparts && slotObj?.stem) parts.push(`<p>${slotObj.stem}</p>`);
+    const hasSubparts = Array.isArray(slotObj.subparts) && slotObj.subparts.length > 0;
+    if (!hasSubparts && slotObj.stem) {
+      parts.push(`<p>${escapeHtml(slotObj.stem)}</p>`);
+    }
     if (hasSubparts) {
       const romans = ['i', 'ii', 'iii'];
       slotObj.subparts.forEach((sp, i) => {
-        const lbl = `(${romans[i] || i + 1})`;
-        parts.push(`<div style="display:flex;align-items:baseline;gap:8px;margin-bottom:4px;"><span style="min-width:22px;flex-shrink:0;">${lbl}</span><span style="flex:1;">${sp.text || ''}</span><span style="margin-left:auto;padding-left:8px;font-weight:bold;white-space:nowrap;">(${sp.marks || 0})</span></div>`);
+        const roman = romans[i] || String(i + 1);
+        parts.push(
+          `<div class="nx-subpart-row" data-subpart="true" data-label="${roman}" data-marks="${sp.marks || 0}" style="text-align:left;">` +
+            `<span class="nx-subpart-label" data-subpart-label="true">(${roman})</span>` +
+            `<span class="nx-subpart-text" data-subpart-text="true">${escapeHtml(sp.text || '')}</span>` +
+            `<span class="nx-subpart-marks" data-subpart-marks="true">(${sp.marks || 0})</span>` +
+          `</div>`
+        );
       });
     }
-    if (slotObj?.table && Array.isArray(slotObj.table.rows) && slotObj.table.rows.length > 0) {
-      const hdr = (slotObj.table.headers || []).map((h) => `<th style="border:1px solid #94A3B8;padding:2px 5px;background:#F1F5F9;">${h}</th>`).join('');
-      const bdy = slotObj.table.rows.map((r) => `<tr>${r.map((c) => `<td style="border:1px solid #CBD5E1;padding:2px 5px;">${c}</td>`).join('')}</tr>`).join('');
-      parts.push(`<table style="width:100%;border-collapse:collapse;margin-top:4px;font-size:11px;">${hdr ? `<thead><tr>${hdr}</tr></thead>` : ''}<tbody>${bdy}</tbody></table>`);
+    if (slotObj.table && Array.isArray(slotObj.table.rows) && slotObj.table.rows.length > 0) {
+      const hdr = (slotObj.table.headers || []).map((h) => `<th>${escapeHtml(h)}</th>`).join('');
+      const bdy = slotObj.table.rows
+        .map((r) => `<tr>${r.map((c) => `<td>${escapeHtml(c)}</td>`).join('')}</tr>`)
+        .join('');
+      parts.push(
+        `<table class="nx-slot-subtable" border="1" cellpadding="3" cellspacing="0"><tbody>` +
+          (hdr ? `<tr>${hdr}</tr>` : '') +
+          bdy +
+        `</tbody></table>`
+      );
     }
+    return parts.join('');
+  };
+
+  // Both BEFORE and AFTER render with the shared paper sub-part & table layout (.nx-proposal-paper-preview)
+  const renderSlotPreviewBox = (slotObj, renderedHtmlOverride = null) => {
+    const html = (slotObj && ((Array.isArray(slotObj.subparts) && slotObj.subparts.length > 0) || slotObj.stem || slotObj.table))
+      ? slotJsonToPaperHtml(slotObj)
+      : (renderedHtmlOverride || '');
+    if (!html) return <span style={{ color: 'var(--text-muted)' }}>Empty</span>;
     return (
       <div
-        style={{ fontSize: '12px', lineHeight: 1.45, color: '#0B1324' }}
-        dangerouslySetInnerHTML={{ __html: renderLatexInHtml(parts.join('')) }}
+        className="nx-proposal-paper-preview"
+        dangerouslySetInnerHTML={{ __html: renderLatexInHtml(html) }}
       />
     );
   };
@@ -221,11 +245,17 @@ const ExamChatPanel = ({
               const hasMarksIssue = violations.some((v) => /mark|subpart|sum|split/i.test(v));
               const hasDupIssue = violations.some((v) => /duplicate|similarity/i.test(v));
               const hasTopicIssue = violations.some((v) => /topic|drifted|unit/i.test(v));
+              const hasInstructionIssue = violations.some((v) => /instruction|self-check|single|split/i.test(v));
               const simNum = typeof prop.similarity === 'number' ? prop.similarity.toFixed(3) : '0.000';
+              const propKey = `${m.id}_${idx}`;
+              const isPairedSlot = /^[BC]\d+[ab]$/i.test(prop.slotId || '');
+              const siblingSide = isPairedSlot && prop.slotId.toLowerCase().endsWith('a') ? 'b' : 'a';
+              const showPairSyncOption = isPairedSlot && Boolean(prop.shapeChanged) && !m.isPair && !prop.isCheckOnly;
+              const applyToSibling = pairSyncMap[propKey] ?? true;
 
               return (
                 <div
-                  key={`${m.id}_p_${idx}`}
+                  key={propKey}
                   style={{
                     marginTop: '8px',
                     background: '#FFFFFF',
@@ -237,7 +267,7 @@ const ExamChatPanel = ({
                     gap: '8px',
                   }}
                 >
-                  <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--primary)', display: 'flex', justifyContent: 'space-between' }}>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--primary)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
                     <span>{formatSlotChipLabel(prop.slotId)} Proposal</span>
                     <span className={prop.valid ? 'badge badge-green' : 'badge badge-amber'}>
                       {prop.valid ? 'Valid' : 'Rule Warning'}
@@ -262,6 +292,14 @@ const ExamChatPanel = ({
 
                   {/* Validation Badges */}
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                    {prop.instructionSummary && (
+                      <span
+                        className={hasInstructionIssue ? 'badge badge-red' : 'badge badge-blue'}
+                        style={{ fontSize: '10px' }}
+                      >
+                        Instruction: {prop.instructionSummary}
+                      </span>
+                    )}
                     <span className={hasVerbIssue ? 'badge badge-red' : 'badge badge-green'} style={{ fontSize: '10px' }}>
                       Verb: {hasVerbIssue ? 'Mismatch' : 'OK'}
                     </span>
@@ -275,6 +313,25 @@ const ExamChatPanel = ({
                       Topic: {hasTopicIssue ? 'Drift' : 'OK'}
                     </span>
                   </div>
+
+                  {/* Symmetry checkbox for shape changes on paired (a)/(b) slots */}
+                  {showPairSyncOption && prop.status === 'PENDING' && (
+                    <div style={{ background: '#F8FAFC', border: '1px solid var(--border)', borderRadius: '8px', padding: '7px 9px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', fontWeight: 600, color: 'var(--text)', cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={applyToSibling}
+                          onChange={(e) => setPairSyncMap((prev) => ({ ...prev, [propKey]: e.target.checked }))}
+                        />
+                        <span>Apply the same shape to ({siblingSide})</span>
+                      </label>
+                      {!applyToSibling && (
+                        <span className="badge badge-amber" style={{ fontSize: '10px', alignSelf: 'flex-start' }}>
+                          Pair shape mismatch: (a) and (b) formats will differ
+                        </span>
+                      )}
+                    </div>
+                  )}
 
                   {!prop.valid && violations.length > 0 && (
                     <div style={{ background: 'var(--warning-bg)', color: 'var(--warning-text)', borderRadius: '8px', padding: '7px 9px', fontSize: '11px' }}>
@@ -297,7 +354,8 @@ const ExamChatPanel = ({
                     <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', paddingTop: '2px' }}>
                       <button
                         type="button"
-                        onClick={() => onAcceptProposal(m.id, idx)}
+                        disabled={sending}
+                        onClick={() => onAcceptProposal(m.id, idx, applyToSibling)}
                         className={prop.valid ? 'btn btn-success btn-sm' : 'btn btn-secondary btn-sm'}
                         style={{
                           fontSize: '11px',

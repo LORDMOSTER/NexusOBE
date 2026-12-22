@@ -56,9 +56,16 @@ public class ExamTemplateBuilder {
                 : (!cleanSession.isEmpty() ? cleanSession : "—");
 
         StringBuilder sb = new StringBuilder();
-        sb.append("<div class=\"nx-paper-header\" data-block=\"header\">");
+        sb.append("<div class=\"nx-paper-header\" data-block=\"header\" spellcheck=\"false\">");
 
-        // Top right: Reg. No. boxes & single bordered Question Paper Code box (hidden if unavailable)
+        // Top-left corner: 26mm logo aligned flush with table left edge & top of Reg. No.
+        if (!logoUrl.isEmpty()) {
+            sb.append("<div class=\"nx-hdr-logo-corner\">")
+                    .append("<img class=\"nx-hdr-logo\" src=\"").append(escapeHtml(logoUrl)).append("\" alt=\"Institution Logo\" />")
+                    .append("</div>");
+        }
+
+        // Top right: Reg. No. boxes & single bordered Question Paper Code box
         sb.append("<div class=\"nx-hdr-top-meta\">");
         sb.append("<div class=\"nx-hdr-boxes-col\">");
         sb.append("<div class=\"nx-hdr-box-row\"><span class=\"nx-hdr-box-lbl\">Reg. No. :</span><span class=\"nx-hdr-boxes\">");
@@ -74,13 +81,7 @@ public class ExamTemplateBuilder {
         }
         sb.append("</div></div>");
 
-        // 3-column grid: logo | centered college block | spacer matching logo width
-        sb.append("<div class=\"nx-hdr-brand-grid\">");
-        sb.append("<div class=\"nx-hdr-logo-wrap\">");
-        if (!logoUrl.isEmpty()) {
-            sb.append("<img class=\"nx-hdr-logo\" src=\"").append(escapeHtml(logoUrl)).append("\" alt=\"Institution Logo\" />");
-        }
-        sb.append("</div>");
+        // Centered full-width college block (with symmetric side clearance so it never overlaps top-left logo)
         sb.append("<div class=\"nx-hdr-center\">");
         sb.append("<div class=\"nx-hdr-inst\">").append(escapeHtml(instName)).append("</div>");
         if (!affText.isEmpty()) {
@@ -98,8 +99,6 @@ public class ExamTemplateBuilder {
         sb.append("<div class=\"nx-hdr-reg\">(Regulations 2021)")
                 .append(!cleanAcademicYear.isEmpty() ? " · Academic Year " + escapeHtml(cleanAcademicYear) : "")
                 .append("</div>");
-        sb.append("</div>");
-        sb.append("<div class=\"nx-hdr-logo-spacer\" aria-hidden=\"true\"></div>");
         sb.append("</div>");
 
         // Three-column bar: Date (left), Time (center), Maximum (right)
@@ -237,7 +236,7 @@ public class ExamTemplateBuilder {
                 .append("<col style=\"width:9%;\" />")
                 .append("<col style=\"width:9%;\" />")
                 .append("</colgroup><tbody>");
-        body.append("<tr data-row-kind=\"col-header\">")
+        body.append("<tr data-row-kind=\"col-header\" spellcheck=\"false\">")
                 .append("<th>Q.No</th>")
                 .append("<th>Question</th>")
                 .append("<th>CO</th>")

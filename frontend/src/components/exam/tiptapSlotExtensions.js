@@ -220,7 +220,12 @@ export const SlotTableRow = TableRow.extend({
       rowKind: {
         default: null,
         parseHTML: (el) => el.getAttribute('data-row-kind') || null,
-        renderHTML: (attrs) => (attrs.rowKind ? { 'data-row-kind': attrs.rowKind } : {}),
+        renderHTML: (attrs) => {
+          if (!attrs.rowKind) return {};
+          return attrs.rowKind === 'col-header'
+            ? { 'data-row-kind': attrs.rowKind, spellcheck: 'false' }
+            : { 'data-row-kind': attrs.rowKind };
+        },
       },
     };
   },
@@ -273,6 +278,11 @@ export const SlotTableHeader = TableHeader.extend({
   addAttributes() {
     return {
       ...this.parent?.(),
+      spellcheck: {
+        default: 'false',
+        parseHTML: () => 'false',
+        renderHTML: () => ({ spellcheck: 'false' }),
+      },
     };
   },
 });

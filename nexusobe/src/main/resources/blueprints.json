@@ -21,7 +21,18 @@
     "historicalLookbackYears": 3,
     "partANumPredict": 200,
     "partBNumPredict": 300,
-    "partCNumPredict": 400
+    "partCNumPredict": 400,
+    "partBLongAnswerMinWords": 14,
+    "longAnswerVerbs": ["explain", "discuss", "illustrate", "outline", "describe", "compare", "contrast", "analyze", "analyse", "evaluate", "justify", "derive", "prove", "design", "write"],
+    "shortAnswerVerbs": ["find", "state", "list", "define", "name", "what"],
+    "calculationVerbs": ["calculate", "find", "determine", "solve", "compute"],
+    "headingTrailingWords": ["overview", "introduction", "basics", "concepts", "fundamentals"],
+    "maxHeadingSimilarity": 0.80,
+    "phantomDataPhrases": ["given data", "provided data", "the following table", "the table below", "the dataset above", "given figure", "the diagram", "as shown"],
+    "numericalK3MinTableRows": 3,
+    "maxSubpartSimilarity": 0.75,
+    "partBMaxSameVerbCount": 3,
+    "partBMaxSameTopicCount": 1
   },
   "seedStyleExamples": {
     "A": [

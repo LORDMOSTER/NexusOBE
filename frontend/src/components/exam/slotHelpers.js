@@ -169,10 +169,10 @@ export function extractSlotFromEditor(editor, targetSlotId, examPlan = null) {
 }
 
 /**
- * Replaces ONLY the targeted slot row's Questions cell (and K-level cell if changed)
+ * Replaces ONLY the targeted slot row's Questions cell (and K-level / Marks cells if changed)
  * inside a single undoable ProseMirror transaction.
  */
-export function replaceSlotInEditor(editor, targetSlotId, renderedInnerHtml, nextBloom = null) {
+export function replaceSlotInEditor(editor, targetSlotId, renderedInnerHtml, nextBloom = null, nextMarks = null) {
   if (!editor || !targetSlotId) return false;
   const { state, view } = editor;
   const { doc, schema } = state;
@@ -200,31 +200,44 @@ export function replaceSlotInEditor(editor, targetSlotId, renderedInnerHtml, nex
 
   // Locate exact cell positions inside targetRow
   const rowPos = targetRowInfo.pos;
-  let cellOffset = rowPos + 1; // start of first cell
+  const cellOffset = rowPos + 1;
   const cell0Size = targetRowInfo.node.child(0).nodeSize;
-  const qCellStart = cellOffset + cell0Size + 1; // inside Questions cell content
+  const qCellStart = cellOffset + cell0Size + 1;
   const qCellEnd = cellOffset + cell0Size + targetRowInfo.node.child(1).nodeSize - 1;
 
   let tr = state.tr;
   tr = tr.replaceWith(qCellStart, qCellEnd, parsedFragment);
 
-  // Also update K-level cell if provided and present on this row or its (a) sibling
-  if (nextBloom) {
-    const kRow = targetRowInfo.node.childCount >= 5
-      ? targetRowInfo
-      : (/^[BC]\d+b$/i.test(targetSlotId) ? rowsInfo.find((r) => r.slotId === `${targetSlotId.slice(0, -1)}a`) : null);
+  const metaRow = targetRowInfo.node.childCount >= 5
+    ? targetRowInfo
+    : (/^[BC]\d+b$/i.test(targetSlotId) ? rowsInfo.find((r) => r.slotId === `${targetSlotId.slice(0, -1)}a`) : null);
 
-    if (kRow && kRow.node.childCount >= 5) {
-      // Map position through previous replacement
-      let kCellStart = tr.mapping.map(kRow.pos + 1);
+  if (metaRow && metaRow.node.childCount >= 5) {
+    // Update K-level cell (col 3) if changed
+    if (nextBloom) {
+      let kCellStart = tr.mapping.map(metaRow.pos + 1);
       for (let i = 0; i < 3; i++) {
-        kCellStart += kRow.node.child(i).nodeSize;
+        kCellStart += tr.doc.nodeAt(kCellStart)?.nodeSize || metaRow.node.child(i).nodeSize;
       }
       const mappedKNode = tr.doc.nodeAt(kCellStart);
       if (mappedKNode) {
         const innerFrom = kCellStart + 1;
         const innerTo = kCellStart + mappedKNode.nodeSize - 1;
         const pNode = schema.nodes.paragraph.create(null, schema.text(nextBloom));
+        tr = tr.replaceWith(innerFrom, innerTo, pNode);
+      }
+    }
+    // Update Marks cell (col 4) if changed
+    if (nextMarks != null) {
+      let mCellStart = tr.mapping.map(metaRow.pos + 1);
+      for (let i = 0; i < 4; i++) {
+        mCellStart += tr.doc.nodeAt(mCellStart)?.nodeSize || metaRow.node.child(i).nodeSize;
+      }
+      const mappedMNode = tr.doc.nodeAt(mCellStart);
+      if (mappedMNode) {
+        const innerFrom = mCellStart + 1;
+        const innerTo = mCellStart + mappedMNode.nodeSize - 1;
+        const pNode = schema.nodes.paragraph.create(null, schema.text(String(nextMarks)));
         tr = tr.replaceWith(innerFrom, innerTo, pNode);
       }
     }

@@ -8,7 +8,7 @@ import { TextStyle } from '@tiptap/extension-text-style';
 import 'katex/dist/katex.min.css';
 import '../../components/exam/paper.css';
 
-import { useToast } from '../../components/Notifications';
+import { useToast, useConfirm } from '../../components/Notifications';
 import {
   downloadExamPdf,
   downloadExamPdfFromStage,
@@ -314,13 +314,15 @@ function cleanDisplayStr(val) {
 /* ─────────────────────────────────────────────────────────────
    MAIN COMPONENT
    ───────────────────────────────────────────────────────────── */
-const ExamWizard = ({ currentUser, resumeExamId }) => {
+const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
   const toast = useToast();
+  const confirm = useConfirm();
   const [wizardStep, setWizardStep] = useState(1); // 1: Configure, 2: Generate, 3: Edit
   const [savedExamId, setSavedExamId] = useState(null);
   const [examStatus, setExamStatus] = useState('DRAFT');
   const [initialLoadedExamDate, setInitialLoadedExamDate] = useState(null);
   const [savingStatus, setSavingStatus] = useState(null);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
 
   const todayLocalStr = formatLocalYyyyMmDd(new Date());
 
@@ -397,6 +399,7 @@ const ExamWizard = ({ currentUser, resumeExamId }) => {
   const complianceTimerRef = useRef(null);
   const pollTimerRef = useRef(null);
   const chatInputFocusRef = useRef(null);
+  const suppressDirtyRef = useRef(false);
 
   // Load persisted chat history for current draft
   useEffect(() => {
@@ -466,6 +469,11 @@ const ExamWizard = ({ currentUser, resumeExamId }) => {
     ],
     content: '',
     onUpdate: ({ editor: ed }) => {
+      if (suppressDirtyRef.current) {
+        suppressDirtyRef.current = false;
+      } else {
+        setHasUnsavedChanges(true);
+      }
       if (complianceTimerRef.current) clearTimeout(complianceTimerRef.current);
       complianceTimerRef.current = setTimeout(() => {
         setLiveCompliance((prev) => computeLiveCompliance(ed, examPlan, slotMetaMap, prev || backendCompliance));
@@ -576,9 +584,11 @@ const ExamWizard = ({ currentUser, resumeExamId }) => {
         const tableMatch = rawHtml.match(/<table[\s\S]*<\/table>/i);
         const tableHtml = tableMatch ? tableMatch[0] : rawHtml;
         if (tableHtml) {
+          suppressDirtyRef.current = true;
           editor.commands.setContent(prepareExamHtmlForEditor(tableHtml));
           setPartAHtml(tableHtml);
         }
+        setHasUnsavedChanges(false);
         setWizardStep(3);
       } catch (err) {
         console.error(err);
@@ -796,26 +806,21 @@ const ExamWizard = ({ currentUser, resumeExamId }) => {
       : '';
 
     return `
-      <div class="nx-paper-header" data-block="header">
+      <div class="nx-paper-header" data-block="header" spellcheck="false">
+        ${logoUrl ? `<div class="nx-hdr-logo-corner"><img class="nx-hdr-logo" src="${escHtml(logoUrl)}" alt="Institution Logo" /></div>` : ''}
         <div class="nx-hdr-top-meta">
           <div class="nx-hdr-boxes-col">
             <div class="nx-hdr-box-row"><span class="nx-hdr-box-lbl">Reg. No. :</span>${boxesHtml}</div>
             ${qpRowHtml}
           </div>
         </div>
-        <div class="nx-hdr-brand-grid">
-          <div class="nx-hdr-logo-wrap">
-            ${logoUrl ? `<img class="nx-hdr-logo" src="${escHtml(logoUrl)}" alt="Institution Logo" />` : ''}
-          </div>
-          <div class="nx-hdr-center">
-            <div class="nx-hdr-inst">${escHtml(instName)}</div>
-            ${affText ? `<div class="nx-hdr-aff">${escHtml(affText)}</div>` : ''}
-            <div class="nx-hdr-exam">${escHtml(degTitle)}${cleanExamType ? `, ${escHtml(cleanExamType)}` : ''}</div>
-            ${deptSem ? `<div class="nx-hdr-dept">${escHtml(deptSem)}</div>` : ''}
-            ${cleanSubject ? `<div class="nx-hdr-subj">${escHtml(cleanSubject)}</div>` : ''}
-            <div class="nx-hdr-reg">(${escHtml(regText)})</div>
-          </div>
-          <div class="nx-hdr-logo-spacer" aria-hidden="true"></div>
+        <div class="nx-hdr-center">
+          <div class="nx-hdr-inst">${escHtml(instName)}</div>
+          ${affText ? `<div class="nx-hdr-aff">${escHtml(affText)}</div>` : ''}
+          <div class="nx-hdr-exam">${escHtml(degTitle)}${cleanExamType ? `, ${escHtml(cleanExamType)}` : ''}</div>
+          ${deptSem ? `<div class="nx-hdr-dept">${escHtml(deptSem)}</div>` : ''}
+          ${cleanSubject ? `<div class="nx-hdr-subj">${escHtml(cleanSubject)}</div>` : ''}
+          <div class="nx-hdr-reg">(${escHtml(regText)})</div>
         </div>
         <div class="nx-hdr-meta-line">
           <span class="nx-hdr-meta-left">Date : ${escHtml(dateDisplay)}</span>
@@ -840,7 +845,7 @@ const ExamWizard = ({ currentUser, resumeExamId }) => {
 
     let t = `<table class="nx-exam-table" border="1" cellpadding="5" cellspacing="0">`;
     t += `<colgroup><col style="width:9%" /><col style="width:64%" /><col style="width:9%" /><col style="width:9%" /><col style="width:9%" /></colgroup><tbody>`;
-    t += `<tr data-row-kind="col-header"><th>Q.No</th><th>Question</th><th>CO</th><th>K</th><th>Marks</th></tr>`;
+    t += `<tr data-row-kind="col-header" spellcheck="false"><th>Q.No</th><th>Question</th><th>CO</th><th>K</th><th>Marks</th></tr>`;
 
     if (a || (!a && !b && !c)) {
       t += `<tr data-row-kind="part-heading"><td colspan="5" class="nx-part-heading">PART A - (10 x 2 = 20 marks)</td></tr>`;
@@ -860,14 +865,18 @@ const ExamWizard = ({ currentUser, resumeExamId }) => {
 
     t += '</tbody></table>';
     const prepared = prepareExamHtmlForEditor(t);
-    if (editor) editor.commands.setContent(prepared);
+    if (editor) {
+      suppressDirtyRef.current = true;
+      editor.commands.setContent(prepared);
+    }
   }, [config.pattern, editor]);
 
-  // Step 2: Single-part generation (keeps per-part buttons working cleanly)
+  // Step 2: Single-part generation (keeps per-part buttons working & assigns paperCode)
   const handleGeneratePart = async (part) => {
     setGeneratingPart(part);
     setJobProgress(null);
     try {
+      const title = `${config.examType} - ${config.subject || 'Untitled Subject'}`;
       const res = await fetch('http://localhost:8080/api/exam/generate', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -878,17 +887,28 @@ const ExamWizard = ({ currentUser, resumeExamId }) => {
           pattern: parseInt(config.pattern, 10),
           part,
           examId: savedExamId,
+          teacherId: resolvedTeacherId,
+          title,
+          examDate: config.date,
+          session: config.session,
         }),
       });
+      const hdrExamId = res.headers.get('X-Exam-Id');
+      const hdrPaperCode = res.headers.get('X-Paper-Code');
+      const effectiveExamId = hdrExamId ? parseInt(hdrExamId, 10) : savedExamId;
+      if (effectiveExamId && !savedExamId) setSavedExamId(effectiveExamId);
+      if (hdrPaperCode) {
+        setConfig((prev) => ({ ...prev, paperCode: hdrPaperCode }));
+      }
       const aiHtml = await res.text();
       let nA = partAHtml, nB = partBHtml, nC = partCHtml;
       if (part === 'A') { nA = aiHtml; setPartAHtml(aiHtml); }
       if (part === 'B') { nB = aiHtml; setPartBHtml(aiHtml); }
       if (part === 'C') { nC = aiHtml; setPartCHtml(aiHtml); }
       updateEditorContent(nA, nB, nC);
-      if (savedExamId) {
-        fetch(`http://localhost:8080/api/exam/${savedExamId}/plan`).then((r) => r.ok ? r.json() : null).then((p) => { if (p) setExamPlan(p); }).catch(() => {});
-        fetch(`http://localhost:8080/api/exam/${savedExamId}/compliance`).then((r) => r.ok ? r.json() : null).then((c) => { if (c) setBackendCompliance(c); }).catch(() => {});
+      if (effectiveExamId) {
+        fetch(`http://localhost:8080/api/exam/${effectiveExamId}/plan`).then((r) => r.ok ? r.json() : null).then((p) => { if (p) setExamPlan(p); }).catch(() => {});
+        fetch(`http://localhost:8080/api/exam/${effectiveExamId}/compliance`).then((r) => r.ok ? r.json() : null).then((c) => { if (c) setBackendCompliance(c); }).catch(() => {});
       }
     } catch (err) {
       console.error(err);
@@ -1098,6 +1118,7 @@ const ExamWizard = ({ currentUser, resumeExamId }) => {
         date: saved?.examDate || prev.date,
         session: saved?.session || prev.session,
       }));
+      setHasUnsavedChanges(false);
 
       if (asCopy) {
         toast?.(`Saved as new copy (${nextCode})!`, 'success');
@@ -1233,6 +1254,7 @@ const ExamWizard = ({ currentUser, resumeExamId }) => {
             currentSlot: snap.currentSlot,
             selectedText: selectedText || null,
             otherSlotTexts: snap.otherSlotTexts,
+            checkOnly: Boolean(isCheckOnly),
           }),
         });
         if (!res.ok) {
@@ -1252,7 +1274,12 @@ const ExamWizard = ({ currentUser, resumeExamId }) => {
           similarity: data.similarity || 0,
           matchedDuplicate: data.matchedDuplicate,
           attemptLogs: data.attemptLogs || [],
-          targetBloom: kReq ? kReq[1].toUpperCase() : null,
+          targetBloom: data.effectiveBloom || (kReq ? kReq[1].toUpperCase() : null),
+          effectiveMarks: data.effectiveMarks ?? null,
+          effectiveSubMarks: data.effectiveSubMarks ?? null,
+          effectiveShape: data.effectiveShape || null,
+          shapeChanged: Boolean(data.shapeChanged),
+          instructionSummary: data.instructionSummary || null,
           status: 'PENDING',
           isCheckOnly,
         });
@@ -1285,26 +1312,39 @@ const ExamWizard = ({ currentUser, resumeExamId }) => {
     }
   }, [selectedSlotId, editor, examPlan, config, savedExamId, selectedText, chatMessages, persistMessages, toast]);
 
-  const handleAcceptProposal = useCallback((msgId, propIdx) => {
+  const handleAcceptProposal = useCallback(async (msgId, propIdx, applyToSibling = true) => {
     if (!editor) return;
     const msg = chatMessages.find((m) => m.id === msgId);
     const prop = msg?.proposals?.[propIdx];
     if (!prop) return;
 
-    const ok = replaceSlotInEditor(editor, prop.slotId, prop.renderedHtml, prop.targetBloom);
+    const ok = replaceSlotInEditor(
+      editor,
+      prop.slotId,
+      prop.renderedHtml,
+      prop.targetBloom,
+      prop.effectiveMarks
+    );
     if (!ok) {
       toast?.(`Could not apply changes to ${formatSlotChipLabel(prop.slotId)} row.`, 'error');
       return;
     }
 
-    // Update slot audit metadata & plan bloom if changed
-    if (prop.targetBloom && examPlan) {
-      setExamPlan((prev) => prev ? {
-        ...prev,
-        slots: prev.slots.map((s) => s.id === prop.slotId ? { ...s, bloomLevel: prop.targetBloom } : s),
-      } : prev);
+    let nextPlan = examPlan;
+    if (examPlan) {
+      nextPlan = {
+        ...examPlan,
+        slots: examPlan.slots.map((s) => s.id === prop.slotId ? {
+          ...s,
+          bloomLevel: prop.targetBloom || s.bloomLevel,
+          marks: prop.effectiveMarks ?? s.marks,
+          subMarks: prop.effectiveSubMarks || s.subMarks,
+        } : s),
+      };
+      setExamPlan(nextPlan);
     }
-    const nextMeta = {
+
+    let nextMeta = {
       ...slotMetaMap,
       [prop.slotId]: {
         ...(slotMetaMap[prop.slotId] || {}),
@@ -1315,6 +1355,84 @@ const ExamWizard = ({ currentUser, resumeExamId }) => {
         violations: prop.valid ? [] : (prop.violations || []),
       },
     };
+
+    const isPaired = /^[BC]\d+[ab]$/i.test(prop.slotId || '');
+    const siblingId = isPaired
+      ? `${prop.slotId.slice(0, -1)}${prop.slotId.toLowerCase().endsWith('a') ? 'b' : 'a'}`
+      : null;
+
+    if (siblingId && prop.shapeChanged && !msg?.isPair) {
+      if (applyToSibling) {
+        const siblingSnap = extractSlotFromEditor(editor, siblingId, nextPlan);
+        if (siblingSnap) {
+          setChatSending(true);
+          try {
+            const syncInstr = prop.effectiveShape === 'SINGLE'
+              ? `Change to a single ${prop.effectiveMarks || siblingSnap.marks} mark question with no subparts, keeping this unit's K-level`
+              : `Split into ${(prop.effectiveSubMarks || [8, 8]).join('+')} (${prop.effectiveMarks || siblingSnap.marks} marks) subparts`;
+            const sRes = await fetch('http://localhost:8080/api/exam/slot/edit', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                examId: savedExamId,
+                plan: nextPlan,
+                slotId: siblingId,
+                instruction: syncInstr,
+                currentSlot: siblingSnap.currentSlot,
+                otherSlotTexts: siblingSnap.otherSlotTexts,
+              }),
+            });
+            if (sRes.ok) {
+              const sData = await sRes.json();
+              replaceSlotInEditor(editor, siblingId, sData.renderedHtml, sData.effectiveBloom, sData.effectiveMarks);
+              if (nextPlan) {
+                nextPlan = {
+                  ...nextPlan,
+                  slots: nextPlan.slots.map((s) => s.id === siblingId ? {
+                    ...s,
+                    bloomLevel: sData.effectiveBloom || s.bloomLevel,
+                    marks: sData.effectiveMarks ?? s.marks,
+                    subMarks: sData.effectiveSubMarks || s.subMarks,
+                  } : s),
+                };
+                setExamPlan(nextPlan);
+              }
+              nextMeta = {
+                ...nextMeta,
+                [siblingId]: {
+                  ...(nextMeta[siblingId] || {}),
+                  attempts: sData.attemptLogs?.length || 1,
+                  needsReview: !sData.valid,
+                  maxSimilarity: sData.similarity || 0,
+                  matchedDuplicate: sData.matchedDuplicate || null,
+                  violations: sData.valid ? [] : (sData.violations || []),
+                },
+              };
+            }
+          } catch (syncErr) {
+            console.warn('Could not sync sibling slot shape:', syncErr);
+          } finally {
+            setChatSending(false);
+          }
+        }
+      } else {
+        const mismatchMsg = `Pair shape mismatch between (${prop.slotId.slice(-1)}) and (${siblingId.slice(-1)}).`;
+        nextMeta = {
+          ...nextMeta,
+          [prop.slotId]: {
+            ...nextMeta[prop.slotId],
+            needsReview: true,
+            violations: Array.from(new Set([...(nextMeta[prop.slotId]?.violations || []), mismatchMsg])),
+          },
+          [siblingId]: {
+            ...(nextMeta[siblingId] || {}),
+            needsReview: true,
+            violations: Array.from(new Set([...(nextMeta[siblingId]?.violations || []), mismatchMsg])),
+          },
+        };
+      }
+    }
+
     setSlotMetaMap(nextMeta);
 
     const updatedMsgs = chatMessages.map((m) => {
@@ -1355,6 +1473,23 @@ const ExamWizard = ({ currentUser, resumeExamId }) => {
     sendSlotEdit({ instruction: msg.instruction, isPair: Boolean(msg.isPair), isCheckOnly: Boolean(msg.isCheckOnly), overrideSlotId: firstSlot });
   }, [chatMessages, sendSlotEdit]);
 
+  const handleExitWizard = useCallback(async () => {
+    if (hasUnsavedChanges && confirm) {
+      const ok = await confirm({
+        title: 'Exit Exam Editor?',
+        message: 'You have unsaved edits to this question paper. Leave without saving?',
+      });
+      if (!ok) return;
+    }
+    if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
+    if (complianceTimerRef.current) clearTimeout(complianceTimerRef.current);
+    if (onExit) {
+      onExit();
+    } else {
+      setWizardStep(1);
+    }
+  }, [hasUnsavedChanges, confirm, onExit]);
+
   const partsList = ['A', 'B', ...(config.pattern.toString() === '2' ? ['C'] : [])];
   const stepsMeta = [
     { id: 1, label: 'Configure', desc: 'Metadata & pattern' },
@@ -1383,6 +1518,21 @@ const ExamWizard = ({ currentUser, resumeExamId }) => {
                 Configure parameters, generate each part, and refine the printable paper. Switching steps preserves all content.
               </p>
             </div>
+            <button
+              type="button"
+              onClick={handleExitWizard}
+              disabled={generatingPart !== null || savingStatus !== null}
+              className="btn btn-secondary btn-sm"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+              title="Exit wizard and return to Dashboard"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                <polyline points="16 17 21 12 16 7" />
+                <line x1="21" y1="12" x2="9" y2="12" />
+              </svg>
+              <span>Exit to Dashboard</span>
+            </button>
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '12px' }} role="tablist" aria-label="Exam wizard steps">
@@ -1861,6 +2011,22 @@ const ExamWizard = ({ currentUser, resumeExamId }) => {
               >
                 {savingStatus === 'COMPLETED' ? 'Saving...' : 'Complete & Save'}
               </button>
+              <div style={{ width: '1px', height: '22px', background: 'var(--border)', alignSelf: 'center', margin: '0 2px' }} />
+              <button
+                type="button"
+                onClick={handleExitWizard}
+                disabled={generatingPart !== null || savingStatus !== null}
+                className="btn btn-secondary btn-sm"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+                title="Exit editor and return to Dashboard"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                  <polyline points="16 17 21 12 16 7" />
+                  <line x1="21" y1="12" x2="9" y2="12" />
+                </svg>
+                <span>Exit</span>
+              </button>
             </div>
           </div>
 
@@ -1975,7 +2141,7 @@ const ExamWizard = ({ currentUser, resumeExamId }) => {
 
                       {/* Editable Paper Content Flow (18mm top/side margins) */}
                       <div className="nx-paper-flow-layer">
-                        <div dangerouslySetInnerHTML={{ __html: buildHeaderHtml(settings, config) }} />
+                        <div spellCheck={false} dangerouslySetInnerHTML={{ __html: buildHeaderHtml(settings, config) }} />
                         <div
                           onClick={() => {
                             const sid = findSlotIdAtSelection(editor);

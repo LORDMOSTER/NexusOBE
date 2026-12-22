@@ -29,6 +29,25 @@ public class ExamPlanModels {
         public int partANumPredict = 200;
         public int partBNumPredict = 300;
         public int partCNumPredict = 400;
+        public int partBLongAnswerMinWords = 14;
+        public List<String> longAnswerVerbs = List.of(
+                "explain", "discuss", "illustrate", "outline", "describe",
+                "compare", "contrast", "analyze", "analyse", "evaluate",
+                "justify", "derive", "prove", "design", "write");
+        public List<String> shortAnswerVerbs = List.of(
+                "find", "state", "list", "define", "name", "what");
+        public List<String> calculationVerbs = List.of(
+                "calculate", "find", "determine", "solve", "compute");
+        public List<String> headingTrailingWords = List.of(
+                "overview", "introduction", "basics", "concepts", "fundamentals");
+        public double maxHeadingSimilarity = 0.80;
+        public List<String> phantomDataPhrases = List.of(
+                "given data", "provided data", "the following table", "the table below",
+                "the dataset above", "given figure", "the diagram", "as shown");
+        public int numericalK3MinTableRows = 3;
+        public double maxSubpartSimilarity = 0.75;
+        public int partBMaxSameVerbCount = 3;
+        public int partBMaxSameTopicCount = 1;
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -79,6 +98,7 @@ public class ExamPlanModels {
         public String bloomLevel;
         public List<Integer> subMarks = new ArrayList<>();
         public String topic;
+        public List<String> subtopics = new ArrayList<>();
         public String unitTitle;
         public int historicalCoverageCount;
         public List<String> allowedKLevels = new ArrayList<>();
@@ -166,6 +186,23 @@ public class ExamPlanModels {
         public double maxSimilarity;
         public String matchedDuplicate;
         public int wordCount;
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public static class ParsedInstruction {
+        public String rawInstruction;
+        public String shape = "KEEP"; // KEEP | SINGLE | SPLIT
+        public int subpartCount = 0;
+        public List<Integer> subMarks = new ArrayList<>();
+        public Integer marks;
+        public String kLevel;
+        public boolean harder;
+        public boolean easier;
+        public boolean addTable;
+        public boolean addEquation;
+        public boolean newTopic;
+        public boolean rephrase;
+        public String summary;
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

@@ -148,6 +148,7 @@
 
 /* ── Real Anna University Question Paper Header ── */
 .nx-paper-header {
+  position: relative;
   width: 100%;
   color: #000000;
   background: #FFFFFF;
@@ -158,12 +159,26 @@
   margin-bottom: 4px;
 }
 
+.nx-hdr-logo-corner {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 28mm;
+  height: 26mm;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  z-index: 2;
+  pointer-events: none;
+}
+
 .nx-hdr-top-meta {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 4px;
-  margin-bottom: 6px;
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: flex-end;
+  min-height: 13mm;
+  margin-bottom: 3px;
 }
 
 .nx-hdr-boxes-col {
@@ -172,6 +187,8 @@
   flex-direction: column;
   align-items: flex-end;
   gap: 4px;
+  position: relative;
+  z-index: 3;
 }
 
 .nx-hdr-box-row {
@@ -216,43 +233,27 @@
   color: #000000;
 }
 
-/* 3-column brand grid: Logo | Centered College Block | Matching Right Spacer */
-.nx-hdr-brand-grid {
-  display: grid;
-  grid-template-columns: 30mm 1fr 30mm;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 4px;
-}
-
-.nx-hdr-logo-wrap {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-}
-
 .nx-hdr-logo {
   height: 26mm;
   width: auto;
-  max-width: 100%;
+  max-width: 28mm;
   object-fit: contain;
   display: block;
 }
 
-.nx-hdr-logo-spacer {
-  height: 26mm;
-  width: 100%;
-}
-
 .nx-hdr-center {
   text-align: center;
+  padding: 0 30mm;
+  margin-bottom: 4px;
 }
 
 .nx-hdr-inst {
-  font-size: 12.5pt;
+  font-size: clamp(10.5pt, 12pt, 12.5pt);
   font-weight: bold;
   text-transform: uppercase;
   letter-spacing: 0.02em;
+  line-height: 1.25;
+  overflow-wrap: break-word;
   margin: 0;
 }
 
@@ -525,6 +526,7 @@
 /* Nested question data tables */
 .nx-paper-pages-stage table.nx-slot-subtable,
 .nx-paper-page table.nx-slot-subtable,
+.nx-proposal-paper-preview table.nx-slot-subtable,
 .nx-paper-pages-stage td table,
 .nx-paper-page td table {
   width: 96% !important;
@@ -538,7 +540,9 @@
 .nx-paper-pages-stage td table th,
 .nx-paper-pages-stage td table td,
 .nx-paper-page td table th,
-.nx-paper-page td table td {
+.nx-paper-page td table td,
+.nx-proposal-paper-preview table.nx-slot-subtable th,
+.nx-proposal-paper-preview table.nx-slot-subtable td {
   width: auto !important;
   border: 1px solid #000000 !important;
   padding: 3px 5px !important;
@@ -547,9 +551,27 @@
 }
 
 .nx-paper-pages-stage td table th,
-.nx-paper-page td table th {
+.nx-paper-page td table th,
+.nx-proposal-paper-preview table.nx-slot-subtable th {
   font-weight: bold !important;
   background: #F3F4F6 !important;
+}
+
+/* Shared Chat Proposal BEFORE / AFTER paper rendering */
+.nx-proposal-paper-preview {
+  font-family: 'Times New Roman', Times, serif;
+  font-size: 11pt;
+  line-height: 1.35;
+  color: #000000;
+  text-align: left;
+}
+
+.nx-proposal-paper-preview p {
+  margin: 0 0 3px 0;
+}
+
+.nx-proposal-paper-preview p:last-child {
+  margin-bottom: 0;
 }
 
 /* ProseMirror Decoration widget spacer between pages in Editor */
