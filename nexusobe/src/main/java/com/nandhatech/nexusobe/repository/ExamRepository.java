@@ -10,4 +10,9 @@ import java.util.List;
 public interface ExamRepository extends JpaRepository<Exam, Long> {
     long countByFaculty_Id(Long facultyId);
     List<Exam> findByFaculty_IdOrderByUpdatedAtDesc(Long facultyId);
+    List<Exam> findAllByOrderByUpdatedAtDesc();
+    List<Exam> findAllByOrderByCreatedAtAscIdAsc();
+    List<Exam> findByPaperCodeStartingWith(String prefix);
+    boolean existsByPaperCode(String paperCode);
+    List<Exam> findByFaculty_IdAndPaperCodeContainingIgnoreCaseOrderByUpdatedAtDesc(Long facultyId, String paperCode);
 }

@@ -1,0 +1,399 @@
+import { DOMParser as PMDOMParser, DOMSerializer as PMDOMSerializer } from '@tiptap/pm/model';
+import { inferSlotIdFromQNo, prepareExamHtmlForEditor } from './tiptapSlotExtensions';
+
+/**
+ * Formats a slotId like "B12b" or "A3" into a human label like "Q12(b)" or "Q3".
+ */
+export function formatSlotChipLabel(slotId) {
+  if (!slotId) return '';
+  const mBC = String(slotId).match(/^[BC](\d+)([ab])$/i);
+  if (mBC) return `Q${mBC[1]}(${mBC[2].toLowerCase()})`;
+  const mA = String(slotId).match(/^A(\d+)$/i);
+  if (mA) return `Q${mA[1]}`;
+  return slotId;
+}
+
+/**
+ * Resolves the slotId of a ProseMirror tableRow node (either from `data-slot` or column 0 Q.No).
+ */
+export function resolveRowSlotId(rowNode) {
+  if (!rowNode || rowNode.type.name !== 'tableRow') return null;
+  if (rowNode.attrs?.slot) return rowNode.attrs.slot;
+  if (rowNode.childCount >= 2) {
+    const firstCell = rowNode.child(0);
+    if ((firstCell.attrs?.colspan || 1) === 1) {
+      return inferSlotIdFromQNo(firstCell.textContent);
+    }
+  }
+  return null;
+}
+
+/**
+ * Serializes a single TipTap TableCell's inner content to clean text/JSON for `/api/exam/slot/edit`.
+ */
+function parseQuestionsCellToSlotContent(qCellNode, schema) {
+  const serializer = PMDOMSerializer.fromSchema(schema);
+  const domWrap = document.createElement('div');
+  qCellNode.content.forEach((child) => {
+    domWrap.appendChild(serializer.serializeNode(child));
+  });
+
+  // Extract embedded SlotDataTable if present
+  let table = null;
+  const subTableHolder = domWrap.querySelector('div[data-type="slot-data-table"]');
+  if (subTableHolder) {
+    try {
+      const parsed = JSON.parse(subTableHolder.getAttribute('data-table-json') || '{}');
+      if (Array.isArray(parsed.headers) || Array.isArray(parsed.rows)) {
+        table = { headers: parsed.headers || [], rows: parsed.rows || [] };
+      }
+    } catch {
+      table = null;
+    }
+  }
+
+  // Extract sub-part blocks (SubPart nodes) and plain <p> stems
+  const subparts = [];
+  const stemLines = [];
+
+  Array.from(domWrap.querySelectorAll('div[data-subpart="true"], p')).forEach((el) => {
+    if (el.tagName === 'P' && el.closest('div[data-subpart="true"]')) return;
+    const clone = el.cloneNode(true);
+    clone.querySelectorAll('span[data-type="inline-math"]').forEach((mEl) => {
+      const latex = mEl.getAttribute('data-latex') || mEl.textContent || '';
+      mEl.replaceWith(document.createTextNode(latex.startsWith('$') ? latex : `$${latex}$`));
+    });
+
+    if (el.getAttribute('data-subpart') === 'true') {
+      const textEl = clone.querySelector('span[data-subpart-text]') || clone;
+      const spText = (textEl.textContent || '').replace(/\s+/g, ' ').trim();
+      const spMarks = parseInt(el.getAttribute('data-marks') || '0', 10) || 0;
+      if (spText || spMarks > 0) {
+        subparts.push({ text: spText, marks: spMarks });
+      }
+      return;
+    }
+
+    const line = (clone.textContent || '').replace(/\s+/g, ' ').trim();
+    if (!line) return;
+    const spMatch = line.match(/^(\([ivx]+\)|\([a-z0-9]+\))\s+(.+?)\s*\((\d+)\)\s*$/i);
+    if (spMatch) {
+      subparts.push({
+        text: spMatch[2].trim(),
+        marks: parseInt(spMatch[3], 10),
+      });
+    } else {
+      stemLines.push(line);
+    }
+  });
+
+  return {
+    stem: stemLines.join(' ').trim(),
+    subparts,
+    table,
+  };
+}
+
+/**
+ * Extracts full slot metadata, current JSON content, and other slots' plain text from TipTap.
+ */
+export function extractSlotFromEditor(editor, targetSlotId, examPlan = null) {
+  if (!editor || !targetSlotId) return null;
+  const { doc, schema } = editor.state;
+
+  const rowsInfo = [];
+  doc.descendants((node, pos) => {
+    if (node.type.name === 'tableRow') {
+      rowsInfo.push({ node, pos, slotId: resolveRowSlotId(node) });
+      return false;
+    }
+    return true;
+  });
+
+  let targetIdx = rowsInfo.findIndex((r) => r.slotId === targetSlotId);
+  if (targetIdx === -1) return null;
+
+  const targetRow = rowsInfo[targetIdx].node;
+  const qCell = targetRow.childCount >= 2 ? targetRow.child(1) : null;
+  const qNo = targetRow.childCount >= 1 ? targetRow.child(0).textContent.trim() : targetSlotId;
+
+  // Read CO, K-level, Marks from this row (or sibling (a) row if (b) relies on rowspan=3)
+  let co = '';
+  let bloomLevel = '';
+  let marks = 0;
+
+  if (targetRow.childCount >= 5) {
+    co = targetRow.child(2).textContent.trim();
+    bloomLevel = targetRow.child(3).textContent.trim();
+    marks = parseInt(targetRow.child(4).textContent.trim(), 10) || 0;
+  } else if (/^[BC]\d+b$/i.test(targetSlotId)) {
+    const pairAId = `${targetSlotId.slice(0, -1)}a`;
+    const pairARow = rowsInfo.find((r) => r.slotId === pairAId);
+    if (pairARow && pairARow.node.childCount >= 5) {
+      co = pairARow.node.child(2).textContent.trim();
+      bloomLevel = pairARow.node.child(3).textContent.trim();
+      marks = parseInt(pairARow.node.child(4).textContent.trim(), 10) || 0;
+    }
+  }
+
+  // Fill from examPlan fallback if cells were empty
+  const planned = examPlan?.slots?.find((s) => s.id === targetSlotId);
+  if (!co && planned?.co) co = planned.co;
+  if (!bloomLevel && planned?.bloomLevel) bloomLevel = planned.bloomLevel;
+  if (!marks && planned?.marks) marks = planned.marks;
+
+  const currentSlot = qCell ? parseQuestionsCellToSlotContent(qCell, schema) : { stem: '', subparts: [], table: null };
+
+  // Collect all other slots' text for duplicate guard
+  const otherSlotTexts = [];
+  rowsInfo.forEach((r) => {
+    if (!r.slotId || r.slotId === targetSlotId || r.slotId.endsWith('-or')) return;
+    if (r.node.childCount >= 2) {
+      const txt = r.node.child(1).textContent.replace(/\s+/g, ' ').trim();
+      if (txt) otherSlotTexts.push(txt);
+    }
+  });
+
+  return {
+    slotId: targetSlotId,
+    qNo: qNo || planned?.qNo || targetSlotId,
+    co,
+    bloomLevel,
+    marks,
+    unit: planned?.unit || null,
+    topic: planned?.topic || '',
+    currentSlot,
+    currentPlainText: qCell ? qCell.textContent.replace(/\s+/g, ' ').trim() : '',
+    otherSlotTexts,
+  };
+}
+
+/**
+ * Replaces ONLY the targeted slot row's Questions cell (and K-level cell if changed)
+ * inside a single undoable ProseMirror transaction.
+ */
+export function replaceSlotInEditor(editor, targetSlotId, renderedInnerHtml, nextBloom = null) {
+  if (!editor || !targetSlotId) return false;
+  const { state, view } = editor;
+  const { doc, schema } = state;
+
+  const preparedHtml = prepareExamHtmlForEditor(`<div>${renderedInnerHtml || ''}</div>`);
+  const wrapper = document.createElement('div');
+  wrapper.innerHTML = preparedHtml;
+  const innerRoot = wrapper.firstElementChild || wrapper;
+
+  const rowsInfo = [];
+  doc.descendants((node, pos) => {
+    if (node.type.name === 'tableRow') {
+      rowsInfo.push({ node, pos, slotId: resolveRowSlotId(node) });
+      return false;
+    }
+    return true;
+  });
+
+  const targetRowInfo = rowsInfo.find((r) => r.slotId === targetSlotId);
+  if (!targetRowInfo || targetRowInfo.node.childCount < 2) return false;
+
+  const parser = PMDOMParser.fromSchema(schema);
+  const parsedFragment = parser.parseSlice(innerRoot).content;
+  if (!parsedFragment || parsedFragment.size === 0) return false;
+
+  // Locate exact cell positions inside targetRow
+  const rowPos = targetRowInfo.pos;
+  let cellOffset = rowPos + 1; // start of first cell
+  const cell0Size = targetRowInfo.node.child(0).nodeSize;
+  const qCellStart = cellOffset + cell0Size + 1; // inside Questions cell content
+  const qCellEnd = cellOffset + cell0Size + targetRowInfo.node.child(1).nodeSize - 1;
+
+  let tr = state.tr;
+  tr = tr.replaceWith(qCellStart, qCellEnd, parsedFragment);
+
+  // Also update K-level cell if provided and present on this row or its (a) sibling
+  if (nextBloom) {
+    const kRow = targetRowInfo.node.childCount >= 5
+      ? targetRowInfo
+      : (/^[BC]\d+b$/i.test(targetSlotId) ? rowsInfo.find((r) => r.slotId === `${targetSlotId.slice(0, -1)}a`) : null);
+
+    if (kRow && kRow.node.childCount >= 5) {
+      // Map position through previous replacement
+      let kCellStart = tr.mapping.map(kRow.pos + 1);
+      for (let i = 0; i < 3; i++) {
+        kCellStart += kRow.node.child(i).nodeSize;
+      }
+      const mappedKNode = tr.doc.nodeAt(kCellStart);
+      if (mappedKNode) {
+        const innerFrom = kCellStart + 1;
+        const innerTo = kCellStart + mappedKNode.nodeSize - 1;
+        const pNode = schema.nodes.paragraph.create(null, schema.text(nextBloom));
+        tr = tr.replaceWith(innerFrom, innerTo, pNode);
+      }
+    }
+  }
+
+  tr.setMeta('addToHistory', true);
+  view.dispatch(tr);
+  return true;
+}
+
+/**
+ * Computes real-time OBE Compliance summary from the current TipTap document +
+ * the active ExamPlan + stored per-slot metadata (attempts, similarity, violations).
+ */
+export function computeLiveCompliance(editor, examPlan, slotMetaMap = {}, fallbackReport = null) {
+  if (!editor && fallbackReport) return fallbackReport;
+  if (!editor) return null;
+
+  const { doc } = editor.state;
+  const rowsInfo = [];
+  doc.descendants((node, pos) => {
+    if (node.type.name === 'tableRow') {
+      rowsInfo.push({ node, pos, slotId: resolveRowSlotId(node) });
+      return false;
+    }
+    return true;
+  });
+
+  const maxK1K2Rule = examPlan?.effectiveMaxK1K2Percent ?? fallbackReport?.maxK1K2PercentRule ?? 40.0;
+  const minK3PlusRule = examPlan?.effectiveMinK3PlusPercent ?? fallbackReport?.minK3PlusPercentRule ?? 60.0;
+  const dupThreshold = fallbackReport?.duplicateThresholdUsed ?? 0.82;
+
+  const marksPerBloom = { K1: 0, K2: 0, K3: 0, K4: 0, K5: 0, K6: 0 };
+  const percentPerBloom = { K1: 0, K2: 0, K3: 0, K4: 0, K5: 0, K6: 0 };
+  const marksPerCo = {};
+  const unitCoverage = {};
+  const wordsByPart = {};
+  const slotLogs = [];
+  const countedPairs = new Set();
+
+  let totalMarks = 0;
+  let duplicateCount = 0;
+  let needsReviewCount = 0;
+
+  rowsInfo.forEach((r) => {
+    const slotId = r.slotId;
+    if (!slotId || slotId.endsWith('-or')) return;
+    if (r.node.childCount < 2) return;
+
+    const qNo = r.node.child(0).textContent.trim();
+    const qText = r.node.child(1).textContent.replace(/\s+/g, ' ').trim();
+    const rowWords = qText ? qText.split(/\s+/).filter(Boolean).length : 0;
+    let co = '';
+    let bloom = '';
+    let marks = 0;
+
+    if (r.node.childCount >= 5) {
+      co = r.node.child(2).textContent.trim();
+      bloom = r.node.child(3).textContent.trim().toUpperCase();
+      marks = parseInt(r.node.child(4).textContent.trim(), 10) || 0;
+    } else if (/^[BC]\d+b$/i.test(slotId)) {
+      const aRow = rowsInfo.find((x) => x.slotId === `${slotId.slice(0, -1)}a`);
+      if (aRow && aRow.node.childCount >= 5) {
+        co = aRow.node.child(2).textContent.trim();
+        bloom = aRow.node.child(3).textContent.trim().toUpperCase();
+        marks = parseInt(aRow.node.child(4).textContent.trim(), 10) || 0;
+      }
+    }
+
+    const planned = examPlan?.slots?.find((s) => s.id === slotId);
+    const meta = slotMetaMap[slotId] || {};
+    const unit = planned?.unit || meta.unit || 0;
+    const part = planned?.part || (slotId.startsWith('A') ? 'A' : slotId.startsWith('C') ? 'C' : 'B');
+    if (!wordsByPart[part]) wordsByPart[part] = [];
+    wordsByPart[part].push(rowWords);
+    const pairId = planned?.pairId || (/^[BC]\d+[ab]$/i.test(slotId) ? slotId.slice(0, -1) : null);
+
+    // Light real-time manual edit checks merged with backend audit violations
+    const liveViolations = Array.isArray(meta.violations) ? [...meta.violations] : [];
+    if (!qText || qText.startsWith('[QUESTION_')) {
+      if (!liveViolations.some((v) => v.includes('empty') || v.includes('placeholder'))) {
+        liveViolations.push('Question slot has empty or placeholder text.');
+      }
+    } else if (part === 'A') {
+      const words = qText.split(/\s+/).filter(Boolean).length;
+      if (words > 25 && !liveViolations.some((v) => v.includes('25 words'))) {
+        liveViolations.push(`Part A exceeds 25 words (${words} words).`);
+      }
+    }
+
+    const maxSim = typeof meta.maxSimilarity === 'number' ? meta.maxSimilarity : 0;
+    const isDup = maxSim >= dupThreshold;
+    const needsRev = Boolean(meta.needsReview || liveViolations.length > 0);
+    if (isDup) duplicateCount++;
+    if (needsRev) needsReviewCount++;
+
+    slotLogs.push({
+      slotId,
+      part,
+      qNo,
+      unit,
+      co: co || planned?.co || '',
+      bloomLevel: bloom || planned?.bloomLevel || '',
+      marks: marks || planned?.marks || 0,
+      subMarks: planned?.subMarks || [],
+      topic: planned?.topic || meta.topic || '',
+      attempts: meta.attempts || 1,
+      finalValid: liveViolations.length === 0 && !meta.needsReview,
+      needsReview: needsRev,
+      violations: liveViolations,
+      maxSimilarity: maxSim,
+      matchedDuplicate: meta.matchedDuplicate || null,
+    });
+
+    const logicalCount = !pairId || !countedPairs.has(pairId);
+    if (pairId) countedPairs.add(pairId);
+    if (logicalCount) {
+      const effectiveMarks = marks || planned?.marks || 0;
+      totalMarks += effectiveMarks;
+      const kKey = /^K[1-6]$/.test(bloom) ? bloom : (planned?.bloomLevel || 'K1');
+      marksPerBloom[kKey] = (marksPerBloom[kKey] || 0) + effectiveMarks;
+      const cKey = co || planned?.co;
+      if (cKey) marksPerCo[cKey] = (marksPerCo[cKey] || 0) + effectiveMarks;
+      if (unit) unitCoverage[unit] = (unitCoverage[unit] || 0) + 1;
+    }
+  });
+
+  const k12 = (marksPerBloom.K1 || 0) + (marksPerBloom.K2 || 0);
+  const k3Plus = Math.max(0, totalMarks - k12);
+  const actualK1K2Percent = totalMarks > 0 ? Math.round((k12 * 1000) / totalMarks) / 10 : 0;
+  const actualK3PlusPercent = totalMarks > 0 ? Math.round((k3Plus * 1000) / totalMarks) / 10 : 0;
+
+  if (totalMarks > 0) {
+    Object.keys(marksPerBloom).forEach((k) => {
+      percentPerBloom[k] = Math.round((marksPerBloom[k] * 1000) / totalMarks) / 10;
+    });
+  }
+
+  const bloomRuleSatisfied =
+    actualK1K2Percent <= maxK1K2Rule + 1e-6 &&
+    actualK3PlusPercent >= minK3PlusRule - 1e-6;
+
+  return {
+    examType: examPlan?.examType || fallbackReport?.examType || '',
+    pattern: examPlan?.pattern || fallbackReport?.pattern || 1,
+    totalMarks,
+    maxK1K2PercentRule: maxK1K2Rule,
+    minK3PlusPercentRule: minK3PlusRule,
+    actualK1K2Percent,
+    actualK3PlusPercent,
+    bloomRuleSatisfied,
+    relaxations: examPlan?.ruleRelaxations || fallbackReport?.relaxations || [],
+    marksPerBloom,
+    percentPerBloom,
+    marksPerCo,
+    unitCoverage,
+    duplicateCount,
+    needsReviewCount,
+    overallNeedsReview: needsReviewCount > 0,
+    duplicateThresholdUsed: dupThreshold,
+    avgWordsPerPart: Object.fromEntries(
+      Object.entries(wordsByPart).map(([pk, arr]) => [
+        pk,
+        arr.length ? Math.round((arr.reduce((a, b) => a + b, 0) / arr.length) * 10) / 10 : 0,
+      ])
+    ),
+    maxWordsPerPart: Object.fromEntries(
+      Object.entries(wordsByPart).map(([pk, arr]) => [pk, arr.length ? Math.max(...arr) : 0])
+    ),
+    slotLogs,
+  };
+}

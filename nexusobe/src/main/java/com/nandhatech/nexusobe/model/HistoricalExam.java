@@ -27,6 +27,9 @@ public class HistoricalExam {
     @Column(name = "qp_code", length = 50)
     private String qpCode;
 
+    @Column(name = "paper_code", length = 40)
+    private String paperCode;
+
     @Column(name = "title", length = 200)
     private String title;
 
@@ -81,7 +84,22 @@ public class HistoricalExam {
     public void setExamDate(String examDate) { this.examDate = examDate; }
 
     public String getQpCode() { return qpCode; }
-    public void setQpCode(String qpCode) { this.qpCode = qpCode; }
+    public void setQpCode(String qpCode) {
+        this.qpCode = qpCode;
+        if (this.paperCode == null || this.paperCode.isBlank()) {
+            this.paperCode = qpCode;
+        }
+    }
+
+    public String getPaperCode() {
+        return (paperCode != null && !paperCode.isBlank()) ? paperCode : qpCode;
+    }
+    public void setPaperCode(String paperCode) {
+        this.paperCode = paperCode;
+        if (this.qpCode == null || this.qpCode.isBlank()) {
+            this.qpCode = paperCode;
+        }
+    }
 
     public String getTitle() { return title; }
     public void setTitle(String title) { this.title = title; }

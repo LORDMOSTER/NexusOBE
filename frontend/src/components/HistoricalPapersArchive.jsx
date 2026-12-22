@@ -201,7 +201,7 @@ const HistoricalPapersArchive = ({ course, currentUser }) => {
 
     const collegeName = course.college?.collegeName || 'NANDHA COLLEGE OF TECHNOLOGY (AUTONOMOUS)';
     const affText = '(Approved by AICTE, New Delhi | Affiliated to Anna University)';
-    const qpCodeText = exam.qpCode || `${course.courseId}-${exam.examYear}`;
+    const qpCodeText = exam.paperCode || exam.qpCode || `${course.courseId}-${exam.examYear}`;
     const subjectTitle = `${course.courseId} — ${course.courseName}`;
 
     let html = `

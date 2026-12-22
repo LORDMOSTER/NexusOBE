@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { SkeletonBlock, SkeletonList } from '../../components/Skeleton';
 import StatePanel from '../../components/StatePanel';
 import BlurText from '../../components/BlurText';
@@ -6,13 +6,14 @@ import CountUp from '../../components/CountUp';
 import SpotlightCard from '../../components/SpotlightCard';
 import { downloadExamPdf } from '../../utils/examPdf';
 
-const FacultyDashboard = ({ onNavigate, currentUser }) => {
+const FacultyDashboard = ({ onNavigate, onResumeExam, currentUser }) => {
   const [stats, setStats] = useState({ coursesAssigned: 0, questionsContributed: 0, examsDrafted: 0 });
   const [recentExams, setRecentExams] = useState([]);
+  const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const loadDashboard = useCallback(async () => {
+  const loadDashboard = useCallback(async (q = '') => {
     if (!currentUser?.id) {
       setLoading(false);
       return;
@@ -25,9 +26,9 @@ const FacultyDashboard = ({ onNavigate, currentUser }) => {
       const statsData = await statsRes.json();
       setStats(statsData);
 
-      // Recent exams endpoint is optional; never block dashboard load if absent
       try {
-        const examsRes = await fetch(`http://localhost:8080/api/exams/teacher/${currentUser.id}`);
+        const qs = q && q.trim() ? `?q=${encodeURIComponent(q.trim())}` : '';
+        const examsRes = await fetch(`http://localhost:8080/api/exams/teacher/${currentUser.id}${qs}`);
         if (examsRes.ok) {
           const examsData = await examsRes.json();
           setRecentExams(Array.isArray(examsData) ? examsData : []);
@@ -44,7 +45,24 @@ const FacultyDashboard = ({ onNavigate, currentUser }) => {
 
   useEffect(() => { loadDashboard(); }, [loadDashboard]);
 
+  const filteredExams = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return recentExams;
+    return recentExams.filter((ex) => {
+      const pc = (ex.paperCode || '').toLowerCase();
+      const title = (ex.title || '').toLowerCase();
+      const cid = (ex.courseId || '').toLowerCase();
+      return pc.includes(q) || title.includes(q) || cid.includes(q);
+    });
+  }, [recentExams, searchQuery]);
+
   const fmtDate = d => d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
+  const fmtExamDate = (d, s) => {
+    if (!d) return '';
+    const m = String(d).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const formatted = m ? `${m[3]}-${m[2]}-${m[1]}` : d;
+    return s ? `${formatted} (${s})` : formatted;
+  };
   const firstName = currentUser?.fullName?.split(' ')[0] || 'Faculty';
 
   return (
@@ -176,20 +194,33 @@ const FacultyDashboard = ({ onNavigate, currentUser }) => {
                   Chronological log of question papers drafted or saved in your department
                 </p>
               </div>
-              <button className="btn btn-secondary btn-sm" onClick={() => onNavigate('generate')}>
-                + New Draft
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <input
+                  type="search"
+                  aria-label="Search papers by paper code or title"
+                  placeholder="Search by paper code (e.g. CS3551-CAT1)…"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="form-input"
+                  style={{ width: '270px', padding: '7px 12px', fontSize: '12.5px' }}
+                />
+                <button className="btn btn-secondary btn-sm" onClick={() => onNavigate('generate')}>
+                  + New Draft
+                </button>
+              </div>
             </div>
 
             {loading ? (
               <SkeletonList rows={3} rowHeight="64px" />
-            ) : recentExams.length === 0 ? (
+            ) : filteredExams.length === 0 ? (
               <StatePanel
-                title="No exams drafted yet"
-                description="Use the 3-step Exam Wizard to configure metadata, generate questions, and edit the final printable paper."
-                actionLabel="Draft your first exam →"
+                title={searchQuery.trim() ? 'No matching question papers' : 'No exams drafted yet'}
+                description={searchQuery.trim()
+                  ? `No saved papers match "${searchQuery.trim()}".`
+                  : 'Use the 3-step Exam Wizard to configure metadata, generate questions, and edit the final printable paper.'}
+                actionLabel={searchQuery.trim() ? 'Clear Search' : 'Draft your first exam →'}
                 actionVariant="primary"
-                onAction={() => onNavigate('generate')}
+                onAction={() => searchQuery.trim() ? setSearchQuery('') : onNavigate('generate')}
               />
             ) : (
               <div style={{ position: 'relative', paddingLeft: '28px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
@@ -203,7 +234,7 @@ const FacultyDashboard = ({ onNavigate, currentUser }) => {
                   background: 'var(--border-strong)',
                 }} />
 
-                {recentExams.map((exam, i) => (
+                {filteredExams.map((exam, i) => (
                   <div key={exam.id || i} style={{ position: 'relative', display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '16px', flexWrap: 'wrap' }}>
                     {/* Timeline dot */}
                     <span style={{
@@ -222,19 +253,33 @@ const FacultyDashboard = ({ onNavigate, currentUser }) => {
                         <span style={{ fontFamily: 'var(--font-serif)', fontSize: '17px', fontWeight: 600, color: 'var(--text)' }}>
                           {exam.title}
                         </span>
+                        {exam.paperCode && (
+                          <span className="badge badge-code" style={{ fontFamily: 'var(--font-mono)', fontWeight: 700 }}>
+                            {exam.paperCode}
+                          </span>
+                        )}
                         <span className="badge badge-code">{exam.courseId || exam.courseName || 'OBE'}</span>
                       </div>
                       <div style={{ fontSize: '12px', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', marginTop: '4px' }}>
-                        {fmtDate(exam.date)}
+                        {exam.examDate ? `Exam: ${fmtExamDate(exam.examDate, exam.session)} · ` : ''}Updated {fmtDate(exam.date)}
                       </div>
                     </div>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      {onResumeExam && (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => onResumeExam(exam.id)}
+                        >
+                          {exam.status === 'COMPLETED' ? 'Open in Editor' : 'Resume & Edit'}
+                        </button>
+                      )}
                       {exam.htmlContent && (
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"
-                          onClick={() => downloadExamPdf(exam.htmlContent, exam.title)}
+                          onClick={() => downloadExamPdf(exam.htmlContent, exam.paperCode || exam.title, { qpCode: exam.paperCode || '' })}
                         >
                           Download PDF
                         </button>

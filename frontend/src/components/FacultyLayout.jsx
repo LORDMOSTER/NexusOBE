@@ -33,7 +33,18 @@ const NAV = [
 
 const FacultyLayout = ({ onLogout, currentUser }) => {
   const [activeTab, setActiveTab] = useState('dashboard');
+  const [resumeExamId, setResumeExamId] = useState(null);
   const { headerText } = useContext(SettingsContext);
+
+  const handleSelectTab = (tabId) => {
+    setResumeExamId(null);
+    setActiveTab(tabId);
+  };
+
+  const handleResumeExam = (examId) => {
+    setResumeExamId(examId);
+    setActiveTab('generate');
+  };
 
   const goToAdmin = () => {
     window.history.pushState({}, '', '/admin');
@@ -43,9 +54,9 @@ const FacultyLayout = ({ onLogout, currentUser }) => {
   const renderContent = () => {
     switch (activeTab) {
       case 'dashboard':
-        return <FacultyDashboard onNavigate={setActiveTab} currentUser={currentUser} />;
+        return <FacultyDashboard onNavigate={handleSelectTab} onResumeExam={handleResumeExam} currentUser={currentUser} />;
       case 'generate':
-        return <ExamWizard currentUser={currentUser} />;
+        return <ExamWizard currentUser={currentUser} resumeExamId={resumeExamId} />;
       case 'questions':
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '24px', width: '100%' }}>
@@ -93,7 +104,7 @@ const FacultyLayout = ({ onLogout, currentUser }) => {
       portalLabel="Faculty Portal"
       navItems={NAV}
       activeTab={activeTab}
-      onSelectTab={setActiveTab}
+      onSelectTab={handleSelectTab}
       currentUser={currentUser}
       onLogout={onLogout}
       switchPortalLabel={isAdmin ? 'Admin Portal' : null}

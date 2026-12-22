@@ -19,6 +19,7 @@ const HeaderConfig = () => {
     const [isDragging, setIsDragging] = useState(false);
     const [loading, setLoading] = useState(true);
     const [saveStatus, setSaveStatus] = useState('');
+    const [logoWarning, setLogoWarning] = useState('');
     const [isSaving, setIsSaving] = useState(false);
 
     // Zoom controls ('fit' | numeric zoom factor 0.5..1.25)
@@ -96,15 +97,29 @@ const HeaderConfig = () => {
             setSaveStatus('Error: Image file size must be less than 5MB.');
             return;
         }
+        const objectUrl = URL.createObjectURL(file);
         setLogoFile(file);
-        setPreviewUrl(URL.createObjectURL(file));
+        setPreviewUrl(objectUrl);
         setSaveStatus('');
+        setLogoWarning('');
+
+        const probe = new Image();
+        probe.onload = () => {
+            const minSide = Math.min(probe.naturalWidth || 0, probe.naturalHeight || 0);
+            if (minSide > 0 && minSide < 300) {
+                setLogoWarning(`Logo resolution is ${probe.naturalWidth}×${probe.naturalHeight} px. Use at least 300 px on the shorter side for a crisp PDF header.`);
+            } else {
+                setLogoWarning('');
+            }
+        };
+        probe.src = objectUrl;
     };
 
     const handleRemoveLogo = (e) => {
         e.stopPropagation();
         setLogoFile(null);
         setPreviewUrl('');
+        setLogoWarning('');
         setSettings(prev => ({ ...prev, logoUrl: '' }));
         if (fileInputRef.current) fileInputRef.current.value = '';
     };
@@ -114,6 +129,7 @@ const HeaderConfig = () => {
         setSettings(savedSnapshot);
         setLogoFile(null);
         setPreviewUrl(savedSnapshot.logoUrl || '');
+        setLogoWarning('');
         setSaveStatus('');
     };
 
@@ -250,9 +266,23 @@ const HeaderConfig = () => {
                                     </div>
                                 </>
                             ) : (
-                                <span style={{ fontSize: '13px', color: 'var(--text-muted)' }}>Click or drop logo image (max 5MB)</span>
+                                <span style={{ fontSize: '13px', color: 'var(--text-muted)' }}>Click or drop logo image (max 5MB, min 300px)</span>
                             )}
                         </div>
+                        {logoWarning && (
+                            <div role="alert" style={{
+                                marginTop: '8px',
+                                padding: '8px 10px',
+                                borderRadius: '10px',
+                                background: 'var(--warning-bg, #FFF0C2)',
+                                color: 'var(--warning-text, #6A4600)',
+                                fontSize: '12px',
+                                fontWeight: 600,
+                                lineHeight: 1.35,
+                            }}>
+                                {logoWarning}
+                            </div>
+                        )}
                     </div>
 
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>

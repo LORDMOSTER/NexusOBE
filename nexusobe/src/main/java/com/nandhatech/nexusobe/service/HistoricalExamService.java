@@ -127,6 +127,7 @@ public class HistoricalExamService {
         exam.setExamYear(finalYear);
         exam.setExamMonth(finalMonth);
         exam.setQpCode(finalQpCode);
+        exam.setPaperCode(finalQpCode);
         exam.setTitle(finalMonth + " " + finalYear + " (" + courseId + ")");
         exam.setRawOcrText(cropResult.headerText);
         exam.setPageCount(cleanedPages.size());
@@ -460,7 +461,12 @@ public class HistoricalExamService {
         if (needsReview != null) q.setNeedsReview(needsReview);
         if (reviewReason != null) q.setReviewReason(reviewReason.isBlank() ? null : reviewReason.trim());
         if (tagStatus != null && !tagStatus.isBlank()) q.setTagStatus(tagStatus.trim().toUpperCase());
-        return historicalQuestionRepository.save(q);
+        HistoricalQuestion saved = historicalQuestionRepository.save(q);
+        HistoricalExam parent = saved.getHistoricalExam();
+        if (parent != null && parent.getCourse() != null) {
+            chromaService.upsertQuestions(parent.getCourse().getCourseId(), parent.getExamYear(), List.of(saved));
+        }
+        return saved;
     }
 
     /**
@@ -578,11 +584,15 @@ public class HistoricalExamService {
 
         exam.setNeedsReview(examFlag);
         exam.setReviewReason(examReasons.isEmpty() ? null : String.join(" | ", examReasons));
-        return historicalExamRepository.save(exam);
+        HistoricalExam saved = historicalExamRepository.save(exam);
+        if (saved.getCourse() != null) {
+            chromaService.upsertQuestions(saved.getCourse().getCourseId(), saved.getExamYear(), saved.getQuestions());
+        }
+        return saved;
     }
 
     /**
-     * Marks all questions in an exam as CONFIRMED and clears review flags.
+     * Marks all questions in an exam as CONFIRMED, clears review flags, and syncs CONFIRMED status to ChromaDB.
      */
     @Transactional
     public HistoricalExam confirmAllTags(Long examId) {
@@ -595,7 +605,11 @@ public class HistoricalExamService {
         }
         exam.setNeedsReview(false);
         exam.setReviewReason(null);
-        return historicalExamRepository.save(exam);
+        HistoricalExam saved = historicalExamRepository.save(exam);
+        if (saved.getCourse() != null) {
+            chromaService.upsertQuestions(saved.getCourse().getCourseId(), saved.getExamYear(), saved.getQuestions());
+        }
+        return saved;
     }
 
     /**
@@ -705,9 +719,14 @@ public class HistoricalExamService {
             info.examMonth = "Jan/Feb";
         }
 
-        Matcher qm = Pattern.compile("(?:QUESTION\\s*PAPER\\s*CODE|QP\\s*CODE|Q\\.P\\.|CODE)\\s*[:\\-]?\\s*([A-Z0-9]{4,8})", Pattern.CASE_INSENSITIVE).matcher(headerText);
-        if (qm.find()) {
-            info.qpCode = qm.group(1).trim().toUpperCase();
+        Matcher structuredCode = Pattern.compile("\\b([A-Z0-9]+-(?:CAT1|CAT2|ESE)-[A-Z]{3}\\d{2}-\\d{2,3})\\b", Pattern.CASE_INSENSITIVE).matcher(headerText);
+        if (structuredCode.find()) {
+            info.qpCode = structuredCode.group(1).trim().toUpperCase();
+        } else {
+            Matcher qm = Pattern.compile("(?:QUESTION\\s*PAPER\\s*CODE|QP\\s*CODE|Q\\.P\\.|CODE)\\s*[:\\-]?\\s*([A-Z0-9\\-]{4,40})", Pattern.CASE_INSENSITIVE).matcher(headerText);
+            if (qm.find()) {
+                info.qpCode = qm.group(1).trim().toUpperCase();
+            }
         }
         return info;
     }

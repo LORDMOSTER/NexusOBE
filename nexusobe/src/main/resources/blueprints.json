@@ -1,0 +1,237 @@
+{
+  "rules": {
+    "maxK1K2Percent": 40.0,
+    "minK3PlusPercent": 60.0,
+    "relaxStepPercent": 5.0,
+    "partADefaultAllowedLevels": ["K1", "K2"],
+    "partAExtendedAllowedLevels": ["K1", "K2", "K3"],
+    "partAMaxWords": 15,
+    "partAHardRejectWords": 20,
+    "partBSingleMaxWords": 30,
+    "partBSubpartMaxWords": 18,
+    "partCSingleMaxWords": 25,
+    "partCCaseMaxWords": 60,
+    "partAMaxSentences": 1,
+    "subpartMaxSentences": 1,
+    "partBCSingleMaxSentences": 2,
+    "maxTasksPerSentence": 2,
+    "maxSubpartWordOverlap": 0.60,
+    "partASubpartsAllowed": false,
+    "duplicateThreshold": 0.82,
+    "historicalLookbackYears": 3,
+    "partANumPredict": 200,
+    "partBNumPredict": 300,
+    "partCNumPredict": 400
+  },
+  "seedStyleExamples": {
+    "A": [
+      "Define global state and consistent global state.",
+      "Distinguish scalability and elasticity in cloud computing.",
+      "List down any four issues in failure recovery.",
+      "What is a cascadeless schedule?",
+      "Outline the significance of performing worst case analysis of an algorithm."
+    ],
+    "B_single": [
+      "Outline the Chandy-Misra-Haas algorithm to detect deadlock in OR model and illustrate it with an example.",
+      "Explain the working of two-phase locking protocol and show how strict two-phase locking guarantees serializability.",
+      "Demonstrate how minimum spanning tree is constructed using Kruskal's algorithm with a suitable example."
+    ],
+    "B_subparts": [
+      "(i) How does local state contribute to the global state? (7) (ii) Explain Chandy-Lamport snapshot algorithm. (6)",
+      "(i) Compare synchronous and asynchronous consensus protocols. (8) (ii) Explain checkpoint-based rollback recovery. (5)",
+      "(i) Derive the time complexity of merge sort recurrence relation. (8) (ii) Trace merge sort on unsorted data. (8)"
+    ],
+    "C": [
+      "Illustrate centralized and distributed algorithms for total order in message and group communication.",
+      "Compare static and dynamic hashing schemes for large database indexes and analyze their performance trade-offs."
+    ]
+  },
+  "subMarksOptions": {
+    "2": [[2]],
+    "13": [[13], [7, 6], [8, 5]],
+    "16": [[16], [8, 8], [10, 6]],
+    "15": [[15], [8, 7]]
+  },
+  "blueprints": {
+    "CAT-1": {
+      "1": {
+        "examType": "CAT-1",
+        "pattern": 1,
+        "totalMarks": 100,
+        "unitScope": "Units I-III",
+        "slots": [
+          { "id": "A1",  "part": "A", "qNo": "1",      "marks": 2,  "unit": 1, "unitHalf": "FULL",  "co": "CO1", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A2",  "part": "A", "qNo": "2",      "marks": 2,  "unit": 1, "unitHalf": "FULL",  "co": "CO1", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A3",  "part": "A", "qNo": "3",      "marks": 2,  "unit": 1, "unitHalf": "FULL",  "co": "CO1", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A4",  "part": "A", "qNo": "4",      "marks": 2,  "unit": 1, "unitHalf": "FULL",  "co": "CO1", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A5",  "part": "A", "qNo": "5",      "marks": 2,  "unit": 2, "unitHalf": "FULL",  "co": "CO2", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A6",  "part": "A", "qNo": "6",      "marks": 2,  "unit": 2, "unitHalf": "FULL",  "co": "CO2", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A7",  "part": "A", "qNo": "7",      "marks": 2,  "unit": 2, "unitHalf": "FULL",  "co": "CO2", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A8",  "part": "A", "qNo": "8",      "marks": 2,  "unit": 2, "unitHalf": "FULL",  "co": "CO2", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A9",  "part": "A", "qNo": "9",      "marks": 2,  "unit": 3, "unitHalf": "FIRST", "co": "CO3", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A10", "part": "A", "qNo": "10",     "marks": 2,  "unit": 3, "unitHalf": "FIRST", "co": "CO3", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "B11a","part": "B", "qNo": "11. (a)","marks": 16, "unit": 1, "unitHalf": "FULL",  "co": "CO1", "pairId": "B11", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] },
+          { "id": "B11b","part": "B", "qNo": "11. (b)","marks": 16, "unit": 1, "unitHalf": "FULL",  "co": "CO1", "pairId": "B11", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] },
+          { "id": "B12a","part": "B", "qNo": "12. (a)","marks": 16, "unit": 1, "unitHalf": "FULL",  "co": "CO1", "pairId": "B12", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] },
+          { "id": "B12b","part": "B", "qNo": "12. (b)","marks": 16, "unit": 1, "unitHalf": "FULL",  "co": "CO1", "pairId": "B12", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] },
+          { "id": "B13a","part": "B", "qNo": "13. (a)","marks": 16, "unit": 2, "unitHalf": "FULL",  "co": "CO2", "pairId": "B13", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] },
+          { "id": "B13b","part": "B", "qNo": "13. (b)","marks": 16, "unit": 2, "unitHalf": "FULL",  "co": "CO2", "pairId": "B13", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] },
+          { "id": "B14a","part": "B", "qNo": "14. (a)","marks": 16, "unit": 2, "unitHalf": "FULL",  "co": "CO2", "pairId": "B14", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] },
+          { "id": "B14b","part": "B", "qNo": "14. (b)","marks": 16, "unit": 2, "unitHalf": "FULL",  "co": "CO2", "pairId": "B14", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] },
+          { "id": "B15a","part": "B", "qNo": "15. (a)","marks": 16, "unit": 3, "unitHalf": "FIRST", "co": "CO3", "pairId": "B15", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] },
+          { "id": "B15b","part": "B", "qNo": "15. (b)","marks": 16, "unit": 3, "unitHalf": "FIRST", "co": "CO3", "pairId": "B15", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] }
+        ]
+      },
+      "2": {
+        "examType": "CAT-1",
+        "pattern": 2,
+        "totalMarks": 100,
+        "unitScope": "Units I-III",
+        "slots": [
+          { "id": "A1",  "part": "A", "qNo": "1",      "marks": 2,  "unit": 1, "unitHalf": "FULL",  "co": "CO1", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A2",  "part": "A", "qNo": "2",      "marks": 2,  "unit": 1, "unitHalf": "FULL",  "co": "CO1", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A3",  "part": "A", "qNo": "3",      "marks": 2,  "unit": 1, "unitHalf": "FULL",  "co": "CO1", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A4",  "part": "A", "qNo": "4",      "marks": 2,  "unit": 1, "unitHalf": "FULL",  "co": "CO1", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A5",  "part": "A", "qNo": "5",      "marks": 2,  "unit": 2, "unitHalf": "FULL",  "co": "CO2", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A6",  "part": "A", "qNo": "6",      "marks": 2,  "unit": 2, "unitHalf": "FULL",  "co": "CO2", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A7",  "part": "A", "qNo": "7",      "marks": 2,  "unit": 2, "unitHalf": "FULL",  "co": "CO2", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A8",  "part": "A", "qNo": "8",      "marks": 2,  "unit": 2, "unitHalf": "FULL",  "co": "CO2", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A9",  "part": "A", "qNo": "9",      "marks": 2,  "unit": 3, "unitHalf": "FIRST", "co": "CO3", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A10", "part": "A", "qNo": "10",     "marks": 2,  "unit": 3, "unitHalf": "FIRST", "co": "CO3", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "B11a","part": "B", "qNo": "11. (a)","marks": 13, "unit": 1, "unitHalf": "FULL",  "co": "CO1", "pairId": "B11", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "B11b","part": "B", "qNo": "11. (b)","marks": 13, "unit": 1, "unitHalf": "FULL",  "co": "CO1", "pairId": "B11", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "B12a","part": "B", "qNo": "12. (a)","marks": 13, "unit": 1, "unitHalf": "FULL",  "co": "CO1", "pairId": "B12", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "B12b","part": "B", "qNo": "12. (b)","marks": 13, "unit": 1, "unitHalf": "FULL",  "co": "CO1", "pairId": "B12", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "B13a","part": "B", "qNo": "13. (a)","marks": 13, "unit": 2, "unitHalf": "FULL",  "co": "CO2", "pairId": "B13", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "B13b","part": "B", "qNo": "13. (b)","marks": 13, "unit": 2, "unitHalf": "FULL",  "co": "CO2", "pairId": "B13", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "B14a","part": "B", "qNo": "14. (a)","marks": 13, "unit": 2, "unitHalf": "FULL",  "co": "CO2", "pairId": "B14", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "B14b","part": "B", "qNo": "14. (b)","marks": 13, "unit": 2, "unitHalf": "FULL",  "co": "CO2", "pairId": "B14", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "B15a","part": "B", "qNo": "15. (a)","marks": 13, "unit": 3, "unitHalf": "FIRST", "co": "CO3", "pairId": "B15", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "B15b","part": "B", "qNo": "15. (b)","marks": 13, "unit": 3, "unitHalf": "FIRST", "co": "CO3", "pairId": "B15", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "C16a","part": "C", "qNo": "16. (a)","marks": 15, "unit": 1, "unitPool": [1, 2, 3], "unitHalf": "FULL", "co": "CO1", "coPool": ["CO1", "CO2", "CO3"], "pairId": "C16", "choice": "a", "allowedKLevels": ["K4", "K5", "K6"], "subMarksOptions": [[15], [8, 7]] },
+          { "id": "C16b","part": "C", "qNo": "16. (b)","marks": 15, "unit": 1, "unitPool": [1, 2, 3], "unitHalf": "FULL", "co": "CO1", "coPool": ["CO1", "CO2", "CO3"], "pairId": "C16", "choice": "b", "allowedKLevels": ["K4", "K5", "K6"], "subMarksOptions": [[15], [8, 7]] }
+        ]
+      }
+    },
+    "CAT-2": {
+      "1": {
+        "examType": "CAT-2",
+        "pattern": 1,
+        "totalMarks": 100,
+        "unitScope": "Unit III (Second Half), IV, V",
+        "slots": [
+          { "id": "A1",  "part": "A", "qNo": "1",      "marks": 2,  "unit": 3, "unitHalf": "SECOND", "co": "CO3", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A2",  "part": "A", "qNo": "2",      "marks": 2,  "unit": 3, "unitHalf": "SECOND", "co": "CO3", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A3",  "part": "A", "qNo": "3",      "marks": 2,  "unit": 4, "unitHalf": "FULL",   "co": "CO4", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A4",  "part": "A", "qNo": "4",      "marks": 2,  "unit": 4, "unitHalf": "FULL",   "co": "CO4", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A5",  "part": "A", "qNo": "5",      "marks": 2,  "unit": 4, "unitHalf": "FULL",   "co": "CO4", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A6",  "part": "A", "qNo": "6",      "marks": 2,  "unit": 4, "unitHalf": "FULL",   "co": "CO4", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A7",  "part": "A", "qNo": "7",      "marks": 2,  "unit": 5, "unitHalf": "FULL",   "co": "CO5", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A8",  "part": "A", "qNo": "8",      "marks": 2,  "unit": 5, "unitHalf": "FULL",   "co": "CO5", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A9",  "part": "A", "qNo": "9",      "marks": 2,  "unit": 5, "unitHalf": "FULL",   "co": "CO5", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A10", "part": "A", "qNo": "10",     "marks": 2,  "unit": 5, "unitHalf": "FULL",   "co": "CO5", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "B11a","part": "B", "qNo": "11. (a)","marks": 16, "unit": 3, "unitHalf": "SECOND", "co": "CO3", "pairId": "B11", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] },
+          { "id": "B11b","part": "B", "qNo": "11. (b)","marks": 16, "unit": 3, "unitHalf": "SECOND", "co": "CO3", "pairId": "B11", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] },
+          { "id": "B12a","part": "B", "qNo": "12. (a)","marks": 16, "unit": 4, "unitHalf": "FULL",   "co": "CO4", "pairId": "B12", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] },
+          { "id": "B12b","part": "B", "qNo": "12. (b)","marks": 16, "unit": 4, "unitHalf": "FULL",   "co": "CO4", "pairId": "B12", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] },
+          { "id": "B13a","part": "B", "qNo": "13. (a)","marks": 16, "unit": 4, "unitHalf": "FULL",   "co": "CO4", "pairId": "B13", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] },
+          { "id": "B13b","part": "B", "qNo": "13. (b)","marks": 16, "unit": 4, "unitHalf": "FULL",   "co": "CO4", "pairId": "B13", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] },
+          { "id": "B14a","part": "B", "qNo": "14. (a)","marks": 16, "unit": 5, "unitHalf": "FULL",   "co": "CO5", "pairId": "B14", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] },
+          { "id": "B14b","part": "B", "qNo": "14. (b)","marks": 16, "unit": 5, "unitHalf": "FULL",   "co": "CO5", "pairId": "B14", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] },
+          { "id": "B15a","part": "B", "qNo": "15. (a)","marks": 16, "unit": 5, "unitHalf": "FULL",   "co": "CO5", "pairId": "B15", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] },
+          { "id": "B15b","part": "B", "qNo": "15. (b)","marks": 16, "unit": 5, "unitHalf": "FULL",   "co": "CO5", "pairId": "B15", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] }
+        ]
+      },
+      "2": {
+        "examType": "CAT-2",
+        "pattern": 2,
+        "totalMarks": 100,
+        "unitScope": "Unit III (Second Half), IV, V",
+        "slots": [
+          { "id": "A1",  "part": "A", "qNo": "1",      "marks": 2,  "unit": 3, "unitHalf": "SECOND", "co": "CO3", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A2",  "part": "A", "qNo": "2",      "marks": 2,  "unit": 3, "unitHalf": "SECOND", "co": "CO3", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A3",  "part": "A", "qNo": "3",      "marks": 2,  "unit": 4, "unitHalf": "FULL",   "co": "CO4", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A4",  "part": "A", "qNo": "4",      "marks": 2,  "unit": 4, "unitHalf": "FULL",   "co": "CO4", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A5",  "part": "A", "qNo": "5",      "marks": 2,  "unit": 4, "unitHalf": "FULL",   "co": "CO4", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A6",  "part": "A", "qNo": "6",      "marks": 2,  "unit": 4, "unitHalf": "FULL",   "co": "CO4", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A7",  "part": "A", "qNo": "7",      "marks": 2,  "unit": 5, "unitHalf": "FULL",   "co": "CO5", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A8",  "part": "A", "qNo": "8",      "marks": 2,  "unit": 5, "unitHalf": "FULL",   "co": "CO5", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A9",  "part": "A", "qNo": "9",      "marks": 2,  "unit": 5, "unitHalf": "FULL",   "co": "CO5", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A10", "part": "A", "qNo": "10",     "marks": 2,  "unit": 5, "unitHalf": "FULL",   "co": "CO5", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "B11a","part": "B", "qNo": "11. (a)","marks": 13, "unit": 3, "unitHalf": "SECOND", "co": "CO3", "pairId": "B11", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "B11b","part": "B", "qNo": "11. (b)","marks": 13, "unit": 3, "unitHalf": "SECOND", "co": "CO3", "pairId": "B11", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "B12a","part": "B", "qNo": "12. (a)","marks": 13, "unit": 4, "unitHalf": "FULL",   "co": "CO4", "pairId": "B12", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "B12b","part": "B", "qNo": "12. (b)","marks": 13, "unit": 4, "unitHalf": "FULL",   "co": "CO4", "pairId": "B12", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "B13a","part": "B", "qNo": "13. (a)","marks": 13, "unit": 4, "unitHalf": "FULL",   "co": "CO4", "pairId": "B13", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "B13b","part": "B", "qNo": "13. (b)","marks": 13, "unit": 4, "unitHalf": "FULL",   "co": "CO4", "pairId": "B13", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "B14a","part": "B", "qNo": "14. (a)","marks": 13, "unit": 5, "unitHalf": "FULL",   "co": "CO5", "pairId": "B14", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "B14b","part": "B", "qNo": "14. (b)","marks": 13, "unit": 5, "unitHalf": "FULL",   "co": "CO5", "pairId": "B14", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "B15a","part": "B", "qNo": "15. (a)","marks": 13, "unit": 5, "unitHalf": "FULL",   "co": "CO5", "pairId": "B15", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "B15b","part": "B", "qNo": "15. (b)","marks": 13, "unit": 5, "unitHalf": "FULL",   "co": "CO5", "pairId": "B15", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "C16a","part": "C", "qNo": "16. (a)","marks": 15, "unit": 3, "unitPool": [3, 4, 5], "unitHalf": "SECOND", "co": "CO3", "coPool": ["CO3", "CO4", "CO5"], "pairId": "C16", "choice": "a", "allowedKLevels": ["K4", "K5", "K6"], "subMarksOptions": [[15], [8, 7]] },
+          { "id": "C16b","part": "C", "qNo": "16. (b)","marks": 15, "unit": 3, "unitPool": [3, 4, 5], "unitHalf": "SECOND", "co": "CO3", "coPool": ["CO3", "CO4", "CO5"], "pairId": "C16", "choice": "b", "allowedKLevels": ["K4", "K5", "K6"], "subMarksOptions": [[15], [8, 7]] }
+        ]
+      }
+    },
+    "END_SEM": {
+      "1": {
+        "examType": "END_SEM",
+        "pattern": 1,
+        "totalMarks": 100,
+        "unitScope": "Units I-V",
+        "slots": [
+          { "id": "A1",  "part": "A", "qNo": "1",      "marks": 2,  "unit": 1, "unitHalf": "FULL", "co": "CO1", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A2",  "part": "A", "qNo": "2",      "marks": 2,  "unit": 1, "unitHalf": "FULL", "co": "CO1", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A3",  "part": "A", "qNo": "3",      "marks": 2,  "unit": 2, "unitHalf": "FULL", "co": "CO2", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A4",  "part": "A", "qNo": "4",      "marks": 2,  "unit": 2, "unitHalf": "FULL", "co": "CO2", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A5",  "part": "A", "qNo": "5",      "marks": 2,  "unit": 3, "unitHalf": "FULL", "co": "CO3", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A6",  "part": "A", "qNo": "6",      "marks": 2,  "unit": 3, "unitHalf": "FULL", "co": "CO3", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A7",  "part": "A", "qNo": "7",      "marks": 2,  "unit": 4, "unitHalf": "FULL", "co": "CO4", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A8",  "part": "A", "qNo": "8",      "marks": 2,  "unit": 4, "unitHalf": "FULL", "co": "CO4", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A9",  "part": "A", "qNo": "9",      "marks": 2,  "unit": 5, "unitHalf": "FULL", "co": "CO5", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A10", "part": "A", "qNo": "10",     "marks": 2,  "unit": 5, "unitHalf": "FULL", "co": "CO5", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "B11a","part": "B", "qNo": "11. (a)","marks": 16, "unit": 1, "unitHalf": "FULL", "co": "CO1", "pairId": "B11", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] },
+          { "id": "B11b","part": "B", "qNo": "11. (b)","marks": 16, "unit": 1, "unitHalf": "FULL", "co": "CO1", "pairId": "B11", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] },
+          { "id": "B12a","part": "B", "qNo": "12. (a)","marks": 16, "unit": 2, "unitHalf": "FULL", "co": "CO2", "pairId": "B12", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] },
+          { "id": "B12b","part": "B", "qNo": "12. (b)","marks": 16, "unit": 2, "unitHalf": "FULL", "co": "CO2", "pairId": "B12", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] },
+          { "id": "B13a","part": "B", "qNo": "13. (a)","marks": 16, "unit": 3, "unitHalf": "FULL", "co": "CO3", "pairId": "B13", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] },
+          { "id": "B13b","part": "B", "qNo": "13. (b)","marks": 16, "unit": 3, "unitHalf": "FULL", "co": "CO3", "pairId": "B13", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] },
+          { "id": "B14a","part": "B", "qNo": "14. (a)","marks": 16, "unit": 4, "unitHalf": "FULL", "co": "CO4", "pairId": "B14", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] },
+          { "id": "B14b","part": "B", "qNo": "14. (b)","marks": 16, "unit": 4, "unitHalf": "FULL", "co": "CO4", "pairId": "B14", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] },
+          { "id": "B15a","part": "B", "qNo": "15. (a)","marks": 16, "unit": 5, "unitHalf": "FULL", "co": "CO5", "pairId": "B15", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] },
+          { "id": "B15b","part": "B", "qNo": "15. (b)","marks": 16, "unit": 5, "unitHalf": "FULL", "co": "CO5", "pairId": "B15", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[16], [8, 8], [10, 6]] }
+        ]
+      },
+      "2": {
+        "examType": "END_SEM",
+        "pattern": 2,
+        "totalMarks": 100,
+        "unitScope": "Units I-V",
+        "slots": [
+          { "id": "A1",  "part": "A", "qNo": "1",      "marks": 2,  "unit": 1, "unitHalf": "FULL", "co": "CO1", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A2",  "part": "A", "qNo": "2",      "marks": 2,  "unit": 1, "unitHalf": "FULL", "co": "CO1", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A3",  "part": "A", "qNo": "3",      "marks": 2,  "unit": 2, "unitHalf": "FULL", "co": "CO2", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A4",  "part": "A", "qNo": "4",      "marks": 2,  "unit": 2, "unitHalf": "FULL", "co": "CO2", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A5",  "part": "A", "qNo": "5",      "marks": 2,  "unit": 3, "unitHalf": "FULL", "co": "CO3", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A6",  "part": "A", "qNo": "6",      "marks": 2,  "unit": 3, "unitHalf": "FULL", "co": "CO3", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A7",  "part": "A", "qNo": "7",      "marks": 2,  "unit": 4, "unitHalf": "FULL", "co": "CO4", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A8",  "part": "A", "qNo": "8",      "marks": 2,  "unit": 4, "unitHalf": "FULL", "co": "CO4", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A9",  "part": "A", "qNo": "9",      "marks": 2,  "unit": 5, "unitHalf": "FULL", "co": "CO5", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "A10", "part": "A", "qNo": "10",     "marks": 2,  "unit": 5, "unitHalf": "FULL", "co": "CO5", "pairId": null,  "choice": null, "allowedKLevels": ["K1", "K2"], "subMarksOptions": [[2]] },
+          { "id": "B11a","part": "B", "qNo": "11. (a)","marks": 13, "unit": 1, "unitHalf": "FULL", "co": "CO1", "pairId": "B11", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "B11b","part": "B", "qNo": "11. (b)","marks": 13, "unit": 1, "unitHalf": "FULL", "co": "CO1", "pairId": "B11", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "B12a","part": "B", "qNo": "12. (a)","marks": 13, "unit": 2, "unitHalf": "FULL", "co": "CO2", "pairId": "B12", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "B12b","part": "B", "qNo": "12. (b)","marks": 13, "unit": 2, "unitHalf": "FULL", "co": "CO2", "pairId": "B12", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "B13a","part": "B", "qNo": "13. (a)","marks": 13, "unit": 3, "unitHalf": "FULL", "co": "CO3", "pairId": "B13", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "B13b","part": "B", "qNo": "13. (b)","marks": 13, "unit": 3, "unitHalf": "FULL", "co": "CO3", "pairId": "B13", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "B14a","part": "B", "qNo": "14. (a)","marks": 13, "unit": 4, "unitHalf": "FULL", "co": "CO4", "pairId": "B14", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "B14b","part": "B", "qNo": "14. (b)","marks": 13, "unit": 4, "unitHalf": "FULL", "co": "CO4", "pairId": "B14", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "B15a","part": "B", "qNo": "15. (a)","marks": 13, "unit": 5, "unitHalf": "FULL", "co": "CO5", "pairId": "B15", "choice": "a",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "B15b","part": "B", "qNo": "15. (b)","marks": 13, "unit": 5, "unitHalf": "FULL", "co": "CO5", "pairId": "B15", "choice": "b",  "allowedKLevels": ["K2", "K3", "K4", "K5"], "subMarksOptions": [[13], [7, 6], [8, 5]] },
+          { "id": "C16a","part": "C", "qNo": "16. (a)","marks": 15, "unit": 1, "unitPool": [1, 2, 3, 4, 5], "unitHalf": "FULL", "co": "CO1-CO5", "coPool": ["CO1", "CO2", "CO3", "CO4", "CO5"], "pairId": "C16", "choice": "a", "allowedKLevels": ["K4", "K5", "K6"], "subMarksOptions": [[15], [8, 7]] },
+          { "id": "C16b","part": "C", "qNo": "16. (b)","marks": 15, "unit": 1, "unitPool": [1, 2, 3, 4, 5], "unitHalf": "FULL", "co": "CO1-CO5", "coPool": ["CO1", "CO2", "CO3", "CO4", "CO5"], "pairId": "C16", "choice": "b", "allowedKLevels": ["K4", "K5", "K6"], "subMarksOptions": [[15], [8, 7]] }
+        ]
+      }
+    }
+  }
+}

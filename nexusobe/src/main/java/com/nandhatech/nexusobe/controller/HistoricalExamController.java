@@ -41,12 +41,14 @@ public class HistoricalExamController {
             @RequestParam("courseId") String courseId,
             @RequestParam(value = "examYear", required = false) Integer examYear,
             @RequestParam(value = "examMonth", required = false) String examMonth,
-            @RequestParam(value = "qpCode", required = false) String qpCode) {
+            @RequestParam(value = "qpCode", required = false) String qpCode,
+            @RequestParam(value = "paperCode", required = false) String paperCode) {
 
         try {
+            String effectiveCode = (paperCode != null && !paperCode.isBlank()) ? paperCode : qpCode;
             logger.info("Received historical exam upload for course: {}, file: {}", courseId, file.getOriginalFilename());
             HistoricalExam saved = historicalExamService.processAndSaveHistoricalExam(
-                    file, courseId, examYear, examMonth, qpCode
+                    file, courseId, examYear, examMonth, effectiveCode
             );
             return ResponseEntity.ok(saved);
         } catch (IllegalArgumentException e) {

@@ -1,0 +1,668 @@
+/* ============================================================================
+   NEXUS OBE — SINGLE SOURCE OF TRUTH FOR EXAM PAPER LAYOUT & PAGINATION
+   Used by:
+   1. TipTap Step 3 Editor (Live paginated A4 sheets)
+   2. Step 3 PDF Preview (Read-only cloned A4 page cards)
+   3. examPdf.js Export / Print (One PDF page per A4 page card)
+
+   Rules:
+   - Strictly black (#000000) on white (#FFFFFF).
+   - Never inherits app theme variables or app sans/UI fonts.
+   - A4 210mm x 297mm, 18mm margins, Times New Roman 12pt, line-height 1.35.
+   ============================================================================ */
+
+@page {
+  size: A4;
+  margin: 0;
+}
+
+.nx-paper-workspace-desk {
+  background: #D8DEE9;
+}
+
+.nx-paper-pages-stage {
+  position: relative;
+  width: 210mm;
+  margin: 0 auto;
+  color: #000000;
+  font-family: 'Times New Roman', Times, serif;
+  font-size: 12pt;
+  line-height: 1.35;
+}
+
+.nx-paper-pages-stage *,
+.nx-paper-page * {
+  box-sizing: border-box;
+  font-family: 'Times New Roman', Times, serif;
+}
+
+/* White A4 background cards stacked behind the live TipTap editor flow */
+.nx-paper-bg-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 210mm;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.nx-paper-bg-card {
+  position: relative;
+  width: 210mm;
+  height: 297mm;
+  background: #FFFFFF;
+  border: 1px solid #CBD5E1;
+  box-shadow: 0 8px 26px rgba(15, 23, 42, 0.14);
+  margin-bottom: 24px;
+}
+
+.nx-paper-bg-card:last-child {
+  margin-bottom: 0;
+}
+
+/* Foreground editable flow layer inside the 18mm horizontal margin */
+.nx-paper-flow-layer {
+  position: relative;
+  z-index: 1;
+  width: 210mm;
+  padding: 18mm 18mm 18mm 18mm;
+  color: #000000;
+}
+
+/* Standalone read-only / printable A4 Page Card */
+.nx-paper-page {
+  position: relative;
+  width: 210mm;
+  height: 297mm;
+  min-height: 297mm;
+  padding: 18mm;
+  margin: 0 auto 24px auto;
+  background: #FFFFFF;
+  color: #000000;
+  font-family: 'Times New Roman', Times, serif;
+  font-size: 12pt;
+  line-height: 1.35;
+  border: 1px solid #CBD5E1;
+  box-shadow: 0 8px 26px rgba(15, 23, 42, 0.14);
+  overflow: hidden;
+  text-align: left;
+}
+
+.nx-paper-page:last-child {
+  margin-bottom: 0;
+}
+
+.nx-paper-page-inner {
+  width: 100%;
+  color: #000000;
+}
+
+/* Page Footer pinned cleanly inside the 18mm bottom margin */
+.nx-page-footer {
+  position: absolute;
+  left: 18mm;
+  right: 18mm;
+  bottom: 7mm;
+  height: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'Times New Roman', Times, serif;
+  font-size: 10pt;
+  line-height: 1.2;
+  color: #000000;
+  pointer-events: none;
+}
+
+.nx-page-footer-num {
+  text-align: center;
+}
+
+.nx-page-footer-code {
+  position: absolute;
+  right: 0;
+  top: 0;
+  font-weight: bold;
+  letter-spacing: 0.02em;
+}
+
+/* Gap label printed between white cards (Preview + Editor) */
+.nx-page-gap-pill {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  top: 100%;
+  margin-top: 3px;
+  background: #CBD5E1;
+  color: #1E293B;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 2px 10px;
+  border-radius: 9999px;
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* ── Real Anna University Question Paper Header ── */
+.nx-paper-header {
+  width: 100%;
+  color: #000000;
+  background: #FFFFFF;
+  font-family: 'Times New Roman', Times, serif;
+  font-size: 11.5pt;
+  line-height: 1.3;
+  padding-bottom: 6px;
+  margin-bottom: 4px;
+}
+
+.nx-hdr-top-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.nx-hdr-boxes-col {
+  margin-left: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.nx-hdr-box-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5pt;
+  font-weight: bold;
+  white-space: nowrap;
+}
+
+.nx-hdr-box-lbl {
+  white-space: nowrap;
+}
+
+.nx-hdr-boxes {
+  display: inline-flex;
+  gap: 1px;
+  flex-wrap: nowrap;
+}
+
+.nx-char-box {
+  display: inline-block;
+  width: 14px;
+  height: 19px;
+  border: 1px solid #000000;
+  background: #FFFFFF;
+}
+
+.nx-hdr-qp-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2mm 4mm;
+  border: 1px solid #000000;
+  font-weight: bold;
+  font-size: 12pt;
+  line-height: 1.1;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  background: #FFFFFF;
+  color: #000000;
+}
+
+/* 3-column brand grid: Logo | Centered College Block | Matching Right Spacer */
+.nx-hdr-brand-grid {
+  display: grid;
+  grid-template-columns: 30mm 1fr 30mm;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.nx-hdr-logo-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.nx-hdr-logo {
+  height: 26mm;
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.nx-hdr-logo-spacer {
+  height: 26mm;
+  width: 100%;
+}
+
+.nx-hdr-center {
+  text-align: center;
+}
+
+.nx-hdr-inst {
+  font-size: 12.5pt;
+  font-weight: bold;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  margin: 0;
+}
+
+.nx-hdr-aff {
+  font-size: 9.5pt;
+  font-style: italic;
+  margin: 1px 0 3px 0;
+}
+
+.nx-hdr-exam {
+  font-size: 11.5pt;
+  font-weight: bold;
+  margin: 2px 0 0 0;
+}
+
+.nx-hdr-dept {
+  font-size: 11pt;
+  margin: 1px 0 0 0;
+}
+
+.nx-hdr-subj {
+  font-size: 11.5pt;
+  font-weight: bold;
+  margin: 2px 0 0 0;
+}
+
+.nx-hdr-reg {
+  font-size: 10.5pt;
+  margin: 1px 0 0 0;
+}
+
+.nx-hdr-meta-line {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 11pt;
+  margin: 4px 0 2px 0;
+  padding-top: 4px;
+  border-top: 1px solid #000000;
+}
+
+.nx-hdr-meta-left {
+  text-align: left;
+  white-space: nowrap;
+}
+
+.nx-hdr-meta-center {
+  text-align: center;
+  white-space: nowrap;
+}
+
+.nx-hdr-meta-right {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.nx-hdr-ans-all {
+  text-align: center;
+  font-size: 11.5pt;
+  font-weight: bold;
+  margin: 2px 0 2px 0;
+}
+
+/* ── Question Paper Table (Shared by Editor, Preview, and Print/Export) ── */
+.nx-paper-page .ProseMirror,
+.nx-paper-flow-layer .ProseMirror {
+  outline: none;
+  min-height: 120px;
+  font-family: 'Times New Roman', Times, serif;
+  font-size: 12pt;
+  line-height: 1.35;
+  color: #000000;
+  background: transparent;
+}
+
+.nx-paper-pages-stage table:not(.nx-slot-subtable),
+.nx-paper-page table:not(.nx-slot-subtable),
+.nx-paper-flow-layer .ProseMirror table:not(.nx-slot-subtable) {
+  width: 100% !important;
+  border-collapse: collapse !important;
+  table-layout: fixed !important;
+  margin: 0 !important;
+  font-family: 'Times New Roman', Times, serif !important;
+  font-size: 12pt !important;
+  line-height: 1.35 !important;
+  color: #000000 !important;
+  overflow: visible !important;
+}
+
+/* Fixed column widths: Q.No 9%, Question 64%, CO 9%, K 9%, Marks 9% */
+.nx-paper-pages-stage table:not(.nx-slot-subtable) col:nth-child(1),
+.nx-paper-pages-stage table:not(.nx-slot-subtable) th:nth-child(1),
+.nx-paper-pages-stage table:not(.nx-slot-subtable) tr:not(.nx-pm-page-spacer) > td:nth-child(1):not([colspan]),
+.nx-paper-page table:not(.nx-slot-subtable) col:nth-child(1),
+.nx-paper-page table:not(.nx-slot-subtable) th:nth-child(1),
+.nx-paper-page table:not(.nx-slot-subtable) tr > td:nth-child(1):not([colspan]) {
+  width: 9% !important;
+  text-align: center !important;
+}
+
+.nx-paper-pages-stage table:not(.nx-slot-subtable) col:nth-child(2),
+.nx-paper-pages-stage table:not(.nx-slot-subtable) th:nth-child(2),
+.nx-paper-pages-stage table:not(.nx-slot-subtable) tr:not(.nx-pm-page-spacer) > td:nth-child(2):not([colspan]),
+.nx-paper-page table:not(.nx-slot-subtable) col:nth-child(2),
+.nx-paper-page table:not(.nx-slot-subtable) th:nth-child(2),
+.nx-paper-page table:not(.nx-slot-subtable) tr > td:nth-child(2):not([colspan]) {
+  width: 64% !important;
+  text-align: left;
+}
+
+.nx-paper-pages-stage table:not(.nx-slot-subtable) col:nth-child(3),
+.nx-paper-pages-stage table:not(.nx-slot-subtable) th:nth-child(3),
+.nx-paper-pages-stage table:not(.nx-slot-subtable) tr:not(.nx-pm-page-spacer) > td:nth-child(3):not([colspan]),
+.nx-paper-page table:not(.nx-slot-subtable) col:nth-child(3),
+.nx-paper-page table:not(.nx-slot-subtable) th:nth-child(3),
+.nx-paper-page table:not(.nx-slot-subtable) tr > td:nth-child(3):not([colspan]) {
+  width: 9% !important;
+  text-align: center !important;
+}
+
+.nx-paper-pages-stage table:not(.nx-slot-subtable) col:nth-child(4),
+.nx-paper-pages-stage table:not(.nx-slot-subtable) th:nth-child(4),
+.nx-paper-pages-stage table:not(.nx-slot-subtable) tr:not(.nx-pm-page-spacer) > td:nth-child(4):not([colspan]),
+.nx-paper-page table:not(.nx-slot-subtable) col:nth-child(4),
+.nx-paper-page table:not(.nx-slot-subtable) th:nth-child(4),
+.nx-paper-page table:not(.nx-slot-subtable) tr > td:nth-child(4):not([colspan]) {
+  width: 9% !important;
+  text-align: center !important;
+}
+
+.nx-paper-pages-stage table:not(.nx-slot-subtable) col:nth-child(5),
+.nx-paper-pages-stage table:not(.nx-slot-subtable) th:nth-child(5),
+.nx-paper-pages-stage table:not(.nx-slot-subtable) tr:not(.nx-pm-page-spacer) > td:nth-child(5):not([colspan]),
+.nx-paper-page table:not(.nx-slot-subtable) col:nth-child(5),
+.nx-paper-page table:not(.nx-slot-subtable) th:nth-child(5),
+.nx-paper-page table:not(.nx-slot-subtable) tr > td:nth-child(5):not([colspan]) {
+  width: 9% !important;
+  text-align: center !important;
+}
+
+.nx-paper-pages-stage table:not(.nx-slot-subtable) th,
+.nx-paper-pages-stage table:not(.nx-slot-subtable) td,
+.nx-paper-page table:not(.nx-slot-subtable) th,
+.nx-paper-page table:not(.nx-slot-subtable) td {
+  border: 1px solid #000000;
+  padding: 5px 6px;
+  vertical-align: top;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+  color: #000000;
+  background: transparent;
+  position: relative;
+}
+
+.nx-paper-pages-stage table:not(.nx-slot-subtable) th,
+.nx-paper-page table:not(.nx-slot-subtable) th {
+  font-weight: bold;
+  vertical-align: middle;
+  background: #F3F4F6;
+}
+
+.nx-paper-pages-stage table:not(.nx-slot-subtable) th:nth-child(2),
+.nx-paper-page table:not(.nx-slot-subtable) th:nth-child(2) {
+  text-align: left !important;
+}
+
+.nx-paper-pages-stage table:not(.nx-slot-subtable) td[colspan="5"],
+.nx-paper-page table:not(.nx-slot-subtable) td[colspan="5"] {
+  width: 100% !important;
+  text-align: center !important;
+  font-weight: bold;
+  padding: 5px 6px;
+}
+
+.nx-paper-pages-stage table:not(.nx-slot-subtable) td[rowspan],
+.nx-paper-page table:not(.nx-slot-subtable) td[rowspan] {
+  vertical-align: middle !important;
+  text-align: center !important;
+}
+
+/* "Or" centered across Q.No + Question columns, normal weight, 1px line above and below */
+.nx-paper-pages-stage tr[data-slot$="-or"] td,
+.nx-paper-pages-stage tr[data-slot-role="or"] td,
+.nx-paper-page tr[data-slot$="-or"] td,
+.nx-paper-page tr[data-slot-role="or"] td,
+.nx-paper-pages-stage td.nx-or-cell,
+.nx-paper-page td.nx-or-cell {
+  border-top: 1px solid #000000 !important;
+  border-bottom: 1px solid #000000 !important;
+  padding-top: 3px !important;
+  padding-bottom: 3px !important;
+  font-weight: normal !important;
+  text-align: center !important;
+  background: transparent !important;
+  user-select: none;
+}
+
+/* Paragraphs & sub-part rows inside question cells — inherit column alignment (left for col 2, center for PART/Or/Q.No/CO/K/Marks) */
+.nx-paper-pages-stage td p,
+.nx-paper-page td p,
+.nx-paper-pages-stage th p,
+.nx-paper-page th p {
+  margin: 0 0 3px 0;
+  text-align: inherit;
+}
+
+.nx-paper-pages-stage td p:last-child,
+.nx-paper-page td p:last-child {
+  margin-bottom: 0;
+}
+
+.nx-subpart-row,
+.nx-paper-pages-stage .nx-subpart-row,
+.nx-paper-page .nx-subpart-row,
+.nx-paper-pages-stage [data-subpart="true"],
+.nx-paper-page [data-subpart="true"] {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 3px 0;
+  text-align: left;
+  width: 100%;
+}
+
+.nx-paper-pages-stage .nx-subpart-row:last-child,
+.nx-paper-page .nx-subpart-row:last-child,
+.nx-paper-pages-stage [data-subpart="true"]:last-child,
+.nx-paper-page [data-subpart="true"]:last-child {
+  margin-bottom: 0;
+}
+
+.nx-paper-pages-stage span[data-subpart-label="true"],
+.nx-paper-page span[data-subpart-label="true"],
+.nx-subpart-label {
+  min-width: 24px;
+  flex-shrink: 0;
+  text-align: left !important;
+  user-select: none;
+}
+
+.nx-paper-pages-stage span[data-subpart-text="true"],
+.nx-paper-page span[data-subpart-text="true"],
+.nx-subpart-text {
+  flex: 1;
+  min-width: 0;
+  text-align: inherit;
+}
+
+.nx-paper-pages-stage span[data-subpart-marks="true"],
+.nx-paper-page span[data-subpart-marks="true"],
+.nx-subpart-marks {
+  margin-left: auto;
+  padding-left: 12px;
+  font-weight: bold;
+  white-space: nowrap;
+  text-align: right !important;
+  user-select: none;
+}
+
+/* Never render header or table text as a blue underlined link */
+.nx-paper-pages-stage th a,
+.nx-paper-page th a,
+.nx-paper-pages-stage td a,
+.nx-paper-page td a {
+  color: #000000 !important;
+  text-decoration: none !important;
+}
+
+/* Nested question data tables */
+.nx-paper-pages-stage table.nx-slot-subtable,
+.nx-paper-page table.nx-slot-subtable,
+.nx-paper-pages-stage td table,
+.nx-paper-page td table {
+  width: 96% !important;
+  margin: 6px 0 !important;
+  table-layout: auto !important;
+  border-collapse: collapse !important;
+  font-size: 11pt !important;
+  line-height: 1.25 !important;
+}
+
+.nx-paper-pages-stage td table th,
+.nx-paper-pages-stage td table td,
+.nx-paper-page td table th,
+.nx-paper-page td table td {
+  width: auto !important;
+  border: 1px solid #000000 !important;
+  padding: 3px 5px !important;
+  text-align: center !important;
+  background: #FFFFFF !important;
+}
+
+.nx-paper-pages-stage td table th,
+.nx-paper-page td table th {
+  font-weight: bold !important;
+  background: #F3F4F6 !important;
+}
+
+/* ProseMirror Decoration widget spacer between pages in Editor */
+.nx-paper-pages-stage tr.nx-pm-page-spacer > td {
+  border-top: 1px solid #000000 !important;
+  border-bottom: 1px solid #000000 !important;
+  border-left: none !important;
+  border-right: none !important;
+  padding: 0 !important;
+  background: transparent !important;
+}
+
+.nx-pm-spacer-inner {
+  position: relative;
+  width: 100%;
+  pointer-events: none;
+  user-select: none;
+}
+
+.nx-pm-spacer-gap {
+  position: absolute;
+  left: -18mm;
+  right: -18mm;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.nx-pm-spacer-gap-badge {
+  background: #CBD5E1;
+  color: #1E293B;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 2px 10px;
+  border-radius: 9999px;
+}
+
+/* Editor-only interaction helpers */
+.nx-paper-pages-stage tr[data-slot] {
+  cursor: pointer;
+}
+
+.nx-paper-pages-stage tr[data-slot$="-or"] {
+  cursor: default;
+}
+
+.nx-paper-pages-stage .ProseMirror .selectedCell::after {
+  z-index: 2;
+  position: absolute;
+  content: "";
+  inset: 0;
+  background: rgba(29, 78, 216, 0.14);
+  pointer-events: none;
+}
+
+.nx-paper-pages-stage .ProseMirror .column-resize-handle {
+  position: absolute;
+  right: -2px;
+  top: 0;
+  bottom: -2px;
+  width: 5px;
+  background-color: rgba(29, 78, 216, 0.5);
+  cursor: col-resize;
+  pointer-events: auto;
+  z-index: 20;
+}
+
+/* Whole-group selection outline overlay (wraps (a) + Or + (b) cleanly) */
+.nx-slot-group-outline {
+  position: absolute;
+  pointer-events: none;
+  z-index: 12;
+  border: 2px solid #1D4ED8;
+  background: rgba(29, 78, 216, 0.04);
+  box-shadow: 0 0 0 2px rgba(29, 78, 216, 0.14);
+  border-radius: 2px;
+}
+
+.nx-paper-pages-stage .katex,
+.nx-paper-page .katex {
+  color: #000000 !important;
+  font-size: 1em;
+}
+
+@media print {
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #FFFFFF !important;
+  }
+
+  .nx-paper-page {
+    width: 210mm !important;
+    height: 297mm !important;
+    min-height: 297mm !important;
+    margin: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    break-after: page;
+    page-break-after: always;
+  }
+
+  .nx-paper-page:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+
+  .nx-page-gap-pill {
+    display: none !important;
+  }
+}

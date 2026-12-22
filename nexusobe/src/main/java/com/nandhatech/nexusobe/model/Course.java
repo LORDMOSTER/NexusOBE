@@ -19,6 +19,9 @@ public class Course {
     @JoinColumn(name = "college_code", nullable = false)
     private College college;
 
+    @Column(name = "part_a_max_bloom_level", length = 8)
+    private String partAMaxBloomLevel = "K2";
+
     @OneToMany(mappedBy = "course", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
     @JsonIgnoreProperties("course")
     private List<SyllabusUnit> syllabusUnits;
@@ -42,4 +45,7 @@ public class Course {
 
     public List<SyllabusUnit> getSyllabusUnits() { return syllabusUnits; }
     public void setSyllabusUnits(List<SyllabusUnit> syllabusUnits) { this.syllabusUnits = syllabusUnits; }
+
+    public String getPartAMaxBloomLevel() { return partAMaxBloomLevel != null ? partAMaxBloomLevel : "K2"; }
+    public void setPartAMaxBloomLevel(String partAMaxBloomLevel) { this.partAMaxBloomLevel = partAMaxBloomLevel; }
 }
