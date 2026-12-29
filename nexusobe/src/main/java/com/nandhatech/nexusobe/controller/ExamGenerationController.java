@@ -236,16 +236,21 @@ public class ExamGenerationController {
                 plan, part, archive, request.model, null);
 
         String renderedHtml = templateBuilder.renderPartHtmlFromSlots(plan, slotResults, part);
+        Long finalVersion = null;
         if (resolvedExamId != null) {
             savePartialReport(resolvedExamId, plan, slotResults);
+            finalVersion = examRepository.findById(resolvedExamId).map(Exam::getVersion).orElse(null);
         }
         ResponseEntity.BodyBuilder builder = ResponseEntity.ok()
-                .header("Access-Control-Expose-Headers", "X-Exam-Id, X-Paper-Code");
+                .header("Access-Control-Expose-Headers", "X-Exam-Id, X-Paper-Code, X-Exam-Version");
         if (resolvedExamId != null) {
             builder.header("X-Exam-Id", String.valueOf(resolvedExamId));
         }
         if (resolvedPaperCode != null && !resolvedPaperCode.isBlank()) {
             builder.header("X-Paper-Code", resolvedPaperCode);
+        }
+        if (finalVersion != null) {
+            builder.header("X-Exam-Version", String.valueOf(finalVersion));
         }
         return builder.body(renderedHtml);
     }

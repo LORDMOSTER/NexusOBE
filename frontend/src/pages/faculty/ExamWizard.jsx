@@ -66,6 +66,10 @@ const STYLES = `
   0%, 100% { transform: translateY(0) scale(1); }
   50% { transform: translateY(-6px) scale(1.02); }
 }
+@keyframes nxPhraseFade {
+  0%   { opacity: 0; transform: translateY(4px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
 `;
 
 /* ── Field component ── */
@@ -98,64 +102,130 @@ const selectStyle = {
   paddingRight: '36px',
 };
 
-/* ── AI Orb loading animation ── */
-const AuroraOrb = ({ part, progressText }) => (
-  <div style={{
-    position: 'absolute', inset: 0, zIndex: 25,
-    background: 'rgba(248,243,241,0.90)',
-    backdropFilter: 'blur(8px)',
-    display: 'flex', flexDirection: 'column',
-    alignItems: 'center', justifyContent: 'center',
-    borderRadius: '14px', gap: '24px',
-  }}>
-    <div style={{ position: 'relative', width: 120, height: 120, animation: 'float-pulse 2.5s ease-in-out infinite' }}>
-      <div style={{
-        position: 'absolute', inset: -20, borderRadius: '50%',
-        border: '1px solid rgba(29,78,216,0.25)',
-        animation: 'aurora-ring-2 4s linear infinite',
-      }}/>
-      <div style={{
-        position: 'absolute', inset: -10, borderRadius: '50%',
-        border: '1px solid rgba(29,78,216,0.35)',
-        animation: 'aurora-ring-1 3s linear infinite',
-      }}/>
-      <div style={{
-        position: 'absolute', inset: 0, borderRadius: '50%',
-        background: 'conic-gradient(from 0deg, #1D4ED8, #142766, #1D4ED8, #1D4ED8)',
-        animation: 'aurora-orb-rotate 2s linear infinite, aurora-orb-glow 3s ease-in-out infinite',
-        padding: '3px',
-      }}>
+/* ── AI Orb loading animation with mixed rotating status phrases & percentage bar ── */
+const getDynamicPhrases = (part) => ([
+  'Analysing 5-unit syllabus topics…',
+  'Mapping Course Outcomes (CO1–CO5)…',
+  'Balancing Bloom’s Taxonomy levels (K1–K6)…',
+  'Checking past year archive papers…',
+  `Drafting Part ${part} stems & mark splits…`,
+  'Validating question depth & uniqueness…',
+]);
+
+const AuroraOrb = ({ part, percent = 0 }) => {
+  const phrases = useMemo(() => getDynamicPhrases(part || 'A'), [part]);
+  const [phraseIdx, setPhraseIdx] = useState(0);
+
+  useEffect(() => {
+    setPhraseIdx(0);
+    const id = setInterval(() => {
+      setPhraseIdx((prev) => (prev + 1) % phrases.length);
+    }, 1900);
+    return () => clearInterval(id);
+  }, [phrases]);
+
+  const pct = Math.max(0, Math.min(100, Math.round(percent || 0)));
+
+  return (
+    <div style={{
+      position: 'absolute', inset: 0, zIndex: 25,
+      background: 'rgba(248,243,241,0.92)',
+      backdropFilter: 'blur(8px)',
+      display: 'flex', flexDirection: 'column',
+      alignItems: 'center', justifyContent: 'center',
+      borderRadius: '14px', gap: '20px', padding: '24px',
+    }}>
+      <div style={{ position: 'relative', width: 120, height: 120, animation: 'float-pulse 2.5s ease-in-out infinite' }}>
         <div style={{
-          width: '100%', height: '100%', borderRadius: '50%',
-          background: '#FFFFFF',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          position: 'absolute', inset: -20, borderRadius: '50%',
+          border: '1px solid rgba(29,78,216,0.25)',
+          animation: 'aurora-ring-2 4s linear infinite',
+        }}/>
+        <div style={{
+          position: 'absolute', inset: -10, borderRadius: '50%',
+          border: '1px solid rgba(29,78,216,0.35)',
+          animation: 'aurora-ring-1 3s linear infinite',
+        }}/>
+        <div style={{
+          position: 'absolute', inset: 0, borderRadius: '50%',
+          background: 'conic-gradient(from 0deg, #1D4ED8, #142766, #1D4ED8, #1D4ED8)',
+          animation: 'aurora-orb-rotate 2s linear infinite, aurora-orb-glow 3s ease-in-out infinite',
+          padding: '3px',
         }}>
-          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="url(#gg)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-            <defs>
-              <linearGradient id="gg" x1="0" y1="0" x2="24" y2="24">
-                <stop offset="0%" stopColor="#1D4ED8"/>
-                <stop offset="100%" stopColor="#142766"/>
-              </linearGradient>
-            </defs>
-            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
-          </svg>
+          <div style={{
+            width: '100%', height: '100%', borderRadius: '50%',
+            background: '#FFFFFF',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+          }}>
+            <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="url(#gg)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <defs>
+                <linearGradient id="gg" x1="0" y1="0" x2="24" y2="24">
+                  <stop offset="0%" stopColor="#1D4ED8"/>
+                  <stop offset="100%" stopColor="#142766"/>
+                </linearGradient>
+              </defs>
+              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+            </svg>
+          </div>
+        </div>
+      </div>
+
+      <div style={{ textAlign: 'center', maxWidth: '380px', width: '100%' }}>
+        <div style={{
+          fontFamily: "'Space Grotesk', sans-serif", fontSize: '18px', fontWeight: 700,
+          color: '#0B1324', marginBottom: '6px',
+        }}>
+          {`AI crafting Part ${part} questions`}
+        </div>
+        <div
+          key={phraseIdx}
+          style={{
+            fontFamily: "'Inter', sans-serif",
+            fontSize: '13px',
+            color: '#526079',
+            minHeight: '20px',
+            animation: 'nxPhraseFade 320ms ease',
+          }}
+        >
+          {phrases[phraseIdx]}
+        </div>
+
+        {/* Live Percentage Progress Bar */}
+        <div style={{ marginTop: '14px', width: '100%' }}>
+          <div style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            fontSize: '12px',
+            fontWeight: 600,
+            color: '#526079',
+            marginBottom: '6px',
+          }}>
+            <span>Generating Part {part}</span>
+            <span style={{ fontFamily: "'JetBrains Mono', monospace", fontWeight: 700, color: '#1D4ED8' }}>
+              {pct}%
+            </span>
+          </div>
+          <div style={{
+            width: '100%',
+            height: '8px',
+            borderRadius: '9999px',
+            background: '#DCE2EC',
+            overflow: 'hidden',
+          }}>
+            <div style={{
+              width: `${pct}%`,
+              height: '100%',
+              borderRadius: '9999px',
+              background: 'linear-gradient(90deg, #1D4ED8 0%, #2563EB 100%)',
+              transition: 'width 320ms ease',
+            }} />
+          </div>
         </div>
       </div>
     </div>
-
-    <div style={{ textAlign: 'center' }}>
-      <div style={{
-        fontFamily: "'Space Grotesk', sans-serif", fontSize: '18px', fontWeight: 700,
-        color: '#0B1324', marginBottom: '8px',
-      }}>
-        {part === 'ALL' ? 'AI crafting & validating full question paper' : `AI crafting Part ${part} questions`}
-      </div>
-      <div style={{ fontFamily: "'Inter', sans-serif", fontSize: '13px', color: '#526079' }}>
-        {progressText || 'Analysing syllabus and generating questions…'}
-      </div>
-    </div>
-  </div>
-);
+  );
+};
 
 /* ── TipTap Toolbar ── */
 const MenuBar = ({ editor }) => {
@@ -332,6 +402,14 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
   const [examStatus, setExamStatus] = useState('DRAFT');
   const [examStage, setExamStage] = useState('CONFIGURE');
   const [examVersion, setExamVersion] = useState(0);
+  const examVersionRef = useRef(0);
+  const syncExamVersion = useCallback((v) => {
+    if (typeof v === 'number' && !Number.isNaN(v)) {
+      examVersionRef.current = v;
+      setExamVersion(v);
+    }
+  }, []);
+  const [partGenPercent, setPartGenPercent] = useState(0);
   const [lastAutosaveAt, setLastAutosaveAt] = useState(null);
   const [autosaveStatus, setAutosaveStatus] = useState('idle'); // idle | saving | saved | conflict | error
   const [versionConflict, setVersionConflict] = useState(false);
@@ -678,6 +756,9 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
             lockedByName: data.lockedByName || 'another user',
           });
         } else if (res.ok) {
+          if (typeof data.version === 'number') {
+            syncExamVersion(data.version);
+          }
           setLockState({
             acquired: true,
             readOnly: false,
@@ -720,7 +801,7 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json', ...authHeaders },
           body: JSON.stringify({
-            version: examVersion,
+            version: examVersionRef.current,
             htmlContent: buildFullPaperHtmlString(),
             title: `${config.examType} - ${config.subject || 'Untitled'}`,
             stage: 'REVIEW',
@@ -744,7 +825,7 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
         }
         if (!res.ok) throw new Error('Autosave failed');
         const saved = await res.json();
-        if (typeof saved.version === 'number') setExamVersion(saved.version);
+        if (typeof saved.version === 'number') syncExamVersion(saved.version);
         setLastAutosaveAt(saved.lastAutosaveAt || new Date().toISOString());
         setHasUnsavedChanges(false);
         setAutosaveStatus('saved');
@@ -806,7 +887,7 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
     setSavedExamId(exam.id);
     setExamStatus(exam.status || 'DRAFT');
     setExamStage(exam.stage || (exam.status === 'COMPLETED' ? 'FINISHED' : 'REVIEW'));
-    setExamVersion(typeof exam.version === 'number' ? exam.version : 0);
+    syncExamVersion(typeof exam.version === 'number' ? exam.version : 0);
     setLastAutosaveAt(exam.lastAutosaveAt || exam.updatedAt || null);
     setVersionConflict(false);
     setAutosaveStatus(exam.lastAutosaveAt ? 'saved' : 'idle');
@@ -1184,6 +1265,19 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
     setServerConfigErrors([]);
     setGeneratingPart(part);
     setJobProgress(null);
+    setPartGenPercent(8);
+
+    // Smooth slot-paced percentage ramp while Ollama crafts this part
+    const expectedSlots = part === 'C' ? 2 : 10;
+    const stepMs = expectedSlots <= 2 ? 450 : 900;
+    const progressTimer = setInterval(() => {
+      setPartGenPercent((prev) => {
+        if (prev >= 93) return prev;
+        const inc = Math.max(2, Math.round((94 - prev) * 0.14));
+        return Math.min(93, prev + inc);
+      });
+    }, stepMs);
+
     try {
       const title = `${config.examType} - ${config.subject || 'Untitled Subject'}`;
       const res = await fetch('http://localhost:8080/api/exam/generate', {
@@ -1216,32 +1310,49 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
       }
       const hdrExamId = res.headers.get('X-Exam-Id');
       const hdrPaperCode = res.headers.get('X-Paper-Code');
+      const hdrExamVer = res.headers.get('X-Exam-Version');
       const effectiveExamId = hdrExamId ? parseInt(hdrExamId, 10) : savedExamId;
       if (effectiveExamId && !savedExamId) setSavedExamId(effectiveExamId);
       if (hdrPaperCode) {
         setConfig((prev) => ({ ...prev, paperCode: hdrPaperCode }));
       }
+      if (hdrExamVer && !Number.isNaN(Number(hdrExamVer))) {
+        syncExamVersion(Number(hdrExamVer));
+      }
       const aiHtml = await res.text();
+      setPartGenPercent(100);
+
       let nA = partAHtml, nB = partBHtml, nC = partCHtml;
       if (part === 'A') { nA = aiHtml; setPartAHtml(aiHtml); }
       if (part === 'B') { nB = aiHtml; setPartBHtml(aiHtml); }
       if (part === 'C') { nC = aiHtml; setPartCHtml(aiHtml); }
       updateEditorContent(nA, nB, nC);
+
       if (effectiveExamId) {
         fetch(`http://localhost:8080/api/exam/${effectiveExamId}/plan`).then((r) => r.ok ? r.json() : null).then((p) => { if (p) setExamPlan(p); }).catch(() => {});
         fetch(`http://localhost:8080/api/exam/${effectiveExamId}/compliance`).then((r) => r.ok ? r.json() : null).then((c) => { if (c) setBackendCompliance(c); }).catch(() => {});
+        fetch(`http://localhost:8080/api/exams/${effectiveExamId}`, { headers: authHeaders })
+          .then((r) => r.ok ? r.json() : null)
+          .then((ex) => { if (ex && typeof ex.version === 'number') syncExamVersion(ex.version); })
+          .catch(() => {});
       }
     } catch (err) {
       console.error(err);
       toast?.(err.message || `Failed to generate Part ${part}.`, 'error');
     } finally {
+      clearInterval(progressTimer);
       setGeneratingPart(null);
     }
   };
 
   // Mark failed slot manually so Step 3 Review unlocks cleanly
   const handleMarkSlotManual = async (slotId) => {
-    if (!activeJobId || !slotId) return;
+    if (!slotId) return;
+    if (!activeJobId) {
+      setManualFallbackSlots((prev) => (prev.includes(slotId) ? prev : [...prev, slotId]));
+      toast?.(`Marked ${slotId} as manual edit.`, 'info');
+      return;
+    }
     try {
       const res = await fetch(`http://localhost:8080/api/exam/jobs/${activeJobId}/slots/${encodeURIComponent(slotId)}/manual-fallback`, {
         method: 'POST',
@@ -1501,7 +1612,7 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
       if (saved?.id) setSavedExamId(saved.id);
       if (saved?.status) setExamStatus(saved.status);
       if (saved?.stage) setExamStage(saved.stage);
-      if (typeof saved?.version === 'number') setExamVersion(saved.version);
+      if (typeof saved?.version === 'number') syncExamVersion(saved.version);
       if (saved?.lastAutosaveAt) setLastAutosaveAt(saved.lastAutosaveAt);
       else setLastAutosaveAt(new Date().toISOString());
       if (saved?.examDate) setInitialLoadedExamDate(saved.examDate);
@@ -1579,7 +1690,7 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
       const saved = await res.json();
       if (saved?.id) setSavedExamId(saved.id);
       if (saved?.paperCode) setConfig((prev) => ({ ...prev, paperCode: saved.paperCode }));
-      if (typeof saved?.version === 'number') setExamVersion(saved.version);
+      if (typeof saved?.version === 'number') syncExamVersion(saved.version);
       if (saved?.lastAutosaveAt) setLastAutosaveAt(saved.lastAutosaveAt);
       toast?.(`Draft saved (${saved?.paperCode || title}).`, 'success');
     } catch (err) {
@@ -2069,13 +2180,20 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
     if (!examPlan?.slots) return [];
     const byId = new Map();
     finishedSlotsList.forEach((fs) => { if (fs?.slot?.id) byId.set(fs.slot.id, fs); });
+    const partHtmlMap = { A: partAHtml, B: partBHtml, C: partCHtml };
     return examPlan.slots.filter((s) => {
+      const partHtml = partHtmlMap[s.part] || '';
+      const slotRegex = new RegExp(`data-slot=["']${s.id}["']`, 'i');
+      if (partHtml && slotRegex.test(partHtml) && !partHtml.includes(`Manual edit needed for ${s.id}`)) {
+        return false;
+      }
       const fs = byId.get(s.id);
       if (fs && fs.content) return false;
       if (manualSet.has(s.id)) return false;
-      return true;
+      // Only flag missing/failed slots after that part has been generated
+      return Boolean(partHtml && partHtml.trim());
     });
-  }, [examPlan, finishedSlotsList, manualSet]);
+  }, [examPlan, finishedSlotsList, manualSet, partAHtml, partBHtml, partCHtml]);
 
   const partsGenerated = Boolean(
     (partAHtml && partAHtml.trim()) &&
@@ -2084,7 +2202,7 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
   );
   const reviewUnlocked = Boolean(
     resumedIntoReview ||
-    (generatingPart === null && partsGenerated && (!examPlan?.slots || failedOrUnreadySlots.length === 0))
+    (generatingPart === null && partsGenerated && failedOrUnreadySlots.length === 0)
   );
   const finishUnlocked = Boolean(savedExamId && (examStage === 'FINISHED' || examStatus === 'COMPLETED' || reviewUnlocked));
 
@@ -2499,7 +2617,7 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
               {generatingPart !== null && (
                 <AuroraOrb
                   part={generatingPart}
-                  progressText={jobProgress ? `${jobProgress.completed} of ${jobProgress.total} questions` : null}
+                  percent={partGenPercent}
                 />
               )}
 
@@ -2517,16 +2635,6 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
                   <button type="button" className="btn btn-secondary btn-sm" onClick={() => setWizardStep(1)}>
                     ← Edit Config
                   </button>
-                  <span title={!configValidation.valid ? configValidation.missingTooltip : 'Generate entire paper sequentially with validation'}>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      disabled={generatingPart !== null || !configValidation.valid}
-                      onClick={handleGenerateFullPaper}
-                    >
-                      Generate Full Paper
-                    </button>
-                  </span>
                 </div>
               </div>
 
@@ -2616,7 +2724,7 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
                 <button type="button" className="btn btn-secondary" onClick={() => setWizardStep(1)}>
                   ← Back to Configure
                 </button>
-                <span title={!reviewUnlocked ? 'Generate all parts/slots (or mark failed slots manual) to unlock Review' : ''}>
+                <span title={!reviewUnlocked ? 'Generate all parts first to unlock Review Studio' : ''}>
                   <button
                     type="button"
                     className="btn btn-primary"
@@ -2626,7 +2734,7 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
                       setWizardStep(3);
                     }}
                   >
-                    Open Locked Review Studio →
+                    {reviewUnlocked ? 'Open Review Studio →' : 'Open Locked Review Studio →'}
                   </button>
                 </span>
               </div>
@@ -2759,10 +2867,10 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
               )}
               <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 600 }}>
                 {autosaveStatus === 'saving'
-                  ? 'Saving…'
+                  ? 'Autosaving…'
                   : (lastAutosaveAt
-                    ? `Draft - saved ${formatTimeHhMm(lastAutosaveAt)}`
-                    : (hasUnsavedChanges ? 'Unsaved changes' : 'Draft ready'))}
+                    ? `Draft autosaved at ${formatTimeHhMm(lastAutosaveAt)}`
+                    : (hasUnsavedChanges ? 'Unsaved changes · Autosave every 30s' : 'Draft ready · Autosave active'))}
               </span>
             </div>
 
