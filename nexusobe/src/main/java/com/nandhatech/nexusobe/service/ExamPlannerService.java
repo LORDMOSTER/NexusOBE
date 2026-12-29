@@ -62,11 +62,15 @@ public class ExamPlannerService {
         BlueprintRules rules = blueprintConfigService.getRules();
         BlueprintDef bp = blueprintConfigService.getBlueprint(examType, pattern);
 
+        if (course == null || course.getCourseName() == null || course.getCourseName().isBlank()) {
+            throw new IllegalArgumentException("Course with valid code and name is required before planning.");
+        }
+
         ExamPlan plan = new ExamPlan();
         plan.examType = bp.examType;
         plan.pattern = bp.pattern;
-        plan.courseId = course != null ? course.getCourseId() : "";
-        plan.courseName = course != null ? course.getCourseName() : "Course";
+        plan.courseId = course.getCourseId() != null ? course.getCourseId() : "";
+        plan.courseName = course.getCourseName().trim();
         plan.totalMarks = bp.totalMarks;
         plan.maxK1K2PercentRule = rules.maxK1K2Percent;
         plan.minK3PlusPercentRule = rules.minK3PlusPercent;
@@ -334,10 +338,7 @@ public class ExamPlannerService {
 
     public List<String> splitUnitIntoTopics(SyllabusUnit su, int unitNum) {
         if (su == null || su.getContent() == null || su.getContent().isBlank()) {
-            String title = (su != null && su.getUnitTitle() != null && !su.getUnitTitle().isBlank())
-                    ? su.getUnitTitle().trim()
-                    : ("Unit " + unitNum + " Core Concepts");
-            return List.of(title);
+            throw new IllegalArgumentException("Syllabus Unit " + unitNum + " must have at least one topic filled.");
         }
 
         String raw = su.getContent()
@@ -375,8 +376,7 @@ public class ExamPlannerService {
         addCleanPhrase(tokens, current.toString());
 
         if (tokens.isEmpty()) {
-            String title = su.getUnitTitle() != null ? su.getUnitTitle().trim() : ("Unit " + unitNum);
-            tokens.add(title);
+            throw new IllegalArgumentException("Syllabus Unit " + unitNum + " must contain at least one valid topic.");
         }
         return tokens;
     }

@@ -1,5 +1,6 @@
-import React, { useState, useContext } from 'react';
+import React, { useState, useContext, useEffect, useMemo } from 'react';
 import { SettingsContext } from '../context/SettingsContext';
+import { useToast } from './Notifications';
 import FacultyDashboard from '../pages/faculty/FacultyDashboard';
 import ExamWizard from '../pages/faculty/ExamWizard';
 import PageHeader from './PageHeader';
@@ -27,16 +28,64 @@ const Icon = ({ type, size = 16 }) => {
 const NAV = [
   { id: 'dashboard', label: 'Dashboard',     icon: <Icon type="dashboard" />, description: 'Overview of your recent papers and quick actions' },
   { id: 'questions', label: 'Question Bank', icon: <Icon type="questions" />, description: 'Institutional question repository' },
-  { id: 'generate',  label: 'Generate Exam', icon: <Icon type="generate" />,  description: 'Draft OBE-aligned examination papers', badge: 'AI' },
+  { id: 'generate',  label: 'Generate Exam', icon: <Icon type="generate" />,  description: 'Draft OBE-aligned examination papers' },
   { id: 'courses',   label: 'My Courses',    icon: <Icon type="courses" />,   description: 'Assigned semester courses and units' },
 ];
 
 const FacultyLayout = ({ onLogout, currentUser }) => {
+  const toast = useToast();
   const [activeTab, setActiveTab] = useState('dashboard');
   const [resumeExamId, setResumeExamId] = useState(null);
-  const { headerText } = useContext(SettingsContext);
+  const { headerText, featureFlags } = useContext(SettingsContext);
+
+  const visibleNav = useMemo(() => (
+    NAV.filter((item) => {
+      if (item.id === 'questions') return Boolean(featureFlags?.questionBank);
+      if (item.id === 'courses') return Boolean(featureFlags?.courseAllocation);
+      return true;
+    })
+  ), [featureFlags]);
+
+  // Redirect direct URL visits or active tabs for flagged-off features back to Dashboard
+  useEffect(() => {
+    const checkRoute = () => {
+      const path = window.location.pathname.toLowerCase();
+      const params = new URLSearchParams(window.location.search);
+      const tabParam = (params.get('tab') || '').toLowerCase();
+      const examIdParam = params.get('examId');
+      if (examIdParam && !Number.isNaN(Number(examIdParam))) {
+        setResumeExamId(Number(examIdParam));
+        setActiveTab('generate');
+        window.history.replaceState({}, '', '/faculty');
+      }
+
+      const blockedQuestions = !featureFlags?.questionBank
+        && (path.includes('/faculty/questions') || tabParam === 'questions' || activeTab === 'questions');
+      const blockedCourses = !featureFlags?.courseAllocation
+        && (path.includes('/faculty/courses') || tabParam === 'courses' || activeTab === 'courses');
+
+      if (blockedQuestions || blockedCourses) {
+        window.history.replaceState({}, '', '/faculty');
+        setActiveTab('dashboard');
+        toast?.('This feature is not available yet', 'info');
+      }
+    };
+    checkRoute();
+    window.addEventListener('popstate', checkRoute);
+    return () => window.removeEventListener('popstate', checkRoute);
+  }, [featureFlags, activeTab, toast]);
 
   const handleSelectTab = (tabId) => {
+    if (tabId === 'questions' && !featureFlags?.questionBank) {
+      toast?.('This feature is not available yet', 'info');
+      setActiveTab('dashboard');
+      return;
+    }
+    if (tabId === 'courses' && !featureFlags?.courseAllocation) {
+      toast?.('This feature is not available yet', 'info');
+      setActiveTab('dashboard');
+      return;
+    }
     setResumeExamId(null);
     setActiveTab(tabId);
   };
@@ -102,7 +151,7 @@ const FacultyLayout = ({ onLogout, currentUser }) => {
   return (
     <TopNavShell
       portalLabel="Faculty Portal"
-      navItems={NAV}
+      navItems={visibleNav}
       activeTab={activeTab}
       onSelectTab={handleSelectTab}
       currentUser={currentUser}

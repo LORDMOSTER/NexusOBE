@@ -5,7 +5,7 @@ import StatePanel from '../components/StatePanel';
 import StickySaveBar from '../components/StickySaveBar';
 import { useToast, useConfirm } from '../components/Notifications';
 import HistoricalPapersArchive from '../components/HistoricalPapersArchive';
-import { subscribeUploadStore, getActiveUploadCourseIds } from '../utils/historicalUploadStore';
+import { subscribeUploadStore, getActiveUploadCourseIds, getUploadState } from '../utils/historicalUploadStore';
 
 /* ── OCR Upload Button (preserved) ── */
 const OcrButton = ({ onExtracted }) => {
@@ -332,7 +332,9 @@ const CourseBuilder = ({ currentUser }) => {
                           </span>
                           {activeUploadIds.has(c.courseId) && (
                             <span className="badge badge-blue" style={{ fontSize: '10px', padding: '1px 6px' }}>
-                              Uploading…
+                              {getUploadState(c.courseId).isProcessing
+                                ? `Uploading ${getUploadState(c.courseId).percent || 0}%`
+                                : 'Confirm'}
                             </span>
                           )}
                         </div>

@@ -32,22 +32,18 @@ public class ImagePreprocessorService {
     private static final double DESKEW_STEP_DEG = 0.1;
 
     /**
-     * Converts a PDF or image file into 200 DPI grayscale images,
-     * normalizes background illumination by dividing by a Gaussian-blurred background (sigma = 25),
-     * and deskews each page using row-projection profile variance (-3 to +3 deg, 0.1 deg step).
+     * Converts a PDF or image file into raw grayscale page images at the given DPI
+     * (used at low DPI e.g. 110 for fast Phase 1 structure detection, or 200 DPI for Phase 2).
      */
-    public List<BufferedImage> processDocument(File inputFile) throws IOException {
+    public List<BufferedImage> renderRawPages(File inputFile, int dpi) throws IOException {
         String name = inputFile.getName().toLowerCase();
         List<BufferedImage> rawPages = new ArrayList<>();
-
         if (name.endsWith(".pdf")) {
             try (PDDocument document = Loader.loadPDF(inputFile)) {
                 PDFRenderer renderer = new PDFRenderer(document);
                 int pageCount = document.getNumberOfPages();
-                logger.info("Rendering {} pages from PDF at {} DPI grayscale: {}", pageCount, RENDER_DPI, inputFile.getName());
                 for (int p = 0; p < pageCount; p++) {
-                    BufferedImage pageImage = renderer.renderImageWithDPI(p, RENDER_DPI, ImageType.GRAY);
-                    rawPages.add(pageImage);
+                    rawPages.add(renderer.renderImageWithDPI(p, dpi, ImageType.GRAY));
                 }
             }
         } else {
@@ -56,17 +52,32 @@ public class ImagePreprocessorService {
                 rawPages.add(toGrayscale(singleImage));
             }
         }
+        return rawPages;
+    }
 
-        List<BufferedImage> cleanedPages = new ArrayList<>();
+    /**
+     * Runs Gaussian background normalization + deskewing on a single grayscale page image
+     * (safe to invoke concurrently across a bounded thread pool).
+     */
+    public BufferedImage preprocessSinglePage(BufferedImage rawGrayPage, int pageNumberOneBased) {
+        BufferedImage normalized = normalizeBackground(rawGrayPage, BACKGROUND_BLUR_SIGMA);
+        double angle = detectSkewAngle(normalized);
+        BufferedImage deskewed = Math.abs(angle) >= 0.05 ? rotateGrayscale(normalized, angle) : normalized;
+        logger.debug("Page {} deskew angle: {} deg", pageNumberOneBased, String.format("%.1f", angle));
+        return deskewed;
+    }
+
+    /**
+     * Converts a PDF or image file into 200 DPI grayscale images,
+     * normalizes background illumination by dividing by a Gaussian-blurred background (sigma = 25),
+     * and deskews each page using row-projection profile variance (-3 to +3 deg, 0.1 deg step).
+     */
+    public List<BufferedImage> processDocument(File inputFile) throws IOException {
+        List<BufferedImage> rawPages = renderRawPages(inputFile, RENDER_DPI);
+        List<BufferedImage> cleanedPages = new ArrayList<>(rawPages.size());
         for (int i = 0; i < rawPages.size(); i++) {
-            logger.info("Preprocessing page {} (Gaussian background division + deskew)", i + 1);
-            BufferedImage normalized = normalizeBackground(rawPages.get(i), BACKGROUND_BLUR_SIGMA);
-            double angle = detectSkewAngle(normalized);
-            BufferedImage deskewed = Math.abs(angle) >= 0.05 ? rotateGrayscale(normalized, angle) : normalized;
-            logger.info("Page {} deskew angle: {} deg", i + 1, String.format("%.1f", angle));
-            cleanedPages.add(deskewed);
+            cleanedPages.add(preprocessSinglePage(rawPages.get(i), i + 1));
         }
-
         return cleanedPages;
     }
 

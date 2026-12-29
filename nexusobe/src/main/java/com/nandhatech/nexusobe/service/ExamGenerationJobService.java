@@ -21,6 +21,13 @@ public class ExamGenerationJobService {
 
     private static final Logger logger = LoggerFactory.getLogger(ExamGenerationJobService.class);
 
+    public static class PartProgress {
+        public int total;
+        public int completed;
+        public int failed;
+        public int manual;
+    }
+
     public static class ExamGenerationJob {
         public String jobId;
         public Long examId;
@@ -32,6 +39,8 @@ public class ExamGenerationJobService {
         public int completedSlots;
         public ExamPlan plan;
         public List<GeneratedSlotResult> finishedSlots = new CopyOnWriteArrayList<>();
+        public Map<String, PartProgress> partProgress = new ConcurrentHashMap<>();
+        public Set<String> manualFallbackSlots = ConcurrentHashMap.newKeySet();
         public String html;
         public ComplianceReport complianceReport;
         public String error;
@@ -96,6 +105,11 @@ public class ExamGenerationJobService {
         job.session = session;
         job.plan = plan;
         job.totalSlots = plan.slots.size();
+        for (PlannedSlot ps : plan.slots) {
+            if (ps.part == null) continue;
+            String pKey = ps.part.toUpperCase(Locale.ROOT);
+            job.partProgress.computeIfAbsent(pKey, k -> new PartProgress()).total++;
+        }
         jobs.put(job.jobId, job);
 
         CompletableFuture.runAsync(() -> {
@@ -108,6 +122,16 @@ public class ExamGenerationJobService {
                         slotRes -> {
                             job.finishedSlots.add(slotRes);
                             job.completedSlots = job.finishedSlots.size();
+                            String pKey = (slotRes.slot != null && slotRes.slot.part != null)
+                                    ? slotRes.slot.part.toUpperCase(Locale.ROOT)
+                                    : null;
+                            if (pKey != null) {
+                                PartProgress pp = job.partProgress.computeIfAbsent(pKey, k -> new PartProgress());
+                                pp.completed++;
+                                if (!slotRes.finalValid && slotRes.content == null) {
+                                    pp.failed++;
+                                }
+                            }
                             job.updatedAt = LocalDateTime.now();
                         }
                 );
@@ -132,6 +156,22 @@ public class ExamGenerationJobService {
         return job;
     }
 
+    public ExamGenerationJob markSlotManualFallback(String jobId, String slotId) {
+        ExamGenerationJob job = jobs.get(jobId);
+        if (job == null || slotId == null || slotId.isBlank()) return null;
+        job.manualFallbackSlots.add(slotId.trim());
+        if (job.plan != null && job.plan.slots != null) {
+            for (PlannedSlot ps : job.plan.slots) {
+                if (slotId.equalsIgnoreCase(ps.id) && ps.part != null) {
+                    PartProgress pp = job.partProgress.get(ps.part.toUpperCase(Locale.ROOT));
+                    if (pp != null) pp.manual++;
+                }
+            }
+        }
+        job.updatedAt = LocalDateTime.now();
+        return job;
+    }
+
     public ExamGenerationJob getJob(String jobId) {
         return jobs.get(jobId);
     }
@@ -142,6 +182,9 @@ public class ExamGenerationJobService {
                 exam.setPlanJson(objectMapper.writeValueAsString(plan));
                 exam.setGenerationReportJson(objectMapper.writeValueAsString(report));
                 exam.setNeedsReview(report.overallNeedsReview);
+                if (!"COMPLETED".equalsIgnoreCase(exam.getStatus())) {
+                    exam.setStage("REVIEW");
+                }
                 if (report.overallNeedsReview) {
                     exam.setReviewReason(report.needsReviewCount + " slot(s) flagged for review after retries.");
                 } else {

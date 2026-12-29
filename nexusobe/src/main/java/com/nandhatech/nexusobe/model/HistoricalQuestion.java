@@ -1,11 +1,27 @@
 package com.nandhatech.nexusobe.model;
 
 import com.fasterxml.jackson.annotation.JsonBackReference;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.*;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
 
 @Entity
 @Table(name = "historical_questions")
 public class HistoricalQuestion {
+
+    public enum MarksSource {
+        HEADING,
+        TOTAL_LINE,
+        INLINE,
+        MANUAL,
+        MISSING
+    }
+
+    private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -31,8 +47,12 @@ public class HistoricalQuestion {
     @Column(name = "bloom_level", length = 20)
     private String bloomLevel; // e.g. "K1", "K2", "K3", "K4", "K5", "K6"
 
-    @Column(name = "marks")
-    private Integer marks; // Parsed from PART heading, e.g. 2, 13, 15, 16; null if unknown
+    @Column(name = "marks", nullable = true)
+    private Integer marks; // Parsed from PART heading, total line, inline, or null if MISSING
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "marks_source", length = 20)
+    private MarksSource marksSource;
 
     @Column(name = "sub_choice", length = 10)
     private String subChoice; // "a", "b", or null
@@ -46,8 +66,14 @@ public class HistoricalQuestion {
     @Column(name = "review_reason", columnDefinition = "TEXT")
     private String reviewReason;
 
+    @Column(name = "review_reasons_json", columnDefinition = "TEXT")
+    private String reviewReasonsJson; // JSON array of short codes e.g. ["MARKS_MISSING","NUMBER_GAP"]
+
     @Column(name = "tag_status", length = 20)
     private String tagStatus = "SUGGESTED"; // "SUGGESTED" or "CONFIRMED"
+
+    @Column(name = "confidence")
+    private Double confidence; // 0..1 CO confidence from AI/keyword tagging
 
     public HistoricalQuestion() {}
 
@@ -84,6 +110,11 @@ public class HistoricalQuestion {
     public Integer getMarks() { return marks; }
     public void setMarks(Integer marks) { this.marks = marks; }
 
+    public MarksSource getMarksSource() {
+        return marksSource != null ? marksSource : (marks != null ? MarksSource.HEADING : MarksSource.MISSING);
+    }
+    public void setMarksSource(MarksSource marksSource) { this.marksSource = marksSource; }
+
     public String getSubChoice() { return subChoice; }
     public void setSubChoice(String subChoice) { this.subChoice = subChoice; }
 
@@ -96,6 +127,58 @@ public class HistoricalQuestion {
     public String getReviewReason() { return reviewReason; }
     public void setReviewReason(String reviewReason) { this.reviewReason = reviewReason; }
 
+    @JsonProperty("reviewReasons")
+    public List<String> getReviewReasons() {
+        if (reviewReasonsJson == null || reviewReasonsJson.isBlank()) {
+            return new ArrayList<>();
+        }
+        try {
+            List<String> list = JSON_MAPPER.readValue(reviewReasonsJson, new TypeReference<List<String>>() {});
+            return list != null ? new ArrayList<>(list) : new ArrayList<>();
+        } catch (Exception e) {
+            return new ArrayList<>();
+        }
+    }
+
+    @JsonProperty("reviewReasons")
+    public void setReviewReasons(List<String> codes) {
+        if (codes == null || codes.isEmpty()) {
+            this.reviewReasonsJson = null;
+            return;
+        }
+        LinkedHashSet<String> clean = new LinkedHashSet<>();
+        for (String c : codes) {
+            if (c != null && !c.isBlank()) clean.add(c.trim().toUpperCase());
+        }
+        try {
+            this.reviewReasonsJson = clean.isEmpty() ? null : JSON_MAPPER.writeValueAsString(new ArrayList<>(clean));
+        } catch (Exception e) {
+            this.reviewReasonsJson = null;
+        }
+    }
+
+    public void addReviewReasonCode(String code) {
+        if (code == null || code.isBlank()) return;
+        List<String> current = getReviewReasons();
+        String norm = code.trim().toUpperCase();
+        if (!current.contains(norm)) {
+            current.add(norm);
+            setReviewReasons(current);
+        }
+    }
+
+    public void removeReviewReasonCode(String code) {
+        if (code == null || code.isBlank()) return;
+        List<String> current = getReviewReasons();
+        String norm = code.trim().toUpperCase();
+        if (current.removeIf(c -> c.equalsIgnoreCase(norm))) {
+            setReviewReasons(current);
+        }
+    }
+
     public String getTagStatus() { return tagStatus != null ? tagStatus : "SUGGESTED"; }
     public void setTagStatus(String tagStatus) { this.tagStatus = tagStatus; }
+
+    public Double getConfidence() { return confidence; }
+    public void setConfidence(Double confidence) { this.confidence = confidence; }
 }

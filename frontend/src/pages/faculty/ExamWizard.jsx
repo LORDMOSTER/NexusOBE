@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback, useContext } from 'react';
 import { useEditor, EditorContent } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { Table } from '@tiptap/extension-table';
@@ -9,6 +9,8 @@ import 'katex/dist/katex.min.css';
 import '../../components/exam/paper.css';
 
 import { useToast, useConfirm } from '../../components/Notifications';
+import { SettingsContext } from '../../context/SettingsContext';
+import { validateExamConfig } from '../../utils/examConfigRules';
 import {
   downloadExamPdf,
   downloadExamPdfFromStage,
@@ -311,15 +313,29 @@ function cleanDisplayStr(val) {
   return s;
 }
 
+function formatTimeHhMm(val) {
+  if (!val) return '';
+  const dt = val instanceof Date ? val : new Date(val);
+  if (Number.isNaN(dt.getTime())) return '';
+  return dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
 /* ─────────────────────────────────────────────────────────────
    MAIN COMPONENT
    ───────────────────────────────────────────────────────────── */
 const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
   const toast = useToast();
   const confirm = useConfirm();
-  const [wizardStep, setWizardStep] = useState(1); // 1: Configure, 2: Generate, 3: Edit
+  const { setReviewFocusMode } = useContext(SettingsContext) || {};
+  const [wizardStep, setWizardStep] = useState(1); // 1: Configure, 2: Generate, 3: Review, 4: Finish
   const [savedExamId, setSavedExamId] = useState(null);
   const [examStatus, setExamStatus] = useState('DRAFT');
+  const [examStage, setExamStage] = useState('CONFIGURE');
+  const [examVersion, setExamVersion] = useState(0);
+  const [lastAutosaveAt, setLastAutosaveAt] = useState(null);
+  const [autosaveStatus, setAutosaveStatus] = useState('idle'); // idle | saving | saved | conflict | error
+  const [versionConflict, setVersionConflict] = useState(false);
+  const [lockState, setLockState] = useState({ acquired: false, readOnly: false, lockedByName: '' });
   const [initialLoadedExamDate, setInitialLoadedExamDate] = useState(null);
   const [savingStatus, setSavingStatus] = useState(null);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
@@ -336,20 +352,70 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
     }
   })();
 
-  const [config, setConfig] = useState({
-    subject: '', examType: 'CAT-1', pattern: 1,
-    teacherId: resolvedTeacherId, courseId: '',
-    date: getNextWorkingDayStr(), session: 'FN',
-    department: '', yearSem: '',
-    maxMarks: '100', duration: '3 Hours',
-    degreeExamTitle: 'B.E. / B.Tech. DEGREE EXAMINATIONS',
-    regulations: 'Regulations 2021',
-    paperCode: '',
+  const authHeaders = useMemo(() => {
+    const h = {};
+    if (resolvedTeacherId) h['X-User-Id'] = String(resolvedTeacherId);
+    if (currentUser?.facultyId) h['X-Faculty-Id'] = currentUser.facultyId;
+    if (currentUser?.role) h['X-User-Role'] = currentUser.role;
+    return h;
+  }, [resolvedTeacherId, currentUser]);
+
+  const [wizardSessionKey] = useState(() => `nx_wizard_cfg_${resumeExamId || `new_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`}`);
+
+  const [config, setConfig] = useState(() => {
+    const baseCfg = {
+      subject: '', examType: 'CAT-1', pattern: 1,
+      teacherId: resolvedTeacherId, courseId: '',
+      date: getNextWorkingDayStr(), session: 'FN',
+      department: '', yearSem: '',
+      maxMarks: '100', duration: '3 Hours',
+      degreeExamTitle: 'B.E. / B.Tech. DEGREE EXAMINATIONS',
+      regulations: 'Regulations 2021',
+      paperCode: '',
+    };
+    if (resumeExamId) return baseCfg;
+    try {
+      const savedSessionCfg = sessionStorage.getItem(`nx_wizard_cfg_new`);
+      if (savedSessionCfg) {
+        const parsed = JSON.parse(savedSessionCfg);
+        if (parsed && typeof parsed === 'object') {
+          return { ...baseCfg, ...parsed, teacherId: resolvedTeacherId };
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return baseCfg;
   });
+
+  // Persist wizard config in sessionStorage keyed per wizard session (cleared on Finish/Discard/Save & Exit)
+  useEffect(() => {
+    try {
+      const storageKey = savedExamId ? `nx_wizard_cfg_${savedExamId}` : wizardSessionKey;
+      sessionStorage.setItem(storageKey, JSON.stringify(config));
+      if (!savedExamId) {
+        sessionStorage.setItem('nx_wizard_cfg_new', JSON.stringify(config));
+      }
+    } catch {
+      // ignore quota errors
+    }
+  }, [config, savedExamId, wizardSessionKey]);
+
+  const clearWizardSessionConfig = useCallback(() => {
+    try {
+      sessionStorage.removeItem(wizardSessionKey);
+      sessionStorage.removeItem('nx_wizard_cfg_new');
+      if (savedExamId) sessionStorage.removeItem(`nx_wizard_cfg_${savedExamId}`);
+    } catch {
+      // ignore
+    }
+  }, [wizardSessionKey, savedExamId]);
   const [dateError, setDateError] = useState('');
 
   const [settings, setSettings] = useState(null);
   const [courses, setCourses] = useState([]);
+  const [courseReadiness, setCourseReadiness] = useState(null);
+  const [serverConfigErrors, setServerConfigErrors] = useState([]);
   const [filteredCourses, setFilteredCourses] = useState([]);
   const [showDropdown, setShowDropdown] = useState(false);
   const [departments, setDepartments] = useState([]);
@@ -358,7 +424,11 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
   const [partBHtml, setPartBHtml] = useState('');
   const [partCHtml, setPartCHtml] = useState('');
   const [generatingPart, setGeneratingPart] = useState(null);
-  const [jobProgress, setJobProgress] = useState(null); // { completed, total }
+  const [jobProgress, setJobProgress] = useState(null); // { completed, total, partProgress, jobId }
+  const [activeJobId, setActiveJobId] = useState(null);
+  const [finishedSlotsList, setFinishedSlotsList] = useState([]);
+  const [manualFallbackSlots, setManualFallbackSlots] = useState([]);
+  const [resumedIntoReview, setResumedIntoReview] = useState(false);
 
   // Step 3 Workspace State
   const [examPlan, setExamPlan] = useState(null);
@@ -374,11 +444,8 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
   const [selectedText, setSelectedText] = useState('');
   const [selectionBubble, setSelectionBubble] = useState(null); // { top, left, text, slotId }
 
-  // Chat History per draft
-  const chatStorageKey = useMemo(
-    () => `nx_exam_chat_${savedExamId || `${config.courseId || 'custom'}_${config.examType}_p${config.pattern}`}`,
-    [savedExamId, config.courseId, config.examType, config.pattern]
-  );
+  // Chat History keyed strictly by examId (server DB source of truth)
+  const [chatByExamId, setChatByExamId] = useState({});
   const [chatMessages, setChatMessages] = useState([]);
   const [chatSending, setChatSending] = useState(false);
 
@@ -401,29 +468,50 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
   const chatInputFocusRef = useRef(null);
   const suppressDirtyRef = useRef(false);
 
-  // Load persisted chat history for current draft
+  // Load persisted chat history for current savedExamId from GET /api/exams/{id}/chat
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(chatStorageKey);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) setChatMessages(parsed);
-      } else {
-        setChatMessages([]);
-      }
-    } catch {
+    if (!savedExamId) {
       setChatMessages([]);
+      return;
     }
-  }, [chatStorageKey]);
+    let cancelled = false;
+    setChatMessages(chatByExamId[savedExamId] || []);
+    (async () => {
+      try {
+        const res = await fetch(`http://localhost:8080/api/exams/${savedExamId}/chat`, { headers: authHeaders });
+        if (!res.ok || cancelled) return;
+        const rows = await res.json();
+        if (cancelled || !Array.isArray(rows)) return;
+        const mapped = rows.map((r) => {
+          let proposals = null;
+          if (r.proposalJson) {
+            try { proposals = JSON.parse(r.proposalJson); } catch { proposals = null; }
+          }
+          return {
+            id: `db_${r.id}`,
+            dbId: r.id,
+            role: String(r.role || 'USER').toLowerCase(),
+            slotLabel: r.slotLabel || null,
+            text: r.content || '',
+            proposals: Array.isArray(proposals) ? proposals : undefined,
+            createdAt: r.createdAt,
+          };
+        });
+        setChatMessages(mapped);
+        setChatByExamId((prev) => ({ ...prev, [savedExamId]: mapped }));
+      } catch {
+        // Keep in-memory state if offline
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [savedExamId, authHeaders]);
 
-  const persistMessages = useCallback((nextMsgs) => {
+  const persistMessages = useCallback((nextMsgs, targetExamId = savedExamId) => {
     setChatMessages(nextMsgs);
-    try {
-      localStorage.setItem(chatStorageKey, JSON.stringify(nextMsgs.slice(-50)));
-    } catch {
-      // ignore storage quota errors
+    if (targetExamId) {
+      setChatByExamId((prev) => ({ ...prev, [targetExamId]: nextMsgs.slice(-50) }));
     }
-  }, [chatStorageKey]);
+  }, [savedExamId]);
 
   // Helper to detect active slot from TipTap selection
   const findSlotIdAtSelection = useCallback((ed) => {
@@ -518,85 +606,294 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
     fetch('http://localhost:8080/api/department/all').then((r) => r.json()).then(setDepartments).catch(console.error);
   }, []);
 
+  // Resolve active course object and shared config validation
+  const selectedCourse = useMemo(() => {
+    if (!Array.isArray(courses) || courses.length === 0) return null;
+    if (config.courseId) {
+      return courses.find((c) => c.courseId === config.courseId) || null;
+    }
+    const token = (config.subject || '').trim().split(/\s+/)[0];
+    return courses.find((c) => c.courseId?.toLowerCase() === token.toLowerCase()) || null;
+  }, [courses, config.courseId, config.subject]);
+
+  const configValidation = useMemo(
+    () => validateExamConfig(config, selectedCourse, {
+      initialLoadedDate: initialLoadedExamDate,
+      hasExistingExam: Boolean(savedExamId),
+    }),
+    [config, selectedCourse, initialLoadedExamDate, savedExamId]
+  );
+
+  // Check archived confirmed style-example count whenever a valid course is selected
+  useEffect(() => {
+    const cid = selectedCourse?.courseId || config.courseId;
+    if (!cid) {
+      setCourseReadiness(null);
+      return;
+    }
+    let cancelled = false;
+    fetch(`http://localhost:8080/api/exam/course-readiness/${encodeURIComponent(cid)}`, { headers: authHeaders })
+      .then((r) => r.ok ? r.json() : null)
+      .then((data) => { if (!cancelled && data) setCourseReadiness(data); })
+      .catch(() => { if (!cancelled) setCourseReadiness(null); });
+    return () => { cancelled = true; };
+  }, [selectedCourse?.courseId, config.courseId, authHeaders]);
+
+  // Toggle layout focus mode when in Step 3 Review
+  useEffect(() => {
+    setReviewFocusMode?.(wizardStep === 3);
+    return () => setReviewFocusMode?.(false);
+  }, [wizardStep, setReviewFocusMode]);
+
+  // Keep TipTap read-only when foreign edit lock is active
+  useEffect(() => {
+    if (editor) {
+      editor.setEditable(!lockState.readOnly);
+    }
+  }, [editor, lockState.readOnly]);
+
+  // Acquire & heartbeat 90s edit lock every 30s in Step 3 Review; release on exit
+  useEffect(() => {
+    if (wizardStep !== 3 || !savedExamId) {
+      setLockState({ acquired: false, readOnly: false, lockedByName: '' });
+      return;
+    }
+    let active = true;
+    const sendHeartbeat = async () => {
+      try {
+        const res = await fetch(`http://localhost:8080/api/exams/${savedExamId}/lock`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders },
+          body: JSON.stringify({
+            userId: resolvedTeacherId,
+            userName: currentUser?.fullName || '',
+          }),
+        });
+        if (!active) return;
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 423 || data.readOnly) {
+          setLockState({
+            acquired: false,
+            readOnly: true,
+            lockedByName: data.lockedByName || 'another user',
+          });
+        } else if (res.ok) {
+          setLockState({
+            acquired: true,
+            readOnly: false,
+            lockedByName: data.lockedByName || '',
+          });
+        }
+      } catch {
+        // Ignore transient heartbeat errors
+      }
+    };
+    sendHeartbeat();
+    const hbTimer = setInterval(sendHeartbeat, 30000);
+    return () => {
+      active = false;
+      clearInterval(hbTimer);
+      fetch(`http://localhost:8080/api/exams/${savedExamId}/lock?userId=${resolvedTeacherId}`, {
+        method: 'DELETE',
+        headers: authHeaders,
+        keepalive: true,
+      }).catch(() => {});
+    };
+  }, [wizardStep, savedExamId, resolvedTeacherId, currentUser?.fullName, authHeaders]);
+
+  // Helper to build full HTML inside effects/handlers
+  const buildFullPaperHtmlString = useCallback(() => {
+    if (!editor) return '';
+    return buildHeaderHtml(settings, config) + editor.getHTML();
+  }, [editor, settings, config]);
+
+  // 30-second autosave when dirty in Step 3 Review
+  useEffect(() => {
+    if (wizardStep !== 3 || !savedExamId || !hasUnsavedChanges || lockState.readOnly || versionConflict) {
+      return;
+    }
+    const timer = setInterval(async () => {
+      if (!editor) return;
+      setAutosaveStatus('saving');
+      try {
+        const res = await fetch(`http://localhost:8080/api/exams/${savedExamId}/autosave`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', ...authHeaders },
+          body: JSON.stringify({
+            version: examVersion,
+            htmlContent: buildFullPaperHtmlString(),
+            title: `${config.examType} - ${config.subject || 'Untitled'}`,
+            stage: 'REVIEW',
+            planJson: examPlan ? JSON.stringify(examPlan) : null,
+            generationReportJson: liveCompliance ? JSON.stringify(liveCompliance) : null,
+            needsReview: Boolean(liveCompliance?.overallNeedsReview),
+            userId: resolvedTeacherId,
+          }),
+        });
+        if (res.status === 409) {
+          setVersionConflict(true);
+          setAutosaveStatus('conflict');
+          toast?.('This draft was changed in another window.', 'warning');
+          return;
+        }
+        if (res.status === 423) {
+          const d = await res.json().catch(() => ({}));
+          setLockState({ acquired: false, readOnly: true, lockedByName: d.lockedByName || 'another user' });
+          setAutosaveStatus('error');
+          return;
+        }
+        if (!res.ok) throw new Error('Autosave failed');
+        const saved = await res.json();
+        if (typeof saved.version === 'number') setExamVersion(saved.version);
+        setLastAutosaveAt(saved.lastAutosaveAt || new Date().toISOString());
+        setHasUnsavedChanges(false);
+        setAutosaveStatus('saved');
+      } catch {
+        setAutosaveStatus('error');
+      }
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [
+    wizardStep, savedExamId, hasUnsavedChanges, lockState.readOnly, versionConflict,
+    editor, examVersion, buildFullPaperHtmlString, config.examType, config.subject,
+    examPlan, liveCompliance, resolvedTeacherId, authHeaders, toast,
+  ]);
+
+  // Leave warning: beforeunload (tab close / reload) + popstate back guard in Step 3
+  useEffect(() => {
+    const shouldWarn = wizardStep === 3 || hasUnsavedChanges || generatingPart !== null;
+    if (!shouldWarn) return;
+
+    const handleBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = '';
+      return '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+
+    let pushedSentinel = false;
+    if (wizardStep === 3 && !window.history.state?.nxReviewGuard) {
+      window.history.pushState({ ...(window.history.state || {}), nxReviewGuard: true }, '', window.location.href);
+      pushedSentinel = true;
+    }
+
+    const handlePop = () => {
+      if (wizardStep === 3) {
+        const leave = window.confirm('You are in a locked review session with a draft paper. Leave without Save & Exit?');
+        if (!leave) {
+          window.history.pushState({ ...(window.history.state || {}), nxReviewGuard: true }, '', window.location.href);
+        }
+      }
+    };
+    window.addEventListener('popstate', handlePop);
+
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      window.removeEventListener('popstate', handlePop);
+      if (pushedSentinel && window.history.state?.nxReviewGuard) {
+        // Leave history clean when exiting via Save & Exit or Discard
+      }
+    };
+  }, [wizardStep, hasUnsavedChanges, generatingPart]);
+
   // Load saved draft / completed exam when resumed from FacultyDashboard
+  const loadSavedExamById = useCallback(async (idToLoad) => {
+    if (!idToLoad || !editor) return;
+    const res = await fetch(`http://localhost:8080/api/exams/${idToLoad}`, { headers: authHeaders });
+    if (!res.ok) throw new Error('Could not load saved exam.');
+    const exam = await res.json();
+
+    setSavedExamId(exam.id);
+    setExamStatus(exam.status || 'DRAFT');
+    setExamStage(exam.stage || (exam.status === 'COMPLETED' ? 'FINISHED' : 'REVIEW'));
+    setExamVersion(typeof exam.version === 'number' ? exam.version : 0);
+    setLastAutosaveAt(exam.lastAutosaveAt || exam.updatedAt || null);
+    setVersionConflict(false);
+    setAutosaveStatus(exam.lastAutosaveAt ? 'saved' : 'idle');
+    setInitialLoadedExamDate(exam.examDate || null);
+
+    const titleStr = exam.title || '';
+    const dashIdx = titleStr.indexOf(' - ');
+    const parsedExamType = dashIdx > 0 ? titleStr.slice(0, dashIdx).trim() : 'CAT-1';
+    const parsedSubject = dashIdx > 0 ? titleStr.slice(dashIdx + 3).trim() : titleStr;
+
+    let parsedPlan = null;
+    if (exam.planJson) {
+      try { parsedPlan = JSON.parse(exam.planJson); } catch { parsedPlan = null; }
+    }
+    let parsedReport = null;
+    if (exam.generationReportJson) {
+      try { parsedReport = JSON.parse(exam.generationReportJson); } catch { parsedReport = null; }
+    }
+
+    setConfig((prev) => ({
+      ...prev,
+      subject: parsedSubject || prev.subject,
+      courseId: exam.courseId || parsedPlan?.courseId || prev.courseId,
+      examType: parsedPlan?.examType || parsedExamType || prev.examType,
+      pattern: parsedPlan?.pattern || prev.pattern,
+      date: exam.examDate || prev.date || todayLocalStr,
+      session: exam.session === 'AN' ? 'AN' : 'FN',
+      paperCode: exam.paperCode || '',
+    }));
+    setDateError('');
+
+    if (parsedPlan) setExamPlan(parsedPlan);
+    if (parsedReport) {
+      setBackendCompliance(parsedReport);
+      setLiveCompliance(parsedReport);
+      if (Array.isArray(parsedReport.slotLogs)) {
+        const meta = {};
+        parsedReport.slotLogs.forEach((sl) => {
+          meta[sl.slotId] = {
+            unit: sl.unit,
+            topic: sl.topic,
+            attempts: sl.attempts,
+            needsReview: sl.needsReview,
+            maxSimilarity: sl.maxSimilarity,
+            matchedDuplicate: sl.matchedDuplicate,
+            violations: sl.violations || [],
+          };
+        });
+        setSlotMetaMap(meta);
+      }
+    }
+
+    const rawHtml = exam.htmlContent || '';
+    const tableMatch = rawHtml.match(/<table[\s\S]*<\/table>/i);
+    const tableHtml = tableMatch ? tableMatch[0] : rawHtml;
+    if (tableHtml) {
+      suppressDirtyRef.current = true;
+      editor.commands.setContent(prepareExamHtmlForEditor(tableHtml));
+      setPartAHtml(tableHtml);
+    }
+    setHasUnsavedChanges(false);
+
+    const targetStage = (exam.stage || '').toUpperCase();
+    if (targetStage === 'FINISHED' || exam.status === 'COMPLETED') {
+      setResumedIntoReview(true);
+      setWizardStep(4);
+    } else if (targetStage === 'CONFIGURE' || !tableHtml.trim()) {
+      setResumedIntoReview(false);
+      setWizardStep(1);
+    } else {
+      // Requirement 9g: Reopening a draft whose stage is REVIEW goes straight to Review
+      setResumedIntoReview(true);
+      setWizardStep(3);
+    }
+  }, [editor, authHeaders, todayLocalStr]);
+
   useEffect(() => {
     if (!resumeExamId || !editor) return;
     let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch(`http://localhost:8080/api/exams/${resumeExamId}`);
-        if (!res.ok) throw new Error('Could not load saved exam.');
-        const exam = await res.json();
-        if (cancelled) return;
-
-        setSavedExamId(exam.id);
-        setExamStatus(exam.status || 'DRAFT');
-        setInitialLoadedExamDate(exam.examDate || null);
-        const titleStr = exam.title || '';
-        const dashIdx = titleStr.indexOf(' - ');
-        const parsedExamType = dashIdx > 0 ? titleStr.slice(0, dashIdx).trim() : 'CAT-1';
-        const parsedSubject = dashIdx > 0 ? titleStr.slice(dashIdx + 3).trim() : titleStr;
-
-        let parsedPlan = null;
-        if (exam.planJson) {
-          try { parsedPlan = JSON.parse(exam.planJson); } catch { parsedPlan = null; }
-        }
-        let parsedReport = null;
-        if (exam.generationReportJson) {
-          try { parsedReport = JSON.parse(exam.generationReportJson); } catch { parsedReport = null; }
-        }
-
-        setConfig((prev) => ({
-          ...prev,
-          subject: parsedSubject || prev.subject,
-          courseId: exam.courseId || parsedPlan?.courseId || prev.courseId,
-          examType: parsedPlan?.examType || parsedExamType || prev.examType,
-          pattern: parsedPlan?.pattern || prev.pattern,
-          date: exam.examDate || prev.date || todayLocalStr,
-          session: exam.session === 'AN' ? 'AN' : 'FN',
-          paperCode: exam.paperCode || '',
-        }));
-        setDateError('');
-
-        if (parsedPlan) setExamPlan(parsedPlan);
-        if (parsedReport) {
-          setBackendCompliance(parsedReport);
-          setLiveCompliance(parsedReport);
-          if (Array.isArray(parsedReport.slotLogs)) {
-            const meta = {};
-            parsedReport.slotLogs.forEach((sl) => {
-              meta[sl.slotId] = {
-                unit: sl.unit,
-                topic: sl.topic,
-                attempts: sl.attempts,
-                needsReview: sl.needsReview,
-                maxSimilarity: sl.maxSimilarity,
-                matchedDuplicate: sl.matchedDuplicate,
-                violations: sl.violations || [],
-              };
-            });
-            setSlotMetaMap(meta);
-          }
-        }
-
-        // Extract the main question table out of htmlContent (excluding the separate header div)
-        const rawHtml = exam.htmlContent || '';
-        const tableMatch = rawHtml.match(/<table[\s\S]*<\/table>/i);
-        const tableHtml = tableMatch ? tableMatch[0] : rawHtml;
-        if (tableHtml) {
-          suppressDirtyRef.current = true;
-          editor.commands.setContent(prepareExamHtmlForEditor(tableHtml));
-          setPartAHtml(tableHtml);
-        }
-        setHasUnsavedChanges(false);
-        setWizardStep(3);
-      } catch (err) {
+    loadSavedExamById(resumeExamId).catch((err) => {
+      if (!cancelled) {
         console.error(err);
         toast?.(err.message || 'Failed to load draft paper.', 'error');
       }
-    })();
+    });
     return () => { cancelled = true; };
-  }, [resumeExamId, editor, toast]);
+  }, [resumeExamId, editor, loadSavedExamById, toast]);
 
   useEffect(() => () => {
     if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
@@ -733,7 +1030,13 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
 
   const handleSubjectChange = (e) => {
     const val = e.target.value;
-    setConfig({ ...config, subject: val });
+    setServerConfigErrors([]);
+    const token = val.trim().split(/\s+/)[0];
+    const exactMatch = courses.find(
+      (c) => `${c.courseId} ${c.courseName}`.toLowerCase() === val.trim().toLowerCase()
+        || c.courseId?.toLowerCase() === token.toLowerCase()
+    );
+    setConfig((prev) => ({ ...prev, subject: val, courseId: exactMatch ? exactMatch.courseId : '' }));
     if (!val.trim()) { setFilteredCourses([]); setShowDropdown(false); return; }
     const filtered = courses.filter((c) =>
       (c.courseId && c.courseId.toLowerCase().includes(val.toLowerCase())) ||
@@ -744,7 +1047,8 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
   };
 
   const handleSelectCourse = (course) => {
-    setConfig({ ...config, subject: `${course.courseId} ${course.courseName}`, courseId: course.courseId });
+    setServerConfigErrors([]);
+    setConfig((prev) => ({ ...prev, subject: `${course.courseId} ${course.courseName}`, courseId: course.courseId }));
     setShowDropdown(false);
   };
 
@@ -871,20 +1175,27 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
     }
   }, [config.pattern, editor]);
 
-  // Step 2: Single-part generation (keeps per-part buttons working & assigns paperCode)
+  // Step 2: Single-part generation (gated by config rules + backend 422 check)
   const handleGeneratePart = async (part) => {
+    if (!configValidation.valid) {
+      toast?.(configValidation.missingTooltip || 'Complete all configuration fields first.', 'error');
+      return;
+    }
+    setServerConfigErrors([]);
     setGeneratingPart(part);
     setJobProgress(null);
     try {
       const title = `${config.examType} - ${config.subject || 'Untitled Subject'}`;
       const res = await fetch('http://localhost:8080/api/exam/generate', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           examType: config.examType,
           units: '',
           subject: config.subject,
           courseId: config.courseId || '',
           pattern: parseInt(config.pattern, 10),
+          maxMarks: config.maxMarks,
           part,
           examId: savedExamId,
           teacherId: resolvedTeacherId,
@@ -893,6 +1204,16 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
           session: config.session,
         }),
       });
+      if (res.status === 422) {
+        const err422 = await res.json().catch(() => ({}));
+        setServerConfigErrors(Array.isArray(err422.details) ? err422.details : []);
+        toast?.(err422.details?.[0]?.message || 'Configuration incomplete — fix errors before generating.', 'error');
+        return;
+      }
+      if (!res.ok) {
+        const errObj = await res.json().catch(() => ({}));
+        throw new Error(errObj.error || `Failed to generate Part ${part}.`);
+      }
       const hdrExamId = res.headers.get('X-Exam-Id');
       const hdrPaperCode = res.headers.get('X-Paper-Code');
       const effectiveExamId = hdrExamId ? parseInt(hdrExamId, 10) : savedExamId;
@@ -912,31 +1233,56 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
       }
     } catch (err) {
       console.error(err);
-      toast?.(`Failed to generate Part ${part}.`, 'error');
+      toast?.(err.message || `Failed to generate Part ${part}.`, 'error');
     } finally {
       setGeneratingPart(null);
     }
   };
 
+  // Mark failed slot manually so Step 3 Review unlocks cleanly
+  const handleMarkSlotManual = async (slotId) => {
+    if (!activeJobId || !slotId) return;
+    try {
+      const res = await fetch(`http://localhost:8080/api/exam/jobs/${activeJobId}/slots/${encodeURIComponent(slotId)}/manual-fallback`, {
+        method: 'POST',
+        headers: authHeaders,
+      });
+      if (res.ok) {
+        const d = await res.json();
+        setManualFallbackSlots(Array.isArray(d.manualFallbackSlots) ? d.manualFallbackSlots : [...manualFallbackSlots, slotId]);
+        if (d.partProgress) {
+          setJobProgress((prev) => prev ? { ...prev, partProgress: d.partProgress } : prev);
+        }
+        toast?.(`Marked ${slotId} as manual edit.`, 'info');
+      }
+    } catch {
+      toast?.('Could not mark slot as manual.', 'error');
+    }
+  };
+
   // Step 2: Full-paper async job via POST /api/exam/generate-paper + GET /api/exam/jobs/{id}
   const handleGenerateFullPaper = async () => {
-    if (!isExamDateValid) {
-      setDateError('Pick today or a future date');
-      toast?.('Pick today or a future date before generating.', 'error');
+    if (!configValidation.valid) {
+      toast?.(configValidation.missingTooltip || 'Complete all configuration rules before generating.', 'error');
       return;
     }
+    setServerConfigErrors([]);
+    setManualFallbackSlots([]);
+    setFinishedSlotsList([]);
     setGeneratingPart('ALL');
-    setJobProgress({ completed: 0, total: parseInt(config.pattern, 10) === 2 ? 22 : 20 });
+    setExamStage('GENERATING');
+    setJobProgress({ completed: 0, total: parseInt(config.pattern, 10) === 2 ? 22 : 20, partProgress: {} });
     try {
       const title = `${config.examType} - ${config.subject || 'Untitled Subject'}`;
       const res = await fetch('http://localhost:8080/api/exam/generate-paper', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           courseId: config.courseId || '',
-          subject: config.subject || 'Subject',
+          subject: config.subject,
           examType: config.examType,
           pattern: parseInt(config.pattern, 10),
+          maxMarks: config.maxMarks,
           examId: savedExamId,
           teacherId: resolvedTeacherId,
           title,
@@ -944,13 +1290,23 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
           session: config.session,
         }),
       });
+      if (res.status === 422) {
+        const err422 = await res.json().catch(() => ({}));
+        setServerConfigErrors(Array.isArray(err422.details) ? err422.details : []);
+        setGeneratingPart(null);
+        setJobProgress(null);
+        toast?.(err422.details?.[0]?.message || 'Configuration incomplete.', 'error');
+        return;
+      }
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
         throw new Error(errData.error || 'Failed to start paper generation job.');
       }
       const startData = await res.json();
       const jobId = startData.jobId;
+      setActiveJobId(jobId);
       if (startData.examId) setSavedExamId(startData.examId);
+      if (typeof startData.version === 'number') setExamVersion(startData.version);
       if (startData.examDate) setInitialLoadedExamDate(startData.examDate);
       if (startData.paperCode) {
         setConfig((prev) => ({
@@ -961,22 +1317,32 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
         }));
       }
       if (startData.plan) setExamPlan(startData.plan);
-      setJobProgress({ completed: 0, total: startData.totalSlots || 20 });
+      setJobProgress({
+        completed: 0,
+        total: startData.totalSlots || 20,
+        partProgress: startData.partProgress || {},
+      });
 
       const poll = async () => {
         try {
-          const jr = await fetch(`http://localhost:8080/api/exam/jobs/${jobId}`);
+          const jr = await fetch(`http://localhost:8080/api/exam/jobs/${jobId}`, { headers: authHeaders });
           if (!jr.ok) throw new Error('Polling failed.');
           const jd = await jr.json();
-          setJobProgress({ completed: jd.completedSlots || 0, total: jd.totalSlots || 20 });
+          setJobProgress({
+            completed: jd.completedSlots || 0,
+            total: jd.totalSlots || 20,
+            partProgress: jd.partProgress || {},
+          });
           if (jd.examId && !savedExamId) setSavedExamId(jd.examId);
           if (jd.paperCode) {
             setConfig((prev) => prev.paperCode === jd.paperCode ? prev : ({ ...prev, paperCode: jd.paperCode }));
           }
           if (jd.plan) setExamPlan(jd.plan);
+          if (Array.isArray(jd.manualFallbackSlots)) setManualFallbackSlots(jd.manualFallbackSlots);
 
           // Incrementally fill finished slot rows into TipTap as they finish
           if (jd.plan && Array.isArray(jd.finishedSlots)) {
+            setFinishedSlotsList(jd.finishedSlots);
             const { aHtml, bHtml, cHtml } = buildRowsFromPlanAndFinishedSlots(jd.plan, jd.finishedSlots);
             setPartAHtml(aHtml);
             setPartBHtml(bHtml);
@@ -1005,9 +1371,18 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
               setBackendCompliance(jd.complianceReport);
               setLiveCompliance(jd.complianceReport);
             }
+            if (jd.examId) {
+              fetch(`http://localhost:8080/api/exams/${jd.examId}`, { headers: authHeaders })
+                .then((r) => r.ok ? r.json() : null)
+                .then((ex) => {
+                  if (ex && typeof ex.version === 'number') setExamVersion(ex.version);
+                  if (ex?.stage) setExamStage(ex.stage);
+                })
+                .catch(() => {});
+            }
             setGeneratingPart(null);
-            setJobProgress(null);
-            toast?.('Full question paper generated and audited!', 'success');
+            setHasUnsavedChanges(false);
+            toast?.('Full question paper generated! Opening Review Studio.', 'success');
             setWizardStep(3);
             return;
           }
@@ -1018,7 +1393,6 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
         } catch (err) {
           console.error(err);
           setGeneratingPart(null);
-          setJobProgress(null);
           toast?.(err.message || 'Generation job polling error.', 'error');
         }
       };
@@ -1078,15 +1452,29 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
     }
   };
 
-  const handleSave = async (status, { asCopy = false } = {}) => {
-    if (!editor) return;
+  const releaseLockNow = useCallback(async (id = savedExamId) => {
+    if (!id) return;
+    await fetch(`http://localhost:8080/api/exams/${id}/lock?userId=${resolvedTeacherId}`, {
+      method: 'DELETE',
+      headers: authHeaders,
+      keepalive: true,
+    }).catch(() => {});
+  }, [savedExamId, resolvedTeacherId, authHeaders]);
+
+  const handleSave = async (status, { asCopy = false, exitAfter = false, moveToFinish = false } = {}) => {
+    if (!editor) return false;
+    if (lockState.readOnly) {
+      toast?.(`Draft is locked by ${lockState.lockedByName || 'another user'}.`, 'warning');
+      return false;
+    }
     const content = buildFullPaperHtml();
     const title = `${config.examType} - ${config.subject || 'Untitled Subject'}`;
+    const targetStage = asCopy ? 'REVIEW' : (status === 'COMPLETED' ? 'FINISHED' : 'REVIEW');
     setSavingStatus(asCopy ? 'COPY' : status);
     try {
       const res = await fetch('http://localhost:8080/api/exams/add', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           examId: asCopy ? null : savedExamId,
           saveAsCopy: asCopy,
@@ -1098,6 +1486,7 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
           htmlContent: content,
           title,
           status: asCopy ? 'DRAFT' : status,
+          stage: targetStage,
           planJson: examPlan ? JSON.stringify(examPlan) : null,
           generationReportJson: liveCompliance ? JSON.stringify(liveCompliance) : null,
           needsReview: Boolean(liveCompliance?.overallNeedsReview),
@@ -1111,6 +1500,10 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
       const nextCode = saved?.paperCode || activeQpCode;
       if (saved?.id) setSavedExamId(saved.id);
       if (saved?.status) setExamStatus(saved.status);
+      if (saved?.stage) setExamStage(saved.stage);
+      if (typeof saved?.version === 'number') setExamVersion(saved.version);
+      if (saved?.lastAutosaveAt) setLastAutosaveAt(saved.lastAutosaveAt);
+      else setLastAutosaveAt(new Date().toISOString());
       if (saved?.examDate) setInitialLoadedExamDate(saved.examDate);
       setConfig((prev) => ({
         ...prev,
@@ -1119,33 +1512,139 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
         session: saved?.session || prev.session,
       }));
       setHasUnsavedChanges(false);
+      setVersionConflict(false);
+      setAutosaveStatus('saved');
 
       if (asCopy) {
         toast?.(`Saved as new copy (${nextCode})!`, 'success');
       } else if (status === 'DRAFT') {
-        toast?.(`Draft saved (${nextCode})!`, 'success');
+        toast?.(`Draft saved (${nextCode || 'Draft'})!`, 'success');
       } else {
         toast?.(`Exam completed and saved (${nextCode})!`, 'success');
-        const pdfFilenameTitle = nextCode || title;
-        let opened = false;
-        if (viewMode === 'editor' && stageRef.current) {
-          opened = downloadExamPdfFromStage(stageRef.current, pdfFilenameTitle, { qpCode: nextCode });
-        } else if (previewPagesHtml.length > 0) {
-          opened = exportPaginatedPagesToPdf(previewPagesHtml, pdfFilenameTitle);
-        } else {
-          opened = downloadExamPdf(content, pdfFilenameTitle, { qpCode: nextCode });
-        }
-        if (!opened) {
-          toast?.('Exam saved. Allow pop-ups to open the PDF download.', 'info');
-        }
       }
+
+      if (exitAfter) {
+        clearWizardSessionConfig();
+        await releaseLockNow(saved?.id || savedExamId);
+        setReviewFocusMode?.(false);
+        if (onExit) onExit();
+        else setWizardStep(1);
+        return true;
+      }
+
+      if (moveToFinish || status === 'COMPLETED') {
+        clearWizardSessionConfig();
+        await releaseLockNow(saved?.id || savedExamId);
+        setWizardStep(4);
+      }
+      return true;
     } catch (err) {
       console.error(err);
       toast?.(err.message || 'Error saving exam.', 'error');
+      return false;
     } finally {
       setSavingStatus(null);
     }
   };
+
+  // Explicit "Save draft" inside Step 1 Configure (only when valid course & date/session exist — never creates Untitled drafts)
+  const handleSaveConfigureDraft = async () => {
+    if (!configValidation.valid) {
+      toast?.(configValidation.missingTooltip || 'Select a course and valid configuration before saving draft.', 'warning');
+      return;
+    }
+    const title = `${config.examType} - ${config.subject}`;
+    setSavingStatus('CONFIG_DRAFT');
+    try {
+      const res = await fetch('http://localhost:8080/api/exams/add', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify({
+          examId: savedExamId,
+          teacherId: resolvedTeacherId,
+          courseId: config.courseId,
+          examType: config.examType,
+          examDate: config.date,
+          session: config.session,
+          htmlContent: '',
+          title,
+          status: 'DRAFT',
+          stage: 'CONFIGURE',
+        }),
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || 'Failed to save configuration draft.');
+      }
+      const saved = await res.json();
+      if (saved?.id) setSavedExamId(saved.id);
+      if (saved?.paperCode) setConfig((prev) => ({ ...prev, paperCode: saved.paperCode }));
+      if (typeof saved?.version === 'number') setExamVersion(saved.version);
+      if (saved?.lastAutosaveAt) setLastAutosaveAt(saved.lastAutosaveAt);
+      toast?.(`Draft saved (${saved?.paperCode || title}).`, 'success');
+    } catch (err) {
+      toast?.(err.message || 'Could not save draft.', 'error');
+    } finally {
+      setSavingStatus(null);
+    }
+  };
+
+  const handleSaveAndExit = async () => {
+    await handleSave('DRAFT', { exitAfter: true });
+  };
+
+  const handleDiscardDraft = async () => {
+    const ok = await confirm?.({
+      title: 'Discard Review Session?',
+      message: savedExamId
+        ? 'Discard unsaved edits and exit this review session? (The saved draft remains on your dashboard, or you can delete it there.)'
+        : 'Discard this unsaved question paper and return to Dashboard?',
+    });
+    if (!ok) return;
+    clearWizardSessionConfig();
+    if (savedExamId) {
+      await releaseLockNow(savedExamId);
+    }
+    setHasUnsavedChanges(false);
+    setReviewFocusMode?.(false);
+    if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
+    if (complianceTimerRef.current) clearTimeout(complianceTimerRef.current);
+    if (onExit) onExit();
+    else setWizardStep(1);
+  };
+
+  const handleReloadDraft = async () => {
+    if (!savedExamId) return;
+    try {
+      await loadSavedExamById(savedExamId);
+      toast?.('Reloaded latest saved version from server.', 'info');
+    } catch (err) {
+      toast?.(err.message || 'Could not reload draft.', 'error');
+    }
+  };
+
+  const handleClearChat = useCallback(async () => {
+    if (chatMessages.length === 0) return;
+    const ok = await confirm?.({
+      title: 'Clear AI Chat History?',
+      message: 'Remove all AI chat messages and proposals for this exam paper?',
+    });
+    if (!ok) return;
+    if (savedExamId) {
+      try {
+        const res = await fetch(`http://localhost:8080/api/exams/${savedExamId}/chat?userId=${resolvedTeacherId}`, {
+          method: 'DELETE',
+          headers: authHeaders,
+        });
+        if (!res.ok) throw new Error('Failed to clear server chat history.');
+      } catch (err) {
+        toast?.(err.message || 'Could not clear chat history.', 'error');
+        return;
+      }
+    }
+    persistMessages([]);
+    toast?.('Chat history cleared for this paper.', 'info');
+  }, [chatMessages.length, confirm, savedExamId, resolvedTeacherId, authHeaders, persistMessages, toast]);
 
   // Focus & select slot row (including scrolling to it when clicked in Compliance panel)
   const handleSelectSlot = useCallback((slotId, { scroll = false } = {}) => {
@@ -1213,10 +1712,32 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
       targets.push(targetId);
     }
 
+    const slotLabelStr = targets.map(formatSlotChipLabel).join(' & ');
+    let userDbId = null;
+    if (savedExamId) {
+      try {
+        const pRes = await fetch(`http://localhost:8080/api/exams/${savedExamId}/chat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders },
+          body: JSON.stringify({
+            role: 'USER',
+            content: instruction,
+            slotLabel: slotLabelStr,
+            userId: resolvedTeacherId,
+          }),
+        });
+        if (pRes.ok) {
+          const pData = await pRes.json();
+          userDbId = pData?.id || null;
+        }
+      } catch { /* non-blocking */ }
+    }
+
     const userMsg = {
-      id: `msg_${Date.now()}_u`,
+      id: userDbId ? `db_${userDbId}` : `msg_${Date.now()}_u`,
+      dbId: userDbId,
       role: 'user',
-      slotLabel: targets.map(formatSlotChipLabel).join(' & '),
+      slotLabel: slotLabelStr,
       text: instruction,
       targetSlotId: targetId,
       isPair,
@@ -1285,11 +1806,34 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
         });
       }
 
+      const aiText = isCheckOnly ? 'Validation inspection complete:' : 'Prepared proposal for your review:';
+      let aiDbId = null;
+      if (savedExamId) {
+        try {
+          const aRes = await fetch(`http://localhost:8080/api/exams/${savedExamId}/chat`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...authHeaders },
+            body: JSON.stringify({
+              role: 'ASSISTANT',
+              content: aiText,
+              slotLabel: slotLabelStr,
+              proposalJson: JSON.stringify(proposals),
+              userId: resolvedTeacherId,
+            }),
+          });
+          if (aRes.ok) {
+            const aData = await aRes.json();
+            aiDbId = aData?.id || null;
+          }
+        } catch { /* non-blocking */ }
+      }
+
       const aiMsg = {
-        id: `msg_${Date.now()}_a`,
+        id: aiDbId ? `db_${aiDbId}` : `msg_${Date.now()}_a`,
+        dbId: aiDbId,
         role: 'assistant',
-        slotLabel: targets.map(formatSlotChipLabel).join(' & '),
-        text: isCheckOnly ? 'Validation inspection complete:' : 'Prepared proposal for your review:',
+        slotLabel: slotLabelStr,
+        text: aiText,
         instruction,
         isPair,
         isCheckOnly,
@@ -1301,16 +1845,24 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
     } catch (err) {
       console.error(err);
       toast?.(err.message || 'AI slot edit failed.', 'error');
+      const errText = `Could not generate proposal: ${err.message || 'Network or Ollama error.'}`;
+      if (savedExamId) {
+        fetch(`http://localhost:8080/api/exams/${savedExamId}/chat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders },
+          body: JSON.stringify({ role: 'ASSISTANT', content: errText, slotLabel: slotLabelStr, userId: resolvedTeacherId }),
+        }).catch(() => {});
+      }
       const errMsg = {
         id: `msg_${Date.now()}_err`,
         role: 'assistant',
-        text: `Could not generate proposal: ${err.message || 'Network or Ollama error.'}`,
+        text: errText,
       };
       persistMessages([...nextWithUser, errMsg]);
     } finally {
       setChatSending(false);
     }
-  }, [selectedSlotId, editor, examPlan, config, savedExamId, selectedText, chatMessages, persistMessages, toast]);
+  }, [selectedSlotId, editor, examPlan, config, savedExamId, selectedText, chatMessages, persistMessages, toast, authHeaders, resolvedTeacherId]);
 
   const handleAcceptProposal = useCallback(async (msgId, propIdx, applyToSibling = true) => {
     if (!editor) return;
@@ -1435,14 +1987,22 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
 
     setSlotMetaMap(nextMeta);
 
+    const updatedProposals = msg.proposals.map((p, idx) => idx === propIdx ? { ...p, status: 'ACCEPTED' } : p);
     const updatedMsgs = chatMessages.map((m) => {
       if (m.id !== msgId) return m;
       return {
         ...m,
-        proposals: m.proposals.map((p, idx) => idx === propIdx ? { ...p, status: 'ACCEPTED' } : p),
+        proposals: updatedProposals,
       };
     });
     persistMessages(updatedMsgs);
+    if (savedExamId && msg.dbId) {
+      fetch(`http://localhost:8080/api/exams/${savedExamId}/chat/${msg.dbId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify({ proposalJson: JSON.stringify(updatedProposals), userId: resolvedTeacherId }),
+      }).catch(() => {});
+    }
 
     // Refresh live compliance immediately
     setLiveCompliance((prev) => computeLiveCompliance(editor, examPlan, nextMeta, prev || backendCompliance));
@@ -1456,6 +2016,7 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
   }, [editor, chatMessages, examPlan, slotMetaMap, persistMessages, backendCompliance, savedExamId, toast]);
 
   const handleRejectProposal = useCallback((msgId, propIdx) => {
+    const msg = chatMessages.find((m) => m.id === msgId);
     const updated = chatMessages.map((m) => {
       if (m.id !== msgId) return m;
       return {
@@ -1464,7 +2025,15 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
       };
     });
     persistMessages(updated);
-  }, [chatMessages, persistMessages]);
+    if (savedExamId && msg?.dbId) {
+      const nextProps = msg.proposals.map((p, idx) => idx === propIdx ? { ...p, status: 'REJECTED' } : p);
+      fetch(`http://localhost:8080/api/exams/${savedExamId}/chat/${msg.dbId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify({ proposalJson: JSON.stringify(nextProps), userId: resolvedTeacherId }),
+      }).catch(() => {});
+    }
+  }, [chatMessages, persistMessages, savedExamId, authHeaders, resolvedTeacherId]);
 
   const handleRetryProposal = useCallback((msgId) => {
     const msg = chatMessages.find((m) => m.id === msgId);
@@ -1474,13 +2043,15 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
   }, [chatMessages, sendSlotEdit]);
 
   const handleExitWizard = useCallback(async () => {
-    if (hasUnsavedChanges && confirm) {
+    if ((hasUnsavedChanges || wizardStep === 3) && confirm) {
       const ok = await confirm({
-        title: 'Exit Exam Editor?',
+        title: 'Exit Exam Wizard?',
         message: 'You have unsaved edits to this question paper. Leave without saving?',
       });
       if (!ok) return;
     }
+    if (savedExamId) await releaseLockNow(savedExamId);
+    setReviewFocusMode?.(false);
     if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
     if (complianceTimerRef.current) clearTimeout(complianceTimerRef.current);
     if (onExit) {
@@ -1488,13 +2059,49 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
     } else {
       setWizardStep(1);
     }
-  }, [hasUnsavedChanges, confirm, onExit]);
+  }, [hasUnsavedChanges, wizardStep, confirm, savedExamId, releaseLockNow, setReviewFocusMode, onExit]);
 
   const partsList = ['A', 'B', ...(config.pattern.toString() === '2' ? ['C'] : [])];
+
+  // Step gating logic: Step k clickable ONLY if previous steps are complete
+  const manualSet = useMemo(() => new Set(manualFallbackSlots), [manualFallbackSlots]);
+  const failedOrUnreadySlots = useMemo(() => {
+    if (!examPlan?.slots) return [];
+    const byId = new Map();
+    finishedSlotsList.forEach((fs) => { if (fs?.slot?.id) byId.set(fs.slot.id, fs); });
+    return examPlan.slots.filter((s) => {
+      const fs = byId.get(s.id);
+      if (fs && fs.content) return false;
+      if (manualSet.has(s.id)) return false;
+      return true;
+    });
+  }, [examPlan, finishedSlotsList, manualSet]);
+
+  const partsGenerated = Boolean(
+    (partAHtml && partAHtml.trim()) &&
+    (partBHtml && partBHtml.trim()) &&
+    (config.pattern.toString() !== '2' || (partCHtml && partCHtml.trim()))
+  );
+  const reviewUnlocked = Boolean(
+    resumedIntoReview ||
+    (generatingPart === null && partsGenerated && (!examPlan?.slots || failedOrUnreadySlots.length === 0))
+  );
+  const finishUnlocked = Boolean(savedExamId && (examStage === 'FINISHED' || examStatus === 'COMPLETED' || reviewUnlocked));
+
+  const isStepClickable = (stepId) => {
+    if (wizardStep === 3) return false; // Review uses focus mode (exit via Save & Exit / Complete / Discard)
+    if (stepId === 1) return true;
+    if (stepId === 2) return configValidation.valid;
+    if (stepId === 3) return configValidation.valid && reviewUnlocked;
+    if (stepId === 4) return finishUnlocked;
+    return false;
+  };
+
   const stepsMeta = [
-    { id: 1, label: 'Configure', desc: 'Metadata & pattern' },
-    { id: 2, label: 'Generate', desc: 'Draft Parts A, B' + (config.pattern.toString() === '2' ? ' & C' : '') },
-    { id: 3, label: 'Edit', desc: 'Two-pane AI review' },
+    { id: 1, label: '1 Configure', desc: 'Metadata & validation' },
+    { id: 2, label: '2 Generate', desc: 'Parts A, B' + (config.pattern.toString() === '2' ? ' & C' : '') },
+    { id: 3, label: '3 Review', desc: 'Locked AI studio' },
+    { id: 4, label: '4 Finish', desc: 'Export & archive' },
   ];
 
   const geom = paginationInfo?.metrics || measureMmGeometry();
@@ -1505,7 +2112,7 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
     <>
       <style>{STYLES}</style>
 
-      {/* ── STEPS 1 & 2 LAYOUT ── */}
+      {/* ── STEPS 1, 2 & 4 LAYOUT ── */}
       {wizardStep !== 3 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '24px', width: '100%' }}>
           <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: '20px', flexWrap: 'wrap' }}>
@@ -1515,7 +2122,7 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
               </h1>
               <div className="page-title-rule" />
               <p style={{ fontSize: '15px', color: 'var(--text-muted)', marginTop: '8px' }}>
-                Configure parameters, generate each part, and refine the printable paper. Switching steps preserves all content.
+                Complete validated configuration, generate each part, review inside the locked studio, and finish for PDF export.
               </p>
             </div>
             <button
@@ -1535,29 +2142,34 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
             </button>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '12px' }} role="tablist" aria-label="Exam wizard steps">
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '12px' }} role="tablist" aria-label="Exam wizard steps">
             {stepsMeta.map((s) => {
               const active = wizardStep === s.id;
               const done = wizardStep > s.id;
+              const clickable = isStepClickable(s.id);
               return (
                 <button
                   key={s.id}
                   type="button"
                   role="tab"
                   aria-selected={active}
+                  disabled={!clickable && !active}
+                  title={!clickable && !active ? 'Complete previous steps first' : s.desc}
                   onClick={() => {
+                    if (!clickable) return;
                     if (s.id === 3 && !editor?.getHTML()?.includes('<table')) {
                       updateEditorContent(partAHtml, partBHtml, partCHtml);
                     }
                     setWizardStep(s.id);
                   }}
                   style={{
-                    padding: '14px 18px',
+                    padding: '14px 16px',
                     borderRadius: '16px',
                     border: `1.5px solid ${active ? 'var(--primary)' : 'var(--border)'}`,
                     background: active ? 'var(--tint)' : 'var(--surface)',
                     textAlign: 'left',
-                    cursor: 'pointer',
+                    cursor: clickable ? 'pointer' : 'not-allowed',
+                    opacity: (clickable || active) ? 1 : 0.55,
                     display: 'flex',
                     alignItems: 'center',
                     gap: '12px',
@@ -1572,11 +2184,11 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
                     display: 'flex', alignItems: 'center', justifyContent: 'center',
                     fontFamily: 'var(--font-mono)', fontSize: '12px', fontWeight: 700, flexShrink: 0,
                   }}>
-                    {s.id}
+                    {done ? '✓' : s.id}
                   </div>
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontSize: '14px', fontWeight: 600, color: active ? 'var(--primary)' : 'var(--text)' }}>{s.label}</div>
-                    <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{s.desc}</div>
+                    <div style={{ fontSize: '12px', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.desc}</div>
                   </div>
                 </button>
               );
@@ -1588,15 +2200,37 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
             <div className="card nx-fade-in" style={{ padding: '32px', maxWidth: '920px', width: '100%', margin: '0 auto' }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
                 <div ref={wrapperRef} style={{ position: 'relative' }}>
-                  <Field label="Subject Name / Code">
+                  <Field label="Subject Name / Code *">
                     <input
                       type="text" name="subject" value={config.subject}
                       onChange={handleSubjectChange}
                       onFocus={() => { if (config.subject.trim() && filteredCourses.length > 0) setShowDropdown(true); }}
-                      placeholder="e.g. CS8492 Database Management Systems"
-                      style={inputStyle}
+                      placeholder="Select a course (e.g. CS3351 Digital Principles and Computer Organization)"
+                      style={{
+                        ...inputStyle,
+                        borderColor: (configValidation.errorsByField.courseId || configValidation.errorsByField.subject || configValidation.errorsByField.units)
+                          ? 'var(--danger-edge, #B42318)' : 'var(--border-default)',
+                      }}
                     />
                   </Field>
+                  {(configValidation.errorsByField.courseId || configValidation.errorsByField.subject || configValidation.errorsByField.units) && (
+                    <div role="alert" style={{ fontSize: '12px', fontWeight: 600, color: 'var(--danger-edge, #B42318)', marginTop: '6px' }}>
+                      {configValidation.errorsByField.courseId || configValidation.errorsByField.subject || configValidation.errorsByField.units}
+                    </div>
+                  )}
+                  {selectedCourse && courseReadiness && courseReadiness.confirmedQuestionCount === 0 && (
+                    <div style={{
+                      marginTop: '8px',
+                      padding: '8px 12px',
+                      borderRadius: '10px',
+                      background: 'var(--warning-bg, #FFF0C2)',
+                      color: 'var(--warning-text, #6A4600)',
+                      fontSize: '12.5px',
+                      fontWeight: 600,
+                    }}>
+                      No old papers confirmed - the AI will have no style examples
+                    </div>
+                  )}
                   {showDropdown && filteredCourses.length > 0 && (
                     <ul style={{
                       position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 50,
@@ -1655,19 +2289,33 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
-                  <Field label="Exam Type">
-                    <select name="examType" value={config.examType} onChange={handleConfigChange} style={selectStyle}>
-                      <option value="CAT-1">CAT-1</option>
-                      <option value="CAT-2">CAT-2</option>
-                      <option value="END_SEM">End Semester</option>
-                    </select>
-                  </Field>
-                  <Field label="Blueprint Pattern">
-                    <select name="pattern" value={config.pattern} onChange={handleConfigChange} style={selectStyle}>
-                      <option value="1">Pattern 1 — Part B: 16 marks</option>
-                      <option value="2">Pattern 2 — Part B: 13 + Part C: 15</option>
-                    </select>
-                  </Field>
+                  <div>
+                    <Field label="Exam Type *">
+                      <select name="examType" value={config.examType} onChange={handleConfigChange} style={{ ...selectStyle, borderColor: configValidation.errorsByField.examType ? 'var(--danger-edge, #B42318)' : 'var(--border-default)' }}>
+                        <option value="CAT-1">CAT-1</option>
+                        <option value="CAT-2">CAT-2</option>
+                        <option value="END_SEM">End Semester (ESE)</option>
+                      </select>
+                    </Field>
+                    {configValidation.errorsByField.examType && (
+                      <div role="alert" style={{ fontSize: '12px', fontWeight: 600, color: 'var(--danger-edge, #B42318)', marginTop: '4px' }}>
+                        {configValidation.errorsByField.examType}
+                      </div>
+                    )}
+                  </div>
+                  <div>
+                    <Field label="Blueprint Pattern *">
+                      <select name="pattern" value={config.pattern} onChange={handleConfigChange} style={{ ...selectStyle, borderColor: configValidation.errorsByField.pattern ? 'var(--danger-edge, #B42318)' : 'var(--border-default)' }}>
+                        <option value="1">Pattern 1 — Part B: 16 marks (100 Total)</option>
+                        <option value="2">Pattern 2 — Part B: 13 + Part C: 15 (100 Total)</option>
+                      </select>
+                    </Field>
+                    {configValidation.errorsByField.pattern && (
+                      <div role="alert" style={{ fontSize: '12px', fontWeight: 600, color: 'var(--danger-edge, #B42318)', marginTop: '4px' }}>
+                        {configValidation.errorsByField.pattern}
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
@@ -1772,30 +2420,74 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
                     )}
                   </div>
 
-                  <Field label="Session">
-                    <select id="select-exam-session" name="session" value={config.session} onChange={handleConfigChange} style={selectStyle}>
-                      <option value="FN">FN (Forenoon)</option>
-                      <option value="AN">AN (Afternoon)</option>
-                    </select>
-                  </Field>
-                  <Field label="Max Marks">
-                    <input type="text" name="maxMarks" value={config.maxMarks} onChange={handleConfigChange} style={inputStyle} />
-                  </Field>
+                  <div>
+                    <Field label="Session *">
+                      <select id="select-exam-session" name="session" value={config.session} onChange={handleConfigChange} style={{ ...selectStyle, borderColor: configValidation.errorsByField.session ? 'var(--danger-edge, #B42318)' : 'var(--border-default)' }}>
+                        <option value="FN">FN (Forenoon)</option>
+                        <option value="AN">AN (Afternoon)</option>
+                      </select>
+                    </Field>
+                    {configValidation.errorsByField.session && (
+                      <div role="alert" style={{ fontSize: '12px', fontWeight: 600, color: 'var(--danger-edge, #B42318)', marginTop: '4px' }}>
+                        {configValidation.errorsByField.session}
+                      </div>
+                    )}
+                  </div>
+                  <div>
+                    <Field label="Max Marks *">
+                      <input type="text" name="maxMarks" value={config.maxMarks} onChange={handleConfigChange} style={{ ...inputStyle, borderColor: configValidation.errorsByField.maxMarks ? 'var(--danger-edge, #B42318)' : 'var(--border-default)' }} />
+                    </Field>
+                    {configValidation.errorsByField.maxMarks && (
+                      <div role="alert" style={{ fontSize: '12px', fontWeight: 600, color: 'var(--danger-edge, #B42318)', marginTop: '4px' }}>
+                        {configValidation.errorsByField.maxMarks}
+                      </div>
+                    )}
+                  </div>
                   <Field label="Duration">
                     <input type="text" name="duration" value={config.duration} onChange={handleConfigChange} style={inputStyle} />
                   </Field>
                 </div>
 
-                <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: '8px' }}>
-                  <button
-                    id="btn-proceed-to-generation"
-                    type="button"
-                    className="btn btn-primary btn-lg"
-                    disabled={!isExamDateValid}
-                    onClick={() => setWizardStep(2)}
-                  >
-                    Continue to Generate →
-                  </button>
+                {(!configValidation.valid || serverConfigErrors.length > 0) && (
+                  <div style={{
+                    padding: '10px 14px',
+                    borderRadius: '12px',
+                    background: '#FDECEB',
+                    border: '1px solid #F5C2BE',
+                    color: '#B42318',
+                    fontSize: '12.5px',
+                  }}>
+                    <strong>Complete required settings before generating:</strong>
+                    <ul style={{ margin: '4px 0 0 18px', padding: 0 }}>
+                      {(serverConfigErrors.length > 0 ? serverConfigErrors : configValidation.errors).map((err, i) => (
+                        <li key={i}>{err.message}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', paddingTop: '8px', flexWrap: 'wrap' }}>
+                  <span title={!configValidation.valid ? configValidation.missingTooltip : 'Save configuration as draft'}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      disabled={!configValidation.valid || savingStatus !== null}
+                      onClick={handleSaveConfigureDraft}
+                    >
+                      {savingStatus === 'CONFIG_DRAFT' ? 'Saving draft…' : 'Save draft'}
+                    </button>
+                  </span>
+                  <span title={!configValidation.valid ? configValidation.missingTooltip : 'Proceed to Generate step'}>
+                    <button
+                      id="btn-proceed-to-generation"
+                      type="button"
+                      className="btn btn-primary btn-lg"
+                      disabled={!configValidation.valid}
+                      onClick={() => setWizardStep(2)}
+                    >
+                      Continue to Generate →
+                    </button>
+                  </span>
                 </div>
               </div>
             </div>
@@ -1817,7 +2509,7 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
                     Generate Question Paper Parts
                   </h2>
                   <p style={{ fontSize: '14px', color: 'var(--text-muted)', marginTop: '4px' }}>
-                    {config.subject || 'Untitled Subject'} · {config.examType} · Pattern {config.pattern}
+                    {config.subject || 'Select a course'} · {config.examType} · Pattern {config.pattern}
                     {activeQpCode ? ` · ${activeQpCode}` : ''}
                   </p>
                 </div>
@@ -1825,21 +2517,38 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
                   <button type="button" className="btn btn-secondary btn-sm" onClick={() => setWizardStep(1)}>
                     ← Edit Config
                   </button>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    disabled={generatingPart !== null || !isExamDateValid}
-                    onClick={handleGenerateFullPaper}
-                  >
-                    Generate Full Paper
-                  </button>
+                  <span title={!configValidation.valid ? configValidation.missingTooltip : 'Generate entire paper sequentially with validation'}>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={generatingPart !== null || !configValidation.valid}
+                      onClick={handleGenerateFullPaper}
+                    >
+                      Generate Full Paper
+                    </button>
+                  </span>
                 </div>
               </div>
+
+              {selectedCourse && courseReadiness && courseReadiness.confirmedQuestionCount === 0 && (
+                <div style={{
+                  padding: '9px 14px',
+                  borderRadius: '10px',
+                  background: 'var(--warning-bg, #FFF0C2)',
+                  color: 'var(--warning-text, #6A4600)',
+                  fontSize: '12.5px',
+                  fontWeight: 600,
+                }}>
+                  No old papers confirmed - the AI will have no style examples
+                </div>
+              )}
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
                 {partsList.map((part) => {
                   const content = part === 'A' ? partAHtml : part === 'B' ? partBHtml : partCHtml;
                   const ready = Boolean(content && content.trim());
+                  const pp = jobProgress?.partProgress?.[part];
+                  const partPct = pp && pp.total > 0 ? Math.round((pp.completed / pp.total) * 100) : (ready ? 100 : 0);
                   return (
                     <div key={part} style={{
                       padding: '22px',
@@ -1848,48 +2557,111 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
                       background: ready ? 'var(--success-surface)' : 'var(--canvas)',
                       display: 'flex',
                       flexDirection: 'column',
-                      gap: '14px',
+                      gap: '12px',
                     }}>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                         <span style={{ fontFamily: 'var(--font-serif)', fontSize: '20px', fontWeight: 600, color: 'var(--text)' }}>
                           Part {part}
                         </span>
-                        <span className={ready ? 'badge badge-green' : 'badge badge-gray'}>
-                          {ready ? 'Generated' : 'Pending'}
+                        <span className={ready ? 'badge badge-green' : (pp?.failed > 0 ? 'badge badge-red' : 'badge badge-gray')}>
+                          {ready ? 'Generated' : (pp && pp.total > 0 ? `${pp.completed}/${pp.total}` : 'Pending')}
                         </span>
+                      </div>
+                      <div style={{ width: '100%', height: '6px', borderRadius: '9999px', background: '#DCE2EC', overflow: 'hidden' }}>
+                        <div style={{ width: `${partPct}%`, height: '100%', background: ready ? '#2F6B35' : '#1D4ED8', transition: 'width 200ms ease' }} />
                       </div>
                       <p style={{ fontSize: '13px', color: 'var(--text-muted)', lineHeight: 1.5, margin: 0 }}>
                         {part === 'A' ? 'Short-answer questions mapped to COs and Bloom levels.' :
                           part === 'B' ? 'Either-or analytical questions across syllabus units.' :
                             'Higher-order case/design question for Pattern 2.'}
                       </p>
-                      <button
-                        type="button"
-                        onClick={() => handleGeneratePart(part)}
-                        disabled={generatingPart !== null || !isExamDateValid}
-                        className="btn btn-primary btn-sm"
-                        style={{ marginTop: 'auto' }}
-                      >
-                        {ready ? `Regenerate Part ${part}` : `Generate Part ${part}`}
-                      </button>
+                      <span title={!configValidation.valid ? configValidation.missingTooltip : ''}>
+                        <button
+                          type="button"
+                          onClick={() => handleGeneratePart(part)}
+                          disabled={generatingPart !== null || !configValidation.valid}
+                          className="btn btn-primary btn-sm"
+                          style={{ marginTop: 'auto', width: '100%' }}
+                        >
+                          {ready ? `Regenerate Part ${part}` : `Generate Part ${part}`}
+                        </button>
+                      </span>
                     </div>
                   );
                 })}
               </div>
 
+              {examPlan?.slots && failedOrUnreadySlots.length > 0 && generatingPart === null && (
+                <div style={{ padding: '12px 16px', borderRadius: '12px', background: 'var(--warning-bg, #FFF0C2)', border: '1px solid #E5CE85', color: 'var(--warning-text, #6A4600)', fontSize: '12.5px' }}>
+                  <div style={{ fontWeight: 700, marginBottom: '6px' }}>
+                    {failedOrUnreadySlots.length} slot(s) incomplete — Review unlocks once all slots are generated or marked manual:
+                  </div>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    {failedOrUnreadySlots.map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => handleMarkSlotManual(s.id)}
+                        className="btn btn-secondary btn-sm"
+                        style={{ fontSize: '11px', padding: '4px 10px' }}
+                      >
+                        Mark {s.id} failed - will edit manually
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '8px', flexWrap: 'wrap', gap: '12px' }}>
                 <button type="button" className="btn btn-secondary" onClick={() => setWizardStep(1)}>
                   ← Back to Configure
                 </button>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => {
-                    updateEditorContent(partAHtml, partBHtml, partCHtml);
-                    setWizardStep(3);
-                  }}
-                >
-                  Open Full-Width Editor →
+                <span title={!reviewUnlocked ? 'Generate all parts/slots (or mark failed slots manual) to unlock Review' : ''}>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={!reviewUnlocked}
+                    onClick={() => {
+                      updateEditorContent(partAHtml, partBHtml, partCHtml);
+                      setWizardStep(3);
+                    }}
+                  >
+                    Open Locked Review Studio →
+                  </button>
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* ── STEP 4: FINISH SUMMARY ── */}
+          {wizardStep === 4 && (
+            <div className="card nx-fade-in" style={{ padding: '36px', maxWidth: '760px', width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '20px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', flexWrap: 'wrap' }}>
+                <div>
+                  <span className="badge badge-green" style={{ marginBottom: '10px' }}>Exam Paper Finalized</span>
+                  <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: '26px', fontWeight: 600, color: 'var(--text)', margin: 0 }}>
+                    {config.subject || 'Question Paper'}
+                  </h2>
+                  <p style={{ fontSize: '14px', color: 'var(--text-muted)', marginTop: '6px' }}>
+                    Paper Code: <strong style={{ fontFamily: 'var(--font-mono)', color: 'var(--primary)' }}>{activeQpCode || 'Assigned'}</strong> · Date: {config.date} ({config.session})
+                  </p>
+                </div>
+                {liveCompliance && (
+                  <span className={liveCompliance.overallNeedsReview ? 'badge badge-amber' : 'badge badge-green'}>
+                    {liveCompliance.overallNeedsReview ? `${liveCompliance.needsReviewCount || 0} slot notices` : 'All checks passed'}
+                  </span>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', paddingTop: '8px' }}>
+                <button type="button" className="btn btn-primary" onClick={handleDownloadPdf}>
+                  Download Printable PDF
+                </button>
+                <button type="button" className="btn btn-secondary" onClick={() => setWizardStep(3)}>
+                  Re-open Review Studio
+                </button>
+                <button type="button" className="btn btn-secondary" onClick={() => (onExit ? onExit() : setWizardStep(1))}>
+                  Return to Dashboard
                 </button>
               </div>
             </div>
@@ -1897,7 +2669,7 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
         </div>
       )}
 
-      {/* ── STEP 3: FULL-HEIGHT TWO-PANE WORKSPACE (NO PAGE SCROLL) ── */}
+      {/* ── STEP 3: FULL-HEIGHT TWO-PANE LOCKED REVIEW WORKSPACE (NO PAGE SCROLL) ── */}
       {wizardStep === 3 && (
         <div
           style={{
@@ -1915,7 +2687,51 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
             overflow: 'hidden',
           }}
         >
-          {/* Step 3 Top Action Bar */}
+          {/* Read-Only Foreign Lock Banner */}
+          {lockState.readOnly && (
+            <div style={{
+              background: 'var(--warning-bg, #FFF0C2)',
+              border: '1px solid #E5CE85',
+              color: 'var(--warning-text, #6A4600)',
+              borderRadius: '12px',
+              padding: '8px 14px',
+              fontSize: '13px',
+              fontWeight: 600,
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexShrink: 0,
+            }}>
+              <span>Being edited by {lockState.lockedByName} — opened in read-only mode.</span>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={handleReloadDraft}>
+                Refresh Lock Status
+              </button>
+            </div>
+          )}
+
+          {/* Optimistic Version Conflict Banner (409) */}
+          {versionConflict && (
+            <div style={{
+              background: '#FDECEB',
+              border: '1px solid #F5C2BE',
+              color: '#B42318',
+              borderRadius: '12px',
+              padding: '8px 14px',
+              fontSize: '13px',
+              fontWeight: 600,
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexShrink: 0,
+            }}>
+              <span>This draft was changed in another window.</span>
+              <button type="button" className="btn btn-primary btn-sm" onClick={handleReloadDraft}>
+                Reload
+              </button>
+            </div>
+          )}
+
+          {/* Step 3 Focus Review Bar */}
           <div style={{
             display: 'flex',
             alignItems: 'center',
@@ -1929,11 +2745,10 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
             padding: '8px 14px',
             boxShadow: 'var(--shadow-1)',
           }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setWizardStep(2)}>
-                ← Back
-              </button>
-              <div style={{ width: '1px', height: '20px', background: 'var(--border)' }} />
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              <span className="badge badge-blue" style={{ fontSize: '10.5px', fontWeight: 700 }}>
+                Step 3 · Review Session
+              </span>
               <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text)', fontFamily: 'var(--font-serif)' }}>
                 {config.subject || 'Untitled Paper'}
               </div>
@@ -1942,12 +2757,13 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
                   {activeQpCode}
                 </span>
               )}
-              <span className="badge badge-blue" style={{ fontSize: '10.5px' }}>
-                {config.examType} · Pattern {config.pattern}
+              <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 600 }}>
+                {autosaveStatus === 'saving'
+                  ? 'Saving…'
+                  : (lastAutosaveAt
+                    ? `Draft - saved ${formatTimeHhMm(lastAutosaveAt)}`
+                    : (hasUnsavedChanges ? 'Unsaved changes' : 'Draft ready'))}
               </span>
-              {examStatus === 'COMPLETED' && (
-                <span className="badge badge-green" style={{ fontSize: '10.5px' }}>COMPLETED</span>
-              )}
             </div>
 
             {/* Editor / PDF preview toggle */}
@@ -1977,7 +2793,7 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
               </button>
             </div>
 
-            {/* Save / Complete / PDF actions (existing buttons unchanged) */}
+            {/* Locked Review Actions: Save & Exit, Complete & Finish, Discard */}
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
               <button
                 type="button"
@@ -1990,42 +2806,34 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
               <button
                 type="button"
                 onClick={() => handleSave('DRAFT', { asCopy: true })}
-                disabled={generatingPart !== null || savingStatus !== null}
+                disabled={generatingPart !== null || savingStatus !== null || lockState.readOnly}
                 className="btn btn-secondary btn-sm"
               >
                 {savingStatus === 'COPY' ? 'Copying...' : 'Save as Copy'}
               </button>
               <button
                 type="button"
-                onClick={() => handleSave('DRAFT')}
+                onClick={handleDiscardDraft}
                 disabled={generatingPart !== null || savingStatus !== null}
-                className="btn btn-secondary btn-sm"
+                className="btn btn-danger btn-sm"
               >
-                {savingStatus === 'DRAFT' ? 'Saving Draft...' : 'Save as Draft'}
+                Discard
               </button>
               <button
                 type="button"
-                onClick={() => handleSave('COMPLETED')}
-                disabled={generatingPart !== null || savingStatus !== null}
+                onClick={handleSaveAndExit}
+                disabled={generatingPart !== null || savingStatus !== null || lockState.readOnly}
+                className="btn btn-secondary btn-sm"
+              >
+                {savingStatus === 'DRAFT' ? 'Saving...' : 'Save and Exit'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSave('COMPLETED', { moveToFinish: true })}
+                disabled={generatingPart !== null || savingStatus !== null || lockState.readOnly}
                 className="btn btn-success btn-sm"
               >
-                {savingStatus === 'COMPLETED' ? 'Saving...' : 'Complete & Save'}
-              </button>
-              <div style={{ width: '1px', height: '22px', background: 'var(--border)', alignSelf: 'center', margin: '0 2px' }} />
-              <button
-                type="button"
-                onClick={handleExitWizard}
-                disabled={generatingPart !== null || savingStatus !== null}
-                className="btn btn-secondary btn-sm"
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
-                title="Exit editor and return to Dashboard"
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-                  <polyline points="16 17 21 12 16 7" />
-                  <line x1="21" y1="12" x2="9" y2="12" />
-                </svg>
-                <span>Exit</span>
+                {savingStatus === 'COMPLETED' ? 'Finishing...' : 'Finish & Save'}
               </button>
             </div>
           </div>
@@ -2290,10 +3098,13 @@ const ExamWizard = ({ currentUser, resumeExamId, onExit }) => {
                   <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
                     {rightTab === 'chat' ? (
                       <ExamChatPanel
+                        examId={savedExamId}
+                        readOnly={lockState.readOnly}
                         selectedSlotInfo={selectedSlotInfo}
                         selectedText={selectedText}
                         onClearSlot={() => { setSelectedSlotId(null); setSelectedText(''); }}
                         onClearSelectedText={() => setSelectedText('')}
+                        onClearChat={handleClearChat}
                         messages={chatMessages}
                         sending={chatSending}
                         onSendPrompt={sendSlotEdit}

@@ -14,16 +14,20 @@ const QUICK_ACTIONS = [
 ];
 
 const ExamChatPanel = ({
+  examId,
+  readOnly = false,
   selectedSlotInfo,
   selectedText,
   onClearSlot,
   onClearSelectedText,
+  onClearChat,
   messages,
   sending,
   onSendPrompt,
   onAcceptProposal,
   onRejectProposal,
   onRetryProposal,
+  inputRef,
 }) => {
   const [input, setInput] = useState('');
   const [pairSyncMap, setPairSyncMap] = useState({});
@@ -38,7 +42,7 @@ const ExamChatPanel = ({
   const handleSubmit = (e) => {
     e.preventDefault();
     const trimmed = input.trim();
-    if (!trimmed || sending || !selectedSlotInfo) return;
+    if (!trimmed || sending || !selectedSlotInfo || readOnly) return;
     setInput('');
     onSendPrompt({ instruction: trimmed });
   };
@@ -101,8 +105,29 @@ const ExamChatPanel = ({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
-      {/* Targeted Question Chip Bar */}
-      <div style={{ padding: '12px 14px', borderBottom: '1px solid var(--border)', background: 'var(--canvas)' }}>
+      {/* Targeted Question Chip Bar + Clear Chat Button */}
+      <div style={{ padding: '12px 14px', borderBottom: '1px solid var(--border)', background: 'var(--canvas)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+          <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+            {examId ? `Paper #${examId} Chat` : 'New Paper Chat'}
+          </span>
+          {onClearChat && (
+            <button
+              type="button"
+              disabled={messages.length === 0 || sending || readOnly}
+              onClick={onClearChat}
+              className="btn btn-secondary btn-sm"
+              style={{
+                padding: '3px 9px',
+                fontSize: '11px',
+                opacity: (messages.length === 0 || sending || readOnly) ? 0.5 : 1,
+              }}
+              title="Clear all chat messages for this paper"
+            >
+              Clear chat
+            </button>
+          )}
+        </div>
         {selectedSlotInfo ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
@@ -183,14 +208,14 @@ const ExamChatPanel = ({
           <button
             key={qa.label}
             type="button"
-            disabled={!selectedSlotInfo || sending}
+            disabled={!selectedSlotInfo || sending || readOnly}
             onClick={() => onSendPrompt({ instruction: qa.prompt, isPair: qa.isPair, isCheckOnly: qa.isCheckOnly })}
             className="btn btn-secondary btn-sm"
             style={{
               padding: '4px 9px',
               fontSize: '11px',
               borderRadius: '9999px',
-              opacity: !selectedSlotInfo ? 0.55 : 1,
+              opacity: (!selectedSlotInfo || readOnly) ? 0.55 : 1,
             }}
           >
             {qa.label}
@@ -354,7 +379,7 @@ const ExamChatPanel = ({
                     <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', paddingTop: '2px' }}>
                       <button
                         type="button"
-                        disabled={sending}
+                        disabled={sending || readOnly}
                         onClick={() => onAcceptProposal(m.id, idx, applyToSibling)}
                         className={prop.valid ? 'btn btn-success btn-sm' : 'btn btn-secondary btn-sm'}
                         style={{
@@ -367,6 +392,7 @@ const ExamChatPanel = ({
                       </button>
                       <button
                         type="button"
+                        disabled={readOnly}
                         onClick={() => onRejectProposal(m.id, idx)}
                         className="btn btn-secondary btn-sm"
                         style={{ fontSize: '11px', padding: '5px 10px' }}
@@ -375,7 +401,7 @@ const ExamChatPanel = ({
                       </button>
                       <button
                         type="button"
-                        disabled={sending}
+                        disabled={sending || readOnly}
                         onClick={() => onRetryProposal(m.id)}
                         className="btn btn-secondary btn-sm"
                         style={{ fontSize: '11px', padding: '5px 10px' }}
@@ -408,11 +434,14 @@ const ExamChatPanel = ({
       {/* Input Form */}
       <form onSubmit={handleSubmit} style={{ padding: '12px 14px', borderTop: '1px solid var(--border)', display: 'flex', gap: '8px', background: '#FFFFFF' }}>
         <input
+          ref={inputRef}
           type="text"
           value={input}
-          disabled={!selectedSlotInfo || sending}
+          disabled={!selectedSlotInfo || sending || readOnly}
           onChange={(e) => setInput(e.target.value)}
-          placeholder={selectedSlotInfo ? `Edit ${formatSlotChipLabel(selectedSlotInfo.slotId)} (e.g. "make this K4 with a table")…` : 'Select a question row first…'}
+          placeholder={readOnly
+            ? 'Read-only: draft is locked by another user'
+            : (selectedSlotInfo ? `Edit ${formatSlotChipLabel(selectedSlotInfo.slotId)} (e.g. "make this K4 with a table")…` : 'Select a question row first…')}
           style={{
             flex: 1,
             height: '38px',
@@ -426,7 +455,7 @@ const ExamChatPanel = ({
         />
         <button
           type="submit"
-          disabled={!selectedSlotInfo || sending || !input.trim()}
+          disabled={!selectedSlotInfo || sending || readOnly || !input.trim()}
           className="btn btn-primary btn-sm"
           style={{ height: '38px', padding: '0 14px' }}
         >

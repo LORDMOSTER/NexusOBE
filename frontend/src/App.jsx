@@ -9,6 +9,7 @@ import PortalSelector from './pages/PortalSelector';
 import ProtectedRoute from './components/ProtectedRoute';
 import { SettingsProvider } from './context/SettingsContext';
 import { ToastProvider, ConfirmProvider } from './components/Notifications';
+import { resetUploadStoreSession } from './utils/historicalUploadStore';
 
 function AppContent() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -17,7 +18,7 @@ function AppContent() {
     const path = window.location.pathname;
     if (path === '/admin') return 'admin';
     if (path === '/selector') return 'selector';
-    if (path === '/faculty') return 'faculty';
+    if (path === '/faculty' || path.startsWith('/faculty/')) return 'faculty';
     if (path === '/signup') return 'signup';
     return 'login';
   });
@@ -27,7 +28,7 @@ function AppContent() {
       const path = window.location.pathname;
       if (path === '/admin') setCurrentView('admin');
       else if (path === '/selector') setCurrentView('selector');
-      else if (path === '/faculty') setCurrentView('faculty');
+      else if (path === '/faculty' || path.startsWith('/faculty/')) setCurrentView('faculty');
       else if (path === '/signup') setCurrentView('signup');
       else setCurrentView('login');
     };
@@ -57,6 +58,7 @@ function AppContent() {
   };
 
   const handleLogout = () => {
+    resetUploadStoreSession();
     setIsAuthenticated(false);
     setCurrentUser(null);
     handleNavigate('login');

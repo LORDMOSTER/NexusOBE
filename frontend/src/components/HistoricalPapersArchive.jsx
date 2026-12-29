@@ -3,11 +3,19 @@ import { useToast, useConfirm } from './Notifications';
 import CropReviewModal from './CropReviewModal';
 import {
   subscribeUploadStore,
+  setUploadStoreUser,
+  setUploadAreaCourseId,
   getUploadState,
   getDraftState,
   setDraftState,
-  startHistoricalUpload,
+  queueHistoricalUploads,
+  openStructureCheckModal,
+  skipJobConfirmation,
+  retryArchiveJob,
+  notifyExamDeletedFromStore,
 } from '../utils/historicalUploadStore';
+
+const MAX_FILE_BYTES = 25 * 1024 * 1024; // 25 MB per PDF/image
 
 const API_BASE = 'http://localhost:8080/api/historical-exams';
 
@@ -58,6 +66,18 @@ const REPLICA_PAPER_CSS = `
   break-inside: avoid;
   page-break-inside: avoid;
 }
+@keyframes nxSpin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+.nx-spin {
+  animation: nxSpin 1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .nx-spin {
+    animation: none;
+  }
+}
 `;
 
 const HistoricalPapersArchive = ({ course, currentUser }) => {
@@ -70,19 +90,32 @@ const HistoricalPapersArchive = ({ course, currentUser }) => {
 
   // Synced per-course upload & draft state (survives switching subjects/tabs)
   const [, setStoreTick] = useState(0);
-  useEffect(() => subscribeUploadStore(() => setStoreTick(t => t + 1)), []);
+  useEffect(() => {
+    setUploadStoreUser(currentUser);
+    return subscribeUploadStore(() => setStoreTick(t => t + 1));
+  }, [currentUser]);
 
   const courseId = course?.courseId;
+
+  useEffect(() => {
+    setUploadAreaCourseId(courseId || null);
+    return () => setUploadAreaCourseId(null);
+  }, [courseId]);
   const uploadState = getUploadState(courseId);
   const draftState = getDraftState(courseId);
-  const selectedFile = draftState.selectedFile;
+  const selectedFiles = Array.isArray(draftState.selectedFiles) ? draftState.selectedFiles : [];
   const examYear = draftState.examYear;
   const examMonth = draftState.examMonth;
   const qpCode = draftState.qpCode;
   const isProcessing = uploadState.isProcessing;
   const processStep = uploadState.processStep;
+  const uploadPercent = Math.max(0, Math.min(100, Number(uploadState.percent) || 0));
+  const uploadStage = uploadState.stage || 'Processing';
+  const completedQuestions = uploadState.completedQuestions || 0;
+  const totalQuestions = uploadState.totalQuestions || 0;
 
-  const setSelectedFile = (file) => setDraftState(courseId, { selectedFile: file });
+  const [fileValidationError, setFileValidationError] = useState('');
+  const setSelectedFiles = (files) => setDraftState(courseId, { selectedFiles: files });
   const setExamYear = (val) => setDraftState(courseId, { examYear: val });
   const setExamMonth = (val) => setDraftState(courseId, { examMonth: val });
   const setQpCode = (val) => setDraftState(courseId, { qpCode: val });
@@ -90,8 +123,104 @@ const HistoricalPapersArchive = ({ course, currentUser }) => {
   // Modal state
   const [activeExam, setActiveExam] = useState(null);
   const [reviewExam, setReviewExam] = useState(null);
+  const [batchConfirming, setBatchConfirming] = useState(false);
   const [imgBust, setImgBust] = useState(() => Date.now());
   const fileInputRef = useRef(null);
+
+  const summarizeQuestionsConfirmEligibility = (qList) => {
+    const suggested = (qList || []).filter((q) => (q.tagStatus || 'SUGGESTED').toUpperCase() !== 'CONFIRMED');
+    const eligible = [];
+    const completeAll = [];
+    const skipped = [];
+    const incomplete = [];
+    suggested.forEach((q) => {
+      if (q.marks == null || q.marks <= 0) {
+        skipped.push(`Q${q.questionNumber}: missing marks`);
+        incomplete.push(q);
+      } else if (!q.co) {
+        skipped.push(`Q${q.questionNumber}: missing CO`);
+        incomplete.push(q);
+      } else if (!q.bloomLevel) {
+        skipped.push(`Q${q.questionNumber}: missing Bloom level`);
+        incomplete.push(q);
+      } else {
+        completeAll.push(q);
+        const lowConf = q.confidence != null
+          ? q.confidence < 0.7
+          : (Array.isArray(q.reviewReasons) && q.reviewReasons.includes('LOW_CONFIDENCE'));
+        if (lowConf) {
+          skipped.push(`Q${q.questionNumber}: confidence < 0.70`);
+        } else {
+          eligible.push(q);
+        }
+      }
+    });
+    return { suggested, eligible, completeAll, skipped, incomplete };
+  };
+
+  const coursePendingSummary = summarizeQuestionsConfirmEligibility(
+    papers.flatMap((p) => p.questions || [])
+  );
+
+  const handleConfirmAllCourse = async () => {
+    const examsWithSuggested = papers.filter((p) =>
+      (p.questions || []).some((q) => (q.tagStatus || 'SUGGESTED').toUpperCase() !== 'CONFIRMED')
+    );
+    if (examsWithSuggested.length === 0) return;
+
+    const { eligible, completeAll, skipped, incomplete } = coursePendingSummary;
+    if (eligible.length === 0 && completeAll.length === 0) {
+      setActiveExam(examsWithSuggested[0]);
+      toast('Assign missing CO, Bloom level, or Marks before confirming.', 'info');
+      return;
+    }
+
+    const useManualAll = eligible.length === 0 && completeAll.length > 0;
+    const targetConfirmCount = useManualAll ? completeAll.length : eligible.length;
+    const skippedAfterManual = useManualAll ? incomplete : skipped;
+
+    const previewMsg = useManualAll
+      ? `No items reached >=0.70 AI confidence automatically, so please verify them. Confirm ${completeAll.length} question(s) that already have CO, Bloom, and Marks${incomplete.length > 0 ? ` (${incomplete.length} still missing CO/Bloom/Marks will remain unconfirmed)` : ''}?`
+      : (skipped.length > 0
+        ? `This will confirm ${eligible.length} high-confidence question(s) across ${examsWithSuggested.length} paper(s), and skip ${skipped.length} (${skipped.slice(0, 4).join('; ')}${skipped.length > 4 ? '; …' : ''}).`
+        : `Confirm all ${eligible.length} waiting question(s) across ${examsWithSuggested.length} paper(s)?`);
+
+    const ok = await confirm({
+      title: useManualAll
+        ? `Confirm ${targetConfirmCount} Reviewed Question(s)`
+        : `Confirm All Suggested (${coursePendingSummary.suggested.length})`,
+      message: previewMsg,
+    });
+    if (!ok) return;
+
+    setBatchConfirming(true);
+    let totalConfirmed = 0;
+    let totalSkipped = 0;
+    try {
+      const roleHeader = currentUser?.role ? { 'X-User-Role': currentUser.role } : {};
+      for (const p of examsWithSuggested) {
+        const res = await fetch(`${API_BASE}/${p.id}/confirm-all`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...roleHeader },
+          body: JSON.stringify({ onlyHighConfidence: !useManualAll }),
+        });
+        if (res.ok) {
+          const d = await res.json();
+          totalConfirmed += Number(d.confirmed || 0);
+          totalSkipped += Array.isArray(d.skipped) ? d.skipped.length : skippedAfterManual.length;
+        }
+      }
+      toast(
+        `Confirmed ${totalConfirmed} question(s)${totalSkipped > 0 ? ` (${totalSkipped} still need CO/Bloom/Marks)` : ''}.`,
+        totalConfirmed > 0 ? 'success' : 'info'
+      );
+      await fetchPapers();
+    } catch {
+      toast('Error running batch confirmation.', 'error');
+    } finally {
+      setBatchConfirming(false);
+    }
+  };
 
   /* ─ Fetch papers for current course ─ */
   const fetchPapers = async () => {
@@ -136,36 +265,60 @@ const HistoricalPapersArchive = ({ course, currentUser }) => {
   const handleDrop = (e) => {
     e.preventDefault();
     setIsDragging(false);
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      const file = e.dataTransfer.files[0];
-      validateAndSetFile(file);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      validateAndAddFiles(Array.from(e.dataTransfer.files));
     }
   };
 
-  const validateAndSetFile = (file) => {
-    const valid = file.name.endsWith('.pdf') || file.type.startsWith('image/');
-    if (!valid) {
-      toast('Please upload a PDF document or scanned image.', 'warning');
-      return;
+  const validateAndAddFiles = (incomingList) => {
+    setFileValidationError('');
+    const rejected = [];
+    const accepted = [...selectedFiles];
+    for (const file of incomingList) {
+      const validType = file.name.toLowerCase().endsWith('.pdf') || (file.type && file.type.startsWith('image/'));
+      if (!validType) {
+        rejected.push(`${file.name} (not a PDF or image)`);
+        continue;
+      }
+      if (file.size === 0 || file.size > MAX_FILE_BYTES) {
+        rejected.push(`${file.name} (exceeds 25 MB limit or empty)`);
+        continue;
+      }
+      const exists = accepted.some(f => f.name === file.name && f.size === file.size);
+      if (!exists) accepted.push(file);
     }
-    setSelectedFile(file);
-    toast(`Selected: ${file.name}`, 'info');
+    if (rejected.length > 0) {
+      const msg = `Skipped invalid file(s): ${rejected.join(', ')}`;
+      setFileValidationError(msg);
+      toast(msg, 'warning');
+    }
+    setSelectedFiles(accepted);
+    if (accepted.length > selectedFiles.length) {
+      toast(`Added ${accepted.length - selectedFiles.length} file(s) to upload list.`, 'info');
+    }
   };
 
-  /* ─ Upload & Execute AI Extraction Pipeline ─ */
+  const removeSelectedFile = (idx, e) => {
+    e.stopPropagation();
+    setSelectedFiles(selectedFiles.filter((_, i) => i !== idx));
+  };
+
+  /* ─ Queue One or Multiple PDFs to Background Archive Executor ─ */
   const handleUpload = async (e) => {
     e.preventDefault();
-    if (!selectedFile) {
-      toast('Please select or drop a question paper PDF.', 'warning');
+    if (selectedFiles.length === 0) {
+      toast('Please select or drop one or more question paper PDFs.', 'warning');
       return;
     }
     if (fileInputRef.current) fileInputRef.current.value = '';
-    await startHistoricalUpload({
+    setFileValidationError('');
+    await queueHistoricalUploads({
       courseId: course.courseId,
-      selectedFile,
+      selectedFiles,
       examYear,
       examMonth,
       qpCode,
+      currentUser,
       toast,
     });
   };
@@ -182,6 +335,7 @@ const HistoricalPapersArchive = ({ course, currentUser }) => {
     try {
       const res = await fetch(`http://localhost:8080/api/historical-exams/${paperId}`, { method: 'DELETE' });
       if (res.ok) {
+        notifyExamDeletedFromStore(paperId);
         toast('Historical paper deleted.', 'success');
         fetchPapers();
       } else {
@@ -388,17 +542,21 @@ const HistoricalPapersArchive = ({ course, currentUser }) => {
               type="file"
               ref={fileInputRef}
               accept=".pdf,image/*"
+              multiple
               style={{ display: 'none' }}
-              disabled={isProcessing}
-              onChange={(e) => e.target.files?.[0] && validateAndSetFile(e.target.files[0])}
+              onChange={(e) => {
+                if (e.target.files && e.target.files.length > 0) {
+                  validateAndAddFiles(Array.from(e.target.files));
+                }
+              }}
             />
             
             <div style={{ marginBottom: '8px', color: '#1D4ED8' }}>
               {isProcessing ? (
-                <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" style={{ animation: 'spin 1.5s linear infinite' }}>
-                  <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>
+                <svg className="nx-spin" width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21 12a9 9 0 1 1-6.219-8.56" />
                 </svg>
-              ) : selectedFile ? (
+              ) : selectedFiles.length > 0 ? (
                 <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
                   <polyline points="14 2 14 8 20 8"/>
@@ -414,22 +572,51 @@ const HistoricalPapersArchive = ({ course, currentUser }) => {
               )}
             </div>
             
-            {selectedFile ? (
-              <div>
+            {selectedFiles.length > 0 ? (
+              <div style={{ width: '100%', maxWidth: '540px', display: 'flex', flexDirection: 'column', gap: '8px', alignItems: 'center' }}>
                 <div style={{ fontWeight: '600', fontSize: '14px', color: '#0B1324' }}>
-                  {selectedFile.name}
+                  {selectedFiles.length} {selectedFiles.length === 1 ? 'file' : 'files'} ready to queue (click to add more)
                 </div>
-                <div style={{ fontSize: '12px', color: '#526079', marginTop: '4px' }}>
-                  {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB • Ready for AI extraction
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', justifyContent: 'center' }}>
+                  {selectedFiles.map((f, idx) => (
+                    <span
+                      key={`${f.name}_${idx}`}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        padding: '4px 10px',
+                        borderRadius: '999px',
+                        background: '#FFFFFF',
+                        border: '1px solid #C2D3FA',
+                        fontSize: '12px',
+                        color: '#0B1324',
+                        fontWeight: 500,
+                      }}
+                    >
+                      <span>{f.name}</span>
+                      <span style={{ color: '#526079', fontSize: '11px' }}>
+                        ({(f.size / (1024 * 1024)).toFixed(2)} MB)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => removeSelectedFile(idx, e)}
+                        style={{ background: 'none', border: 'none', color: '#B42318', fontWeight: 700, cursor: 'pointer', padding: '0 2px' }}
+                        title="Remove file"
+                      >
+                        ✕
+                      </button>
+                    </span>
+                  ))}
                 </div>
               </div>
             ) : (
               <div>
                 <div style={{ fontWeight: '600', fontSize: '14px', color: '#0B1324' }}>
-                  Drag & Drop Past Year Question Paper PDF
+                  Drag & Drop Past Year Question Paper PDFs (Multiple Supported)
                 </div>
                 <div style={{ fontSize: '12px', color: '#526079', marginTop: '4px' }}>
-                  Supports scanned multi-page PDFs or high-res images (Watermarks automatically removed)
+                  Queue multiple PDFs or scans up to 25 MB each. Structure confirmation opens automatically before cropping.
                 </div>
               </div>
             )}
@@ -486,40 +673,206 @@ const HistoricalPapersArchive = ({ course, currentUser }) => {
 
             <button
               type="submit"
-              disabled={!selectedFile || isProcessing}
+              disabled={selectedFiles.length === 0}
               className="btn btn-primary"
               style={{
                 padding: '10px 22px',
                 height: '42px',
                 fontSize: '13px',
                 fontWeight: 600,
-                opacity: (!selectedFile || isProcessing) ? 0.6 : 1,
-                cursor: (!selectedFile || isProcessing) ? 'not-allowed' : 'pointer',
+                opacity: selectedFiles.length === 0 ? 0.6 : 1,
+                cursor: selectedFiles.length === 0 ? 'not-allowed' : 'pointer',
               }}
             >
-              {isProcessing ? 'Processing…' : 'Ingest & Parse'}
+              {selectedFiles.length > 1 ? `Queue ${selectedFiles.length} Papers` : 'Ingest & Parse'}
             </button>
           </div>
 
-          {/* Processing Status Banner */}
+          {fileValidationError && (
+            <div style={{
+              background: '#FDECEB',
+              border: '1px solid #F5C2BE',
+              borderRadius: '10px',
+              padding: '9px 14px',
+              fontSize: '12px',
+              color: '#B42318',
+              fontWeight: 600,
+            }}>
+              {fileValidationError}
+            </div>
+          )}
+
+          {/* Real-Time Progress Bar & Completion Percentage */}
           {isProcessing && (
             <div style={{
-              background: 'rgba(29,78,216,0.08)',
-              border: '1px solid rgba(29,78,216,0.2)',
-              borderRadius: '10px',
+              background: '#F4F6FA',
+              border: '1px solid #C2D3FA',
+              borderRadius: '12px',
               padding: '12px 16px',
               display: 'flex',
+              flexDirection: 'column',
+              gap: '8px',
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                  <div
+                    className="nx-spin"
+                    style={{
+                      width: 16,
+                      height: 16,
+                      border: '2.5px solid #1D4ED8',
+                      borderTopColor: 'transparent',
+                      borderRadius: '50%',
+                      flexShrink: 0,
+                    }}
+                  />
+                  <div style={{ fontSize: '13px', color: '#0B1324', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {processStep || `${uploadStage}...`}
+                  </div>
+                </div>
+                <div style={{
+                  fontFamily: "'JetBrains Mono', monospace",
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  color: '#1D4ED8',
+                  flexShrink: 0,
+                }}>
+                  {uploadPercent}%
+                </div>
+              </div>
+
+              <div style={{
+                width: '100%',
+                height: '8px',
+                borderRadius: '9999px',
+                background: '#DCE2EC',
+                overflow: 'hidden',
+              }}>
+                <div style={{
+                  width: `${uploadPercent}%`,
+                  height: '100%',
+                  borderRadius: '9999px',
+                  background: 'linear-gradient(90deg, #1D4ED8 0%, #2563EB 100%)',
+                  transition: 'width 320ms ease',
+                }} />
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: '#526079' }}>
+                <span>Stage: <strong>{uploadStage}</strong></span>
+                {totalQuestions > 0 && (
+                  <span>{completedQuestions} / {totalQuestions} pages processed</span>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Inline Awaiting Structure Confirmation Banner */}
+          {!isProcessing && uploadState.awaitingJob && (
+            <div style={{
+              background: '#FFF8E1',
+              border: '1px solid #F6D88C',
+              borderRadius: '12px',
+              padding: '12px 16px',
+              display: 'flex',
+              justifyContent: 'space-between',
               alignItems: 'center',
               gap: '12px',
+              flexWrap: 'wrap',
             }}>
-              <div style={{ width: 18, height: 18, border: '2px solid #1D4ED8', borderTopColor: 'transparent', borderRadius: '50%', animation: 'aurora-spin 1s linear infinite' }} />
-              <div style={{ fontSize: '13px', color: '#142766', fontWeight: 500 }}>
-                {processStep}
+              <div style={{ fontSize: '12.5px', color: '#6A4600' }}>
+                <strong>Structure confirmation needed:</strong>{' '}
+                <span>{uploadState.awaitingJob.fileName} is waiting before high-DPI cropping starts.</span>
               </div>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <button
+                  type="button"
+                  onClick={() => skipJobConfirmation(uploadState.awaitingJob.id, currentUser, toast)}
+                  className="btn btn-secondary btn-sm"
+                >
+                  Use auto
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openStructureCheckModal(uploadState.awaitingJob.id)}
+                  className="btn btn-primary btn-sm"
+                >
+                  Check structure
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Inline Failed Job Retry Banner */}
+          {!isProcessing && !uploadState.awaitingJob && uploadState.failedJob && (
+            <div style={{
+              background: '#FDECEB',
+              border: '1px solid #F5C2BE',
+              borderRadius: '12px',
+              padding: '12px 16px',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '12px',
+              flexWrap: 'wrap',
+            }}>
+              <div style={{ fontSize: '12.5px', color: '#B42318' }}>
+                <strong>{uploadState.failedJob.fileName} failed:</strong>{' '}
+                <span>{uploadState.failedJob.errorMessage || 'Processing failed.'}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => retryArchiveJob(uploadState.failedJob.id, currentUser, toast)}
+                className="btn btn-primary btn-sm"
+              >
+                Retry
+              </button>
             </div>
           )}
         </form>
       </div>
+
+      {/* ── COURSE ARCHIVE WAITING FOR CONFIRMATION BANNER ── */}
+      {!loading && coursePendingSummary.suggested.length > 0 && (
+        <div style={{
+          background: '#FFF8E1',
+          border: '1px solid #F6D88C',
+          borderRadius: '14px',
+          padding: '12px 18px',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: '12px',
+          flexWrap: 'wrap',
+        }}>
+          <div style={{ fontSize: '13.5px', fontWeight: 600, color: '#6A4600' }}>
+            {coursePendingSummary.suggested.length} {coursePendingSummary.suggested.length === 1 ? 'question is' : 'questions are'} waiting for confirmation
+            {coursePendingSummary.eligible.length === 0 && (
+              <span style={{ fontWeight: 400, marginLeft: '6px', fontSize: '12.5px' }}>
+                ({coursePendingSummary.completeAll.length > 0
+                  ? `${coursePendingSummary.completeAll.length} have low AI confidence`
+                  : ''}{coursePendingSummary.completeAll.length > 0 && coursePendingSummary.incomplete.length > 0 ? ', ' : ''}{coursePendingSummary.incomplete.length > 0
+                  ? `${coursePendingSummary.incomplete.length} missing CO/Bloom/Marks`
+                  : ''})
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            disabled={batchConfirming}
+            onClick={handleConfirmAllCourse}
+            className="btn btn-primary btn-sm"
+            style={{ fontSize: '12.5px', padding: '7px 14px' }}
+          >
+            {batchConfirming
+              ? 'Confirming…'
+              : (coursePendingSummary.eligible.length > 0
+                ? `Confirm all (${coursePendingSummary.eligible.length})`
+                : (coursePendingSummary.completeAll.length > 0
+                  ? `Review & Confirm (${coursePendingSummary.completeAll.length})`
+                  : 'Open Replica to Tag'))}
+          </button>
+        </div>
+      )}
 
       {/* ── PAPERS LIST ── */}
       {loading ? (
@@ -565,9 +918,11 @@ const HistoricalPapersArchive = ({ course, currentUser }) => {
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '16px' }}>
           {group.map((p) => {
             const qCount = p.questions?.length || 0;
+            const mainCount = p.questions?.filter(q => (q.part || '').toUpperCase() === 'MAIN').length || 0;
             const partACount = p.questions?.filter(q => (q.part || '').toUpperCase() === 'A').length || 0;
             const partBCount = p.questions?.filter(q => (q.part || '').toUpperCase() === 'B').length || 0;
             const partCCount = p.questions?.filter(q => (q.part || '').toUpperCase() === 'C').length || 0;
+            const missingMarksCount = p.questions?.filter(q => q.marks == null).length || 0;
 
             return (
               <div
@@ -604,15 +959,29 @@ const HistoricalPapersArchive = ({ course, currentUser }) => {
                     <span style={{ fontSize: '11px', background: '#E3ECFD', border: '1px solid #C2D3FA', color: '#142766', padding: '2px 8px', borderRadius: '6px', fontWeight: 600 }}>
                       Total: {qCount} Qs
                     </span>
-                    <span style={{ fontSize: '11px', background: '#E3ECFD', border: '1px solid #C2D3FA', color: '#142766', padding: '2px 8px', borderRadius: '6px' }}>
-                      Part A: {partACount}
-                    </span>
-                    <span style={{ fontSize: '11px', background: '#EDF5EE', border: '1px solid #B8D9BC', color: '#2F6B35', padding: '2px 8px', borderRadius: '6px' }}>
-                      Part B: {partBCount}
-                    </span>
+                    {mainCount > 0 && (
+                      <span style={{ fontSize: '11px', background: '#E3ECFD', border: '1px solid #C2D3FA', color: '#142766', padding: '2px 8px', borderRadius: '6px' }}>
+                        Main: {mainCount}
+                      </span>
+                    )}
+                    {partACount > 0 && (
+                      <span style={{ fontSize: '11px', background: '#E3ECFD', border: '1px solid #C2D3FA', color: '#142766', padding: '2px 8px', borderRadius: '6px' }}>
+                        Part A: {partACount}
+                      </span>
+                    )}
+                    {partBCount > 0 && (
+                      <span style={{ fontSize: '11px', background: '#EDF5EE', border: '1px solid #B8D9BC', color: '#2F6B35', padding: '2px 8px', borderRadius: '6px' }}>
+                        Part B: {partBCount}
+                      </span>
+                    )}
                     {partCCount > 0 && (
                       <span style={{ fontSize: '11px', background: '#FFF0C2', border: '1px solid #E5CE85', color: '#6A4600', padding: '2px 8px', borderRadius: '6px' }}>
                         Part C: {partCCount}
+                      </span>
+                    )}
+                    {missingMarksCount > 0 && (
+                      <span style={{ fontSize: '11px', background: '#FFF0C2', border: '1px solid #92600A', color: '#6A4600', padding: '2px 8px', borderRadius: '6px', fontWeight: 600 }}>
+                        Marks missing: {missingMarksCount}
                       </span>
                     )}
                     {p.needsReview && (
@@ -739,6 +1108,7 @@ const BLOOM_SELECT_OPTIONS = ['', 'K1', 'K2', 'K3', 'K4', 'K5', 'K6'];
    ───────────────────────────────────────────────────────────── */
 const ReplicaModal = ({ exam, course, imgBust, onClose, onReview, onRefresh }) => {
   const toast = useToast();
+  const confirm = useConfirm();
   const printRef = useRef(null);
   const [printing, setPrinting] = useState(false);
   const [retagging, setRetagging] = useState(false);
@@ -752,6 +1122,7 @@ const ReplicaModal = ({ exam, course, imgBust, onClose, onReview, onRefresh }) =
   const hasSyllabusUnits = Array.isArray(course?.syllabusUnits) && course.syllabusUnits.length > 0;
 
   const questions = localQuestions;
+  const partMain = questions.filter(q => (q.part || '').toUpperCase() === 'MAIN');
   const partA = questions.filter(q => (q.part || '').toUpperCase() === 'A');
   const partB = questions.filter(q => (q.part || '').toUpperCase() === 'B');
   const partC = questions.filter(q => (q.part || '').toUpperCase() === 'C');
@@ -766,9 +1137,19 @@ const ReplicaModal = ({ exam, course, imgBust, onClose, onReview, onRefresh }) =
   const handleTagEdit = async (q, field, value) => {
     const nextCo = field === 'co' ? value : (q.co || '');
     const nextBloom = field === 'bloomLevel' ? value : (q.bloomLevel || '');
+    const canConfirm = q.marks != null;
+    if (!canConfirm) {
+      toast('Enter marks in Review Crops before confirming this question.', 'warning');
+    }
     setLocalQuestions(prev => prev.map(item =>
       item.id === q.id
-        ? { ...item, [field]: value || null, tagStatus: 'CONFIRMED', needsReview: false, reviewReason: null }
+        ? {
+            ...item,
+            [field]: value || null,
+            tagStatus: canConfirm ? 'CONFIRMED' : 'SUGGESTED',
+            needsReview: canConfirm ? false : item.needsReview,
+            reviewReason: canConfirm ? null : item.reviewReason,
+          }
         : item
     ));
     try {
@@ -778,16 +1159,20 @@ const ReplicaModal = ({ exam, course, imgBust, onClose, onReview, onRefresh }) =
         body: JSON.stringify({
           co: nextCo,
           bloomLevel: nextBloom,
-          tagStatus: 'CONFIRMED',
-          needsReview: false,
-          reviewReason: '',
+          tagStatus: canConfirm ? 'CONFIRMED' : 'SUGGESTED',
+          ...(canConfirm ? { needsReview: false, reviewReason: '' } : {}),
         }),
       });
-      if (!res.ok) throw new Error('Failed to save tag');
-      toast(`Updated Q${q.questionNumber} (${field === 'co' ? 'CO' : 'Bloom'}) & confirmed.`, 'success');
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(errJson.error || 'Failed to save tag');
+      }
+      toast(canConfirm
+        ? `Updated Q${q.questionNumber} (${field === 'co' ? 'CO' : 'Bloom'}) & confirmed.`
+        : `Updated Q${q.questionNumber} (${field === 'co' ? 'CO' : 'Bloom'}). Still needs marks to confirm.`, canConfirm ? 'success' : 'info');
       if (onRefresh) await onRefresh();
-    } catch {
-      toast('Could not save tag update.', 'error');
+    } catch (err) {
+      toast(err.message || 'Could not save tag update.', 'error');
     }
   };
 
@@ -808,13 +1193,65 @@ const ReplicaModal = ({ exam, course, imgBust, onClose, onReview, onRefresh }) =
   };
 
   const handleConfirmAll = async () => {
+    const suggested = questions.filter((q) => (q.tagStatus || 'SUGGESTED').toUpperCase() !== 'CONFIRMED');
+    const eligible = [];
+    const completeAll = [];
+    const skipped = [];
+    const incomplete = [];
+    suggested.forEach((q) => {
+      if (q.marks == null || q.marks <= 0) {
+        skipped.push(`Q${q.questionNumber}: missing marks`);
+        incomplete.push(q);
+      } else if (!q.co) {
+        skipped.push(`Q${q.questionNumber}: missing CO`);
+        incomplete.push(q);
+      } else if (!q.bloomLevel) {
+        skipped.push(`Q${q.questionNumber}: missing Bloom level`);
+        incomplete.push(q);
+      } else {
+        completeAll.push(q);
+        const lowConf = q.confidence != null
+          ? q.confidence < 0.7
+          : (Array.isArray(q.reviewReasons) && q.reviewReasons.includes('LOW_CONFIDENCE'));
+        if (lowConf) skipped.push(`Q${q.questionNumber}: confidence < 0.70`);
+        else eligible.push(q);
+      }
+    });
+
+    if (eligible.length === 0 && completeAll.length === 0) {
+      toast('Assign CO, Bloom level, and Marks to the unassigned questions first.', 'warning');
+      return;
+    }
+
+    const useManualAll = eligible.length === 0 && completeAll.length > 0;
+    const msg = useManualAll
+      ? `Confirm ${completeAll.length} reviewed question(s) that already have CO, Bloom, and Marks${incomplete.length > 0 ? ` (${incomplete.length} missing CO/Bloom/Marks will remain unconfirmed)` : ''}?`
+      : (skipped.length > 0
+        ? `Will confirm ${eligible.length} high-confidence question(s) and skip ${skipped.length}: ${skipped.slice(0, 5).join('; ')}${skipped.length > 5 ? '; …' : ''}.`
+        : `Confirm all ${eligible.length} suggested question(s) for this paper?`);
+
+    const ok = await confirm({
+      title: useManualAll
+        ? `Confirm ${completeAll.length} reviewed question(s)`
+        : `Confirm all suggested (${suggested.length})`,
+      message: msg,
+    });
+    if (!ok) return;
+
     setConfirming(true);
     try {
-      const res = await fetch(`${API_BASE}/${exam.id}/confirm-all`, { method: 'POST' });
+      const res = await fetch(`${API_BASE}/${exam.id}/confirm-all`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ onlyHighConfidence: !useManualAll }),
+      });
       if (!res.ok) throw new Error('Confirm all failed');
-      const updated = await res.json();
-      setLocalQuestions(updated.questions || []);
-      toast('All question tags confirmed.', 'success');
+      const data = await res.json();
+      const updatedExam = data.exam || data;
+      setLocalQuestions(updatedExam.questions || []);
+      const confCount = data.confirmed ?? (useManualAll ? completeAll.length : eligible.length);
+      const skipCount = Array.isArray(data.skipped) ? data.skipped.length : skipped.length;
+      toast(`Confirmed ${confCount} question(s)${skipCount > 0 ? `, skipped ${skipCount}` : ''}.`, confCount > 0 ? 'success' : 'info');
       if (onRefresh) await onRefresh();
     } catch {
       toast('Failed to confirm tags.', 'error');
@@ -826,14 +1263,10 @@ const ReplicaModal = ({ exam, course, imgBust, onClose, onReview, onRefresh }) =
   const renderSectionHeading = (part, list) => {
     if (list.length === 0) return null;
     const sampleMarks = list.find(q => q.marks != null)?.marks;
-    let label = `PART ${part}`;
-    if (part === 'A' && sampleMarks) label += ` — (${list.length} × ${sampleMarks} = ${list.length * sampleMarks} Marks)`;
-    else if (part === 'B' && sampleMarks) {
-      const pairs = Math.ceil(list.length / 2);
-      label += ` — (${pairs} × ${sampleMarks} = ${pairs * sampleMarks} Marks)`;
-    } else if (part === 'C' && sampleMarks) {
-      const pairs = Math.ceil(list.length / 2);
-      label += ` — (${pairs} × ${sampleMarks} = ${pairs * sampleMarks} Marks)`;
+    const logicalCount = list.filter(q => (q.subChoice || '').toLowerCase() !== 'b').length || list.length;
+    let label = part === 'MAIN' ? 'ALL QUESTIONS' : `PART ${part}`;
+    if (sampleMarks != null && logicalCount > 0) {
+      label += ` — (${logicalCount} × ${sampleMarks} = ${logicalCount * sampleMarks} Marks)`;
     }
     return (
       <tr>
@@ -941,7 +1374,11 @@ const ReplicaModal = ({ exam, course, imgBust, onClose, onReview, onRefresh }) =
             </div>
           </td>
           <td style={{ width: '10%', textAlign: 'center', fontWeight: 600 }}>
-            {q.marks != null ? q.marks : '—'}
+            {q.marks != null ? q.marks : (
+              <span style={{ fontSize: '10px', background: '#FFF0C2', color: '#6A4600', padding: '2px 5px', borderRadius: '4px', fontWeight: 700 }}>
+                Missing
+              </span>
+            )}
           </td>
         </tr>
       </React.Fragment>
@@ -1057,7 +1494,7 @@ const ReplicaModal = ({ exam, course, imgBust, onClose, onReview, onRefresh }) =
               className="btn btn-primary btn-sm"
               style={{ fontSize: '12px', padding: '7px 12px', fontWeight: 600, opacity: (confirming || suggestedCount === 0) ? 0.6 : 1 }}
             >
-              {confirming ? 'Confirming…' : `Confirm all${suggestedCount > 0 ? ` (${suggestedCount})` : ''}`}
+              {confirming ? 'Confirming…' : `Confirm all suggested (${suggestedCount})`}
             </button>
             <button
               type="button"
@@ -1162,6 +1599,8 @@ const ReplicaModal = ({ exam, course, imgBust, onClose, onReview, onRefresh }) =
                 </tr>
               </thead>
               <tbody>
+                {renderSectionHeading('MAIN', partMain)}
+                {partMain.map((q, i) => renderQuestionRow(q, `MAIN-${q.id || i}`))}
                 {renderSectionHeading('A', partA)}
                 {partA.map((q, i) => renderQuestionRow(q, `A-${q.id || i}`))}
                 {renderSectionHeading('B', partB)}

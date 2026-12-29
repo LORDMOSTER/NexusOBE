@@ -1,12 +1,97 @@
 /**
- * Module-level store for historical question paper uploads.
- * Keeps in-flight uploads, step progress, and draft file selections
- * alive across subject switches and component unmount/remounts.
+ * Module-level global store for Historical Archive Background Queue Jobs & Draft Selections.
+ * Polls GET /api/historical-exams/jobs every 2 seconds ONLY while any job is active
+ * (QUEUED, ANALYZING, PROCESSING) — no WebSockets or extra dependencies.
  */
 
-const uploads = new Map(); // courseId -> { isProcessing, processStep, fileName, lastCompletedAt }
-const drafts = new Map();  // courseId -> { selectedFile, examYear, examMonth, qpCode }
+const API_JOBS_BASE = 'http://localhost:8080/api/historical-exams/jobs';
+const POLL_INTERVAL_MS = 2000;
+const ACTIVE_STATUSES = new Set(['QUEUED', 'ANALYZING', 'PROCESSING']);
+const LIVE_QUEUE_STATUSES = new Set(['QUEUED', 'ANALYZING', 'AWAITING_CONFIRMATION', 'PROCESSING']);
+
+const drafts = new Map(); // courseId -> { selectedFiles: File[], examYear, examMonth, qpCode }
 const listeners = new Set();
+
+let jobsList = [];
+let dismissedJobIds = new Set();
+let sessionTrackedJobIds = new Set();
+let autoOpenedConfirmIds = new Set();
+let activeConfirmJobId = null;
+let transferState = null; // { courseId, percent, fileCount } while XHR multipart bytes transfer
+let lastPaperRefreshAt = new Map(); // courseId -> timestamp when a job reached DONE/NEEDS_REVIEW
+let pollTimer = null;
+let cachedUser = null;
+let activeUserKey = null;
+let uploadAreaCourseId = null;
+
+function userKeyOf(user) {
+  if (!user || typeof user !== 'object') return null;
+  return user.facultyId || user.email || user.role || null;
+}
+
+export const resetUploadStoreSession = () => {
+  if (pollTimer) {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+  }
+  jobsList = [];
+  dismissedJobIds = new Set();
+  sessionTrackedJobIds = new Set();
+  autoOpenedConfirmIds = new Set();
+  activeConfirmJobId = null;
+  transferState = null;
+  cachedUser = null;
+  activeUserKey = null;
+  uploadAreaCourseId = null;
+  emit();
+};
+
+export const setUploadAreaCourseId = (courseId) => {
+  const normalized = courseId || null;
+  if (uploadAreaCourseId !== normalized) {
+    uploadAreaCourseId = normalized;
+    emit();
+  }
+};
+
+export const getUploadAreaCourseId = () => uploadAreaCourseId;
+
+export const setUploadStoreUser = (currentUser) => {
+  if (currentUser && typeof currentUser === 'object') {
+    const nextKey = userKeyOf(currentUser);
+    if (activeUserKey && nextKey && activeUserKey !== nextKey) {
+      resetUploadStoreSession();
+    }
+    activeUserKey = nextKey;
+    cachedUser = currentUser;
+  }
+};
+
+function resolveUser(currentUser = null) {
+  if (currentUser && typeof currentUser === 'object') {
+    cachedUser = currentUser;
+    return currentUser;
+  }
+  if (cachedUser) return cachedUser;
+  try {
+    return JSON.parse(localStorage.getItem('user') || 'null');
+  } catch {
+    return null;
+  }
+}
+
+function getAuthHeaders(currentUser = null) {
+  const u = resolveUser(currentUser);
+  const headers = {};
+  if (u?.facultyId) headers['X-Faculty-Id'] = u.facultyId;
+  if (u?.role) headers['X-User-Role'] = u.role;
+  return headers;
+}
+
+function getCreatedBy(currentUser = null) {
+  const u = resolveUser(currentUser);
+  return u?.facultyId || 'admin';
+}
 
 const emit = () => {
   listeners.forEach(fn => {
@@ -19,22 +104,9 @@ export const subscribeUploadStore = (listener) => {
   return () => listeners.delete(listener);
 };
 
-export const getUploadState = (courseId) => {
-  if (!courseId) return { isProcessing: false, processStep: '', fileName: '', lastCompletedAt: 0 };
-  return uploads.get(courseId) || { isProcessing: false, processStep: '', fileName: '', lastCompletedAt: 0 };
-};
-
-export const getActiveUploadCourseIds = () => {
-  const active = new Set();
-  for (const [id, st] of uploads.entries()) {
-    if (st.isProcessing) active.add(id);
-  }
-  return active;
-};
-
 export const getDraftState = (courseId) => {
-  if (!courseId) return { selectedFile: null, examYear: '', examMonth: '', qpCode: '' };
-  return drafts.get(courseId) || { selectedFile: null, examYear: '', examMonth: '', qpCode: '' };
+  if (!courseId) return { selectedFiles: [], examYear: '', examMonth: '', qpCode: '' };
+  return drafts.get(courseId) || { selectedFiles: [], examYear: '', examMonth: '', qpCode: '' };
 };
 
 export const setDraftState = (courseId, patch) => {
@@ -44,83 +116,360 @@ export const setDraftState = (courseId, patch) => {
   emit();
 };
 
-export const startHistoricalUpload = async ({ courseId, selectedFile, examYear, examMonth, qpCode, toast }) => {
-  if (!courseId || !selectedFile) return;
+const isOrphanFinished = (job) => (
+  (job.status === 'DONE' || job.status === 'NEEDS_REVIEW') && !job.examId
+);
 
-  const setProgress = (patch) => {
-    const prev = getUploadState(courseId);
-    uploads.set(courseId, { ...prev, ...patch });
-    emit();
-  };
+export const getAllJobs = () => jobsList.filter(j => (
+  !dismissedJobIds.has(j.id)
+  && !isOrphanFinished(j)
+  && (LIVE_QUEUE_STATUSES.has(j.status) || sessionTrackedJobIds.has(j.id))
+));
 
-  setProgress({
-    isProcessing: true,
-    processStep: '1/4: Preprocessing & Eradicating Watermarks...',
-    fileName: selectedFile.name,
-  });
+export const getActiveConfirmJob = () => {
+  if (!activeConfirmJobId) return null;
+  return jobsList.find(j => j.id === activeConfirmJobId && j.status === 'AWAITING_CONFIRMATION') || null;
+};
 
-  const formData = new FormData();
-  formData.append('file', selectedFile);
-  formData.append('courseId', courseId);
-  if (examYear) formData.append('examYear', examYear);
-  if (examMonth) formData.append('examMonth', examMonth);
-  if (qpCode) formData.append('qpCode', qpCode);
+export const openStructureCheckModal = (jobId) => {
+  activeConfirmJobId = jobId;
+  emit();
+};
 
-  const timer1 = setTimeout(() => {
-    if (getUploadState(courseId).isProcessing) {
-      setProgress({ processStep: '2/4: Running Tess4J OCR Engine on cleaned pages...' });
-    }
-  }, 3000);
-  const timer2 = setTimeout(() => {
-    if (getUploadState(courseId).isProcessing) {
-      setProgress({ processStep: '3/4: Ollama Local LLM synthesizing OBE JSON structure...' });
-    }
-  }, 7000);
-  const timer3 = setTimeout(() => {
-    if (getUploadState(courseId).isProcessing) {
-      setProgress({ processStep: '4/4: Persisting to PostgreSQL & ChromaDB vector index...' });
-    }
-  }, 15000);
+export const closeStructureCheckModal = () => {
+  if (activeConfirmJobId != null) {
+    autoOpenedConfirmIds.add(activeConfirmJobId);
+  }
+  activeConfirmJobId = null;
+  emit();
+};
 
+export const dismissArchiveJob = async (jobId, currentUser = null) => {
+  dismissedJobIds.add(jobId);
+  sessionTrackedJobIds.delete(jobId);
+  jobsList = jobsList.filter(j => j.id !== jobId);
+  emit();
   try {
-    const res = await fetch('http://localhost:8080/api/historical-exams/upload', {
-      method: 'POST',
-      body: formData,
+    await fetch(`${API_JOBS_BASE}/${jobId}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(currentUser),
     });
+  } catch { /* ignore network cleanup failures */ }
+};
 
-    clearTimeout(timer1);
-    clearTimeout(timer2);
-    clearTimeout(timer3);
+export const clearFinishedArchiveJobs = async (currentUser = null, toast = null) => {
+  const user = resolveUser(currentUser);
+  const finishedIds = new Set(
+    jobsList.filter(j => !LIVE_QUEUE_STATUSES.has(j.status)).map(j => j.id)
+  );
+  for (const id of finishedIds) {
+    dismissedJobIds.add(id);
+    sessionTrackedJobIds.delete(id);
+  }
+  jobsList = jobsList.filter(j => LIVE_QUEUE_STATUSES.has(j.status));
+  emit();
+  try {
+    const owner = encodeURIComponent(getCreatedBy(user));
+    await fetch(`${API_JOBS_BASE}/finished?createdBy=${owner}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(user),
+    });
+  } catch {
+    toast?.('Cleared from queue view.', 'info');
+  }
+};
 
-    if (res.ok) {
-      const saved = await res.json();
-      toast?.(`Successfully ingested historical paper (${courseId}): ${saved.title || saved.qpCode || selectedFile.name}`, 'success');
-      drafts.delete(courseId);
-      uploads.set(courseId, {
-        isProcessing: false,
-        processStep: '',
-        fileName: '',
-        lastCompletedAt: Date.now(),
-      });
-      emit();
-    } else {
-      let msg = `Failed to ingest historical paper (${courseId}).`;
-      try {
-        const errJson = await res.json();
-        msg = errJson.error || msg;
-      } catch {
-        const raw = await res.text();
-        if (raw) msg = raw;
-      }
-      toast?.(msg, 'error');
-      setProgress({ isProcessing: false, processStep: '' });
+export const notifyExamDeletedFromStore = (examId) => {
+  if (!examId) return;
+  const removed = jobsList.filter(j => j.examId === examId).map(j => j.id);
+  removed.forEach(id => {
+    dismissedJobIds.add(id);
+    sessionTrackedJobIds.delete(id);
+  });
+  jobsList = jobsList.filter(j => j.examId !== examId);
+  emit();
+};
+
+export const getActiveUploadCourseIds = () => {
+  const active = new Set();
+  if (transferState?.courseId) active.add(transferState.courseId);
+  for (const j of jobsList) {
+    if (ACTIVE_STATUSES.has(j.status) || j.status === 'AWAITING_CONFIRMATION') {
+      if (j.courseId) active.add(j.courseId);
     }
-  } catch (err) {
-    clearTimeout(timer1);
-    clearTimeout(timer2);
-    clearTimeout(timer3);
-    console.error(err);
-    toast?.('Network error connecting to backend ingestion service. Please ensure the backend server is running on http://localhost:8080.', 'error');
-    setProgress({ isProcessing: false, processStep: '' });
+  }
+  return active;
+};
+
+export const getUploadState = (courseId) => {
+  if (!courseId) {
+    return { isProcessing: false, percent: 0, stage: '', processStep: '', lastCompletedAt: 0 };
+  }
+  if (transferState && transferState.courseId === courseId) {
+    return {
+      isProcessing: true,
+      percent: transferState.percent,
+      stage: 'Uploading',
+      processStep: `Uploading ${transferState.fileCount} file(s) (${transferState.percent}%)...`,
+      lastCompletedAt: lastPaperRefreshAt.get(courseId) || 0,
+    };
+  }
+  const activeJob = jobsList.find(j => j.courseId === courseId && ACTIVE_STATUSES.has(j.status));
+  const awaitingJob = jobsList.find(j => j.courseId === courseId && j.status === 'AWAITING_CONFIRMATION');
+  const failedJob = jobsList.find(j => (
+    j.courseId === courseId
+    && j.status === 'FAILED'
+    && !dismissedJobIds.has(j.id)
+    && sessionTrackedJobIds.has(j.id)
+  ));
+  if (activeJob) {
+    return {
+      isProcessing: true,
+      percent: activeJob.progressPercent ?? 0,
+      stage: activeJob.status,
+      processStep: `${activeJob.fileName}: ${activeJob.currentStep || activeJob.status}`,
+      completedQuestions: activeJob.pagesDone || 0,
+      totalQuestions: activeJob.pagesTotal || 0,
+      awaitingJob,
+      failedJob,
+      lastCompletedAt: lastPaperRefreshAt.get(courseId) || 0,
+    };
+  }
+  return {
+    isProcessing: false,
+    percent: 0,
+    stage: '',
+    processStep: '',
+    completedQuestions: 0,
+    totalQuestions: 0,
+    awaitingJob,
+    failedJob,
+    lastCompletedAt: lastPaperRefreshAt.get(courseId) || 0,
+  };
+};
+
+function mergeJobsAndDetectTransitions(incoming) {
+  const prevById = new Map(jobsList.map(j => [j.id, j]));
+  jobsList = incoming;
+
+  let shouldAutoOpenId = null;
+  for (const job of incoming) {
+    if (LIVE_QUEUE_STATUSES.has(job.status) && !dismissedJobIds.has(job.id)) {
+      sessionTrackedJobIds.add(job.id);
+    }
+    const prev = prevById.get(job.id);
+    if (job.status === 'AWAITING_CONFIRMATION' && !autoOpenedConfirmIds.has(job.id) && activeConfirmJobId == null) {
+      shouldAutoOpenId = job.id;
+      autoOpenedConfirmIds.add(job.id);
+    }
+    const wasActiveOrWaiting = prev && (ACTIVE_STATUSES.has(prev.status) || prev.status === 'AWAITING_CONFIRMATION');
+    if (wasActiveOrWaiting && (job.status === 'DONE' || job.status === 'NEEDS_REVIEW')) {
+      if (job.courseId) lastPaperRefreshAt.set(job.courseId, Date.now());
+    }
+  }
+  if (shouldAutoOpenId != null) {
+    activeConfirmJobId = shouldAutoOpenId;
+  }
+}
+
+function scheduleNextPollIfNeeded(currentUser = null) {
+  const userForPoll = resolveUser(currentUser);
+  if (pollTimer) {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+  }
+  const hasActive = jobsList.some(j => ACTIVE_STATUSES.has(j.status));
+  if (hasActive) {
+    pollTimer = setTimeout(() => {
+      refreshArchiveJobs(userForPoll);
+    }, POLL_INTERVAL_MS);
+  }
+}
+
+export const refreshArchiveJobs = async (currentUser = null) => {
+  const user = resolveUser(currentUser);
+  try {
+    const owner = encodeURIComponent(getCreatedBy(user));
+    const activeOnly = sessionTrackedJobIds.size === 0 ? 'true' : 'false';
+    const res = await fetch(`${API_JOBS_BASE}?createdBy=${owner}&activeOnly=${activeOnly}&page=0&size=20`, {
+      headers: getAuthHeaders(user),
+    });
+    if (res.ok) {
+      const pageData = await res.json();
+      const items = Array.isArray(pageData?.content) ? pageData.content : [];
+      mergeJobsAndDetectTransitions(items);
+      emit();
+      scheduleNextPollIfNeeded(user);
+      return items;
+    }
+  } catch {
+    // Retry on next cycle only if still active
+    scheduleNextPollIfNeeded(user);
+  }
+  return jobsList;
+};
+
+export const queueHistoricalUploads = async ({
+  courseId,
+  selectedFiles,
+  examYear,
+  examMonth,
+  qpCode,
+  currentUser,
+  toast,
+}) => {
+  const files = Array.isArray(selectedFiles) ? selectedFiles.filter(Boolean) : [];
+  if (!courseId || files.length === 0) return null;
+
+  const owner = getCreatedBy(currentUser);
+  const fd = new FormData();
+  files.forEach(f => fd.append('files', f));
+  fd.append('courseId', courseId);
+  fd.append('createdBy', owner);
+  if (examYear) fd.append('examYear', examYear);
+  if (examMonth) fd.append('examMonth', examMonth);
+  if (qpCode) fd.append('qpCode', qpCode);
+
+  transferState = { courseId, percent: 1, fileCount: files.length };
+  emit();
+
+  return new Promise((resolve) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', API_JOBS_BASE, true);
+    const headers = getAuthHeaders(currentUser);
+    Object.entries(headers).forEach(([k, v]) => xhr.setRequestHeader(k, v));
+
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0) {
+        const pct = Math.max(1, Math.min(99, Math.round((ev.loaded / ev.total) * 100)));
+        transferState = { courseId, percent: pct, fileCount: files.length };
+        emit();
+      }
+    };
+
+    xhr.onload = async () => {
+      transferState = null;
+      let payload = null;
+      try {
+        payload = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+      } catch {
+        payload = null;
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        const ids = Array.isArray(payload?.jobIds) ? payload.jobIds : [];
+        ids.forEach(id => {
+          dismissedJobIds.delete(id);
+          sessionTrackedJobIds.add(id);
+        });
+        const count = ids.length || files.length;
+        toast?.(`Queued ${count} PDF${count > 1 ? 's' : ''} for background analysis.`, 'success');
+        drafts.delete(courseId);
+        await refreshArchiveJobs(currentUser);
+        resolve(payload);
+      } else {
+        const msg = payload?.error || 'Failed to queue PDF upload(s).';
+        toast?.(msg, 'error');
+        emit();
+        resolve(null);
+      }
+    };
+
+    xhr.onerror = () => {
+      transferState = null;
+      toast?.('Network error connecting to backend archive queue.', 'error');
+      emit();
+      resolve(null);
+    };
+
+    xhr.send(fd);
+  });
+};
+
+export const confirmJobStructure = async (jobId, editedProposal, currentUser = null, toast = null) => {
+  try {
+    const res = await fetch(`${API_JOBS_BASE}/${jobId}/confirm-structure`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeaders(currentUser),
+      },
+      body: JSON.stringify(editedProposal),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast?.(data.error || 'Could not confirm paper structure.', 'error');
+      return false;
+    }
+    sessionTrackedJobIds.add(jobId);
+    autoOpenedConfirmIds.add(jobId);
+    if (activeConfirmJobId === jobId) activeConfirmJobId = null;
+    toast?.('Confirmed structure. High-DPI cropping & batch tagging started.', 'success');
+    await refreshArchiveJobs(currentUser);
+    return true;
+  } catch {
+    toast?.('Network error starting processing.', 'error');
+    return false;
+  }
+};
+
+export const skipJobConfirmation = async (jobId, currentUser = null, toast = null) => {
+  try {
+    const res = await fetch(`${API_JOBS_BASE}/${jobId}/skip-confirmation`, {
+      method: 'POST',
+      headers: getAuthHeaders(currentUser),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast?.(data.error || 'Could not skip structure check.', 'error');
+      return false;
+    }
+    sessionTrackedJobIds.add(jobId);
+    autoOpenedConfirmIds.add(jobId);
+    if (activeConfirmJobId === jobId) activeConfirmJobId = null;
+    toast?.('Using automatic structure detection.', 'info');
+    await refreshArchiveJobs(currentUser);
+    return true;
+  } catch {
+    toast?.('Network error skipping confirmation.', 'error');
+    return false;
+  }
+};
+
+export const cancelArchiveJob = async (jobId, currentUser = null, toast = null) => {
+  try {
+    const res = await fetch(`${API_JOBS_BASE}/${jobId}/cancel`, {
+      method: 'POST',
+      headers: getAuthHeaders(currentUser),
+    });
+    if (res.ok) {
+      toast?.(`Cancelled job #${jobId}.`, 'info');
+      await refreshArchiveJobs(currentUser);
+    } else {
+      const d = await res.json().catch(() => ({}));
+      toast?.(d.error || 'Could not cancel job.', 'error');
+    }
+  } catch {
+    toast?.('Network error cancelling job.', 'error');
+  }
+};
+
+export const retryArchiveJob = async (jobId, currentUser = null, toast = null) => {
+  try {
+    const res = await fetch(`${API_JOBS_BASE}/${jobId}/retry`, {
+      method: 'POST',
+      headers: getAuthHeaders(currentUser),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok) {
+      dismissedJobIds.delete(jobId);
+      sessionTrackedJobIds.add(jobId);
+      autoOpenedConfirmIds.delete(jobId);
+      toast?.(`Retrying ${d.fileName || `job #${jobId}`}.`, 'info');
+      await refreshArchiveJobs(currentUser);
+    } else {
+      toast?.(d.error || 'Could not retry job.', 'error');
+    }
+  } catch {
+    toast?.('Network error retrying job.', 'error');
   }
 };

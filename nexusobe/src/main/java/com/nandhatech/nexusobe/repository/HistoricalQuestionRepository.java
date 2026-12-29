@@ -10,4 +10,5 @@ import java.util.List;
 public interface HistoricalQuestionRepository extends JpaRepository<HistoricalQuestion, Long> {
     List<HistoricalQuestion> findByHistoricalExam_Id(Long examId);
     List<HistoricalQuestion> findByHistoricalExam_Course_CourseId(String courseId);
+    long countByHistoricalExam_Course_CourseIdAndTagStatus(String courseId, String tagStatus);
 }

@@ -9,7 +9,9 @@ import java.time.LocalDateTime;
 @Table(
     name = "exams",
     indexes = {
-        @Index(name = "idx_exams_paper_code", columnList = "paper_code")
+        @Index(name = "idx_exams_paper_code", columnList = "paper_code"),
+        @Index(name = "idx_exams_createdby_status_upd", columnList = "created_by, status, updated_at"),
+        @Index(name = "idx_exams_faculty_status_upd", columnList = "faculty_ref_id, status, updated_at")
     }
 )
 public class Exam {
@@ -50,6 +52,25 @@ public class Exam {
     @Column(name = "review_reason", columnDefinition = "TEXT")
     private String reviewReason;
 
+    @Column(name = "stage", length = 24)
+    private String stage = "CONFIGURE"; // CONFIGURE | GENERATING | REVIEW | FINISHED
+
+    @Column(name = "last_autosave_at")
+    private LocalDateTime lastAutosaveAt;
+
+    @Column(name = "locked_by_user_id")
+    private Long lockedByUserId;
+
+    @Column(name = "locked_by_name", length = 150)
+    private String lockedByName;
+
+    @Column(name = "lock_expires_at")
+    private LocalDateTime lockExpiresAt;
+
+    @Version
+    @Column(name = "version", columnDefinition = "bigint default 0")
+    private Long version = 0L;
+
     @Column(name = "created_at")
     private LocalDateTime createdAt;
 
@@ -61,12 +82,18 @@ public class Exam {
     @JsonIgnoreProperties({"password", "exams"})
     private Faculty faculty;
 
+    @Column(name = "created_by", length = 80)
+    private String createdBy;
+
     public Exam() {}
 
     public Exam(String title, String status, Faculty faculty) {
         this.title = title;
         this.status = status;
         this.faculty = faculty;
+        if (faculty != null && faculty.getFacultyId() != null) {
+            this.createdBy = faculty.getFacultyId();
+        }
     }
 
     @PrePersist
@@ -74,11 +101,21 @@ public class Exam {
         LocalDateTime now = LocalDateTime.now();
         if (this.createdAt == null) this.createdAt = now;
         this.updatedAt = now;
+        syncCreatedBy();
     }
 
     @PreUpdate
     protected void onUpdate() {
         this.updatedAt = LocalDateTime.now();
+        syncCreatedBy();
+    }
+
+    private void syncCreatedBy() {
+        if ((this.createdBy == null || this.createdBy.isBlank()) && this.faculty != null) {
+            this.createdBy = (this.faculty.getFacultyId() != null && !this.faculty.getFacultyId().isBlank())
+                    ? this.faculty.getFacultyId()
+                    : (this.faculty.getId() != null ? String.valueOf(this.faculty.getId()) : null);
+        }
     }
 
     public Long getId() { return id; }
@@ -105,10 +142,27 @@ public class Exam {
     public void setNeedsReview(Boolean needsReview) { this.needsReview = needsReview; }
     public String getReviewReason() { return reviewReason; }
     public void setReviewReason(String reviewReason) { this.reviewReason = reviewReason; }
+    public String getStage() { return stage != null ? stage : "CONFIGURE"; }
+    public void setStage(String stage) { this.stage = stage; }
+    public LocalDateTime getLastAutosaveAt() { return lastAutosaveAt; }
+    public void setLastAutosaveAt(LocalDateTime lastAutosaveAt) { this.lastAutosaveAt = lastAutosaveAt; }
+    public Long getLockedByUserId() { return lockedByUserId; }
+    public void setLockedByUserId(Long lockedByUserId) { this.lockedByUserId = lockedByUserId; }
+    public String getLockedByName() { return lockedByName; }
+    public void setLockedByName(String lockedByName) { this.lockedByName = lockedByName; }
+    public LocalDateTime getLockExpiresAt() { return lockExpiresAt; }
+    public void setLockExpiresAt(LocalDateTime lockExpiresAt) { this.lockExpiresAt = lockExpiresAt; }
+    public Long getVersion() { return version != null ? version : 0L; }
+    public void setVersion(Long version) { this.version = version; }
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }
     public void setUpdatedAt(LocalDateTime updatedAt) { this.updatedAt = updatedAt; }
     public Faculty getFaculty() { return faculty; }
-    public void setFaculty(Faculty faculty) { this.faculty = faculty; }
+    public void setFaculty(Faculty faculty) {
+        this.faculty = faculty;
+        syncCreatedBy();
+    }
+    public String getCreatedBy() { return createdBy; }
+    public void setCreatedBy(String createdBy) { this.createdBy = createdBy; }
 }

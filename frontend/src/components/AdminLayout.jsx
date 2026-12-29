@@ -5,6 +5,7 @@ import CourseBuilder from '../pages/CourseBuilder';
 import CollegeSettings from '../pages/CollegeSettings';
 import HeaderConfig from '../pages/admin/HeaderConfig';
 import TopNavShell from './TopNavShell';
+import UploadQueueTray from './UploadQueueTray';
 import { SettingsContext } from '../context/SettingsContext';
 
 const Icon = ({ type, size = 16 }) => {
@@ -92,6 +93,7 @@ const AdminLayout = ({ onLogout, currentUser }) => {
       {activeTab === 'curriculum'    && <CourseBuilder currentUser={currentUser} />}
       {activeTab === 'header-config' && <HeaderConfig />}
       {activeTab === 'settings'      && <CollegeSettings currentUser={currentUser} />}
+      <UploadQueueTray currentUser={currentUser} />
     </TopNavShell>
   );
 };

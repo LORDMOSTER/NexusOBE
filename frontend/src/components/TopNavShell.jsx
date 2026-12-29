@@ -1,6 +1,7 @@
-import React, { useState, useEffect, useRef, useLayoutEffect, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useLayoutEffect, useMemo, useContext } from 'react';
 import NexusLogo from './NexusLogo';
 import CommandPalette from './CommandPalette';
+import { SettingsContext } from '../context/SettingsContext';
 
 const TopNavShell = ({
   portalLabel,
@@ -17,6 +18,7 @@ const TopNavShell = ({
   const [cmdOpen, setCmdOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const { reviewFocusMode } = useContext(SettingsContext) || {};
 
   const tabsRef = useRef(null);
   const tabBtnRefs = useRef({});
@@ -48,9 +50,10 @@ const TopNavShell = ({
     return () => window.removeEventListener('resize', updateIndicator);
   }, [activeTab, navItems]);
 
-  // Global Ctrl+K / Cmd+K shortcut
+  // Global Ctrl+K / Cmd+K shortcut (locked during review focus mode)
   useEffect(() => {
     const handleKey = (e) => {
+      if (reviewFocusMode) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCmdOpen(prev => !prev);
@@ -58,7 +61,15 @@ const TopNavShell = ({
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, []);
+  }, [reviewFocusMode]);
+
+  useEffect(() => {
+    if (reviewFocusMode) {
+      setCmdOpen(false);
+      setDrawerOpen(false);
+      setProfileOpen(false);
+    }
+  }, [reviewFocusMode]);
 
   // Close profile dropdown on outside click
   useEffect(() => {
@@ -86,8 +97,17 @@ const TopNavShell = ({
 
   return (
     <div className="nx-shell">
-      {/* ── FLOATING WHITE PILL TOP BAR (16px from top, max-width 1360px) ── */}
-      <div className="nx-topnav-wrapper">
+      {/* ── FLOATING WHITE PILL TOP BAR (greyed & disabled in Review focus mode) ── */}
+      <div
+        className="nx-topnav-wrapper"
+        aria-disabled={reviewFocusMode ? 'true' : undefined}
+        style={reviewFocusMode ? {
+          pointerEvents: 'none',
+          opacity: 0.35,
+          filter: 'grayscale(0.5)',
+          userSelect: 'none',
+        } : undefined}
+      >
         <header className="nx-topnav-pill">
           {/* Left: Brand Lockup */}
           <button

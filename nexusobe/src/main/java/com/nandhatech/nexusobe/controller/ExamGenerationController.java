@@ -12,14 +12,17 @@ import com.nandhatech.nexusobe.repository.ExamRepository;
 import com.nandhatech.nexusobe.repository.FacultyRepository;
 import com.nandhatech.nexusobe.repository.HistoricalQuestionRepository;
 import com.nandhatech.nexusobe.service.*;
+import com.nandhatech.nexusobe.service.ExamConfigValidator.ValidationOutcome;
 import com.nandhatech.nexusobe.service.ExamGenerationJobService.ExamGenerationJob;
 import com.nandhatech.nexusobe.service.ExamSlotValidatorService.ValidationResult;
+import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
@@ -64,6 +67,9 @@ public class ExamGenerationController {
     private ExamCodeService examCodeService;
 
     @Autowired
+    private ExamConfigValidator examConfigValidator;
+
+    @Autowired
     private FacultyRepository facultyRepository;
 
     @Autowired
@@ -79,7 +85,8 @@ public class ExamGenerationController {
         public String units;
         public String subject;
         public String courseId;
-        public int pattern;
+        public int pattern = 1;
+        public String maxMarks;
         public String part; // "A", "B", or "C"
         public Long examId;
         public String model;
@@ -94,6 +101,7 @@ public class ExamGenerationController {
         public String subject;
         public String examType;
         public int pattern = 1;
+        public String maxMarks;
         public String model;
         public Long examId;
         public Long teacherId;
@@ -114,72 +122,115 @@ public class ExamGenerationController {
         public boolean checkOnly;
     }
 
+    private void requireAllowedRole(String userRole) {
+        if (userRole != null && !userRole.isBlank()) {
+            String upper = userRole.trim().toUpperCase(Locale.ROOT);
+            if (!"ROLE_ADMIN".equals(upper) && !"ROLE_HOD".equals(upper) && !"ROLE_FACULTY".equals(upper)) {
+                throw new SecurityException("Unauthorized role for exam generation.");
+            }
+        }
+    }
+
+    @GetMapping("/course-readiness/{courseId}")
+    public ResponseEntity<?> getCourseReadiness(@PathVariable String courseId,
+                                                @RequestHeader(value = "X-User-Role", required = false) String userRole) {
+        requireAllowedRole(userRole);
+        Optional<Course> opt = courseRepository.findById(courseId.trim());
+        if (opt.isEmpty()) {
+            return ResponseEntity.notFound().build();
+        }
+        Course c = opt.get();
+        long confirmedCount = historicalQuestionRepository
+                .countByHistoricalExam_Course_CourseIdAndTagStatus(c.getCourseId(), "CONFIRMED");
+        List<Integer> emptyUnits = new ArrayList<>();
+        Map<Integer, SyllabusUnit> byNum = new LinkedHashMap<>();
+        if (c.getSyllabusUnits() != null) {
+            for (SyllabusUnit u : c.getSyllabusUnits()) {
+                if (u != null && u.getUnitNumber() != null) byNum.put(u.getUnitNumber(), u);
+            }
+        }
+        for (int u = 1; u <= 5; u++) {
+            SyllabusUnit su = byNum.get(u);
+            if (su == null || su.getContent() == null || su.getContent().isBlank()) {
+                emptyUnits.add(u);
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("courseId", c.getCourseId());
+        out.put("courseName", c.getCourseName());
+        out.put("confirmedQuestionCount", confirmedCount);
+        out.put("emptyUnits", emptyUnits);
+        out.put("hasStyleExamples", confirmedCount > 0);
+        return ResponseEntity.ok(out);
+    }
+
     /**
      * Per-part generation endpoint kept backward-compatible for ExamWizard.jsx,
-     * now executed through the deterministic planner -> per-slot JSON generator -> validator -> HTML renderer pipeline.
-     * Also assigns/preserves examId and paperCode via X-Exam-Id / X-Paper-Code headers when examDate is provided.
+     * gated by ExamConfigValidator before any planner or AI call.
      */
     @PostMapping("/generate")
-    public ResponseEntity<String> generateExam(@RequestBody ExamGenerationRequest request) {
-        Course course = resolveCourseOrSynthetic(request.courseId, request.subject, request.units);
-        int pattern = (request.pattern == 2) ? 2 : 1;
-        String examType = (request.examType != null && !request.examType.isBlank()) ? request.examType : "CAT-1";
+    public ResponseEntity<?> generateExam(@Valid @RequestBody ExamGenerationRequest request,
+                                          @RequestHeader(value = "X-User-Role", required = false) String userRole) {
+        requireAllowedRole(userRole);
+        ValidationOutcome cfg = examConfigValidator.validate(
+                request.courseId,
+                request.subject,
+                request.examType,
+                request.pattern,
+                request.maxMarks,
+                request.examDate,
+                request.session
+        );
+        if (!cfg.isValid()) {
+            return ResponseEntity.status(422).body(Map.of(
+                    "code", "CONFIG_INVALID",
+                    "details", cfg.errors
+            ));
+        }
+
+        Course course = cfg.resolvedCourse;
+        int pattern = cfg.pattern;
+        String examType = cfg.blueprintExamType;
         String part = (request.part != null && !request.part.isBlank()) ? request.part.trim().toUpperCase(Locale.ROOT) : "A";
 
         Long resolvedExamId = request.examId;
         String resolvedPaperCode = null;
-        if (resolvedExamId != null || (request.examDate != null && !request.examDate.isBlank())) {
-            Exam existing = resolvedExamId != null ? examRepository.findById(resolvedExamId).orElse(null) : null;
-            LocalDate effectiveDate = existing != null ? existing.getExamDate() : null;
-            if (request.examDate != null && !request.examDate.isBlank()) {
-                LocalDate parsedDate = examCodeService.parseExamDate(request.examDate);
-                if (existing == null || !parsedDate.equals(existing.getExamDate())) {
-                    examCodeService.validateExamDateNotPast(parsedDate);
-                }
-                effectiveDate = parsedDate;
+        Exam existing = resolvedExamId != null ? examRepository.findById(resolvedExamId).orElse(null) : null;
+        Faculty faculty = existing != null && existing.getFaculty() != null
+                ? existing.getFaculty()
+                : (request.teacherId != null ? facultyRepository.findById(request.teacherId).orElse(null) : null);
+        if (faculty == null) {
+            List<Faculty> allFaculty = facultyRepository.findAll();
+            if (!allFaculty.isEmpty()) faculty = allFaculty.get(0);
+        }
+        if (faculty != null) {
+            Exam targetExam = existing != null ? existing : new Exam();
+            String previousStatus = existing != null ? existing.getStatus() : null;
+            targetExam.setFaculty(faculty);
+            targetExam.setTitle(request.title != null && !request.title.isBlank()
+                    ? request.title.trim()
+                    : (examType + " - " + course.getCourseId() + " " + course.getCourseName()));
+            targetExam.setCourseId(course.getCourseId());
+            targetExam.setExamDate(cfg.examDate);
+            targetExam.setSession(cfg.session);
+            if (targetExam.getStatus() == null || targetExam.getStatus().isBlank()) {
+                targetExam.setStatus("DRAFT");
             }
-            if (effectiveDate != null) {
-                Faculty faculty = existing != null && existing.getFaculty() != null
-                        ? existing.getFaculty()
-                        : (request.teacherId != null ? facultyRepository.findById(request.teacherId).orElse(null) : null);
-                if (faculty == null) {
-                    List<Faculty> allFaculty = facultyRepository.findAll();
-                    if (!allFaculty.isEmpty()) faculty = allFaculty.get(0);
-                }
-                if (faculty != null) {
-                    Exam targetExam = existing != null ? existing : new Exam();
-                    String previousStatus = existing != null ? existing.getStatus() : null;
-                    targetExam.setFaculty(faculty);
-                    targetExam.setTitle(request.title != null && !request.title.isBlank()
-                            ? request.title.trim()
-                            : (examType + " - " + (request.subject != null && !request.subject.isBlank() ? request.subject.trim() : course.getCourseName())));
-                    targetExam.setCourseId(course.getCourseId());
-                    targetExam.setExamDate(effectiveDate);
-                    targetExam.setSession(examCodeService.normalizeSession(
-                            request.session != null && !request.session.isBlank()
-                                    ? request.session
-                                    : (existing != null ? existing.getSession() : null)));
-                    if (targetExam.getStatus() == null || targetExam.getStatus().isBlank()) {
-                        targetExam.setStatus("DRAFT");
-                    }
-                    if (targetExam.getCreatedAt() == null) {
-                        targetExam.setCreatedAt(LocalDateTime.now());
-                    }
-                    targetExam.setUpdatedAt(LocalDateTime.now());
-                    String resolvedCourseCode = (course.getCourseId() != null && !course.getCourseId().isBlank())
-                            ? course.getCourseId() : request.subject;
-                    Exam saved = examCodeService.saveExamWithCodePolicy(
-                            targetExam, previousStatus, resolvedCourseCode, examType, effectiveDate, false);
-                    resolvedExamId = saved.getId();
-                    resolvedPaperCode = saved.getPaperCode();
-                }
+            if (!"COMPLETED".equalsIgnoreCase(targetExam.getStatus())) {
+                targetExam.setStage("GENERATING");
             }
+            if (targetExam.getCreatedAt() == null) {
+                targetExam.setCreatedAt(LocalDateTime.now());
+            }
+            targetExam.setUpdatedAt(LocalDateTime.now());
+            Exam saved = examCodeService.saveExamWithCodePolicy(
+                    targetExam, previousStatus, course.getCourseId(), examType, cfg.examDate, false);
+            resolvedExamId = saved.getId();
+            resolvedPaperCode = saved.getPaperCode();
         }
 
         ExamPlan plan = plannerService.buildPlan(course, examType, pattern);
-        List<HistoricalQuestion> archive = (course.getCourseId() != null && !course.getCourseId().isBlank())
-                ? historicalQuestionRepository.findByHistoricalExam_Course_CourseId(course.getCourseId())
-                : Collections.emptyList();
+        List<HistoricalQuestion> archive = historicalQuestionRepository.findByHistoricalExam_Course_CourseId(course.getCourseId());
 
         List<GeneratedSlotResult> slotResults = slotGeneratorService.generateSlots(
                 plan, part, archive, request.model, null);
@@ -202,50 +253,39 @@ public class ExamGenerationController {
     /**
      * Launches full-paper asynchronous slot-by-slot generation and assigns the unique
      * paperCode + validated examDate/session immediately on the Exam record.
+     * Gated by ExamConfigValidator: returns HTTP 422 {code:"CONFIG_INVALID", details:[...]} on failure.
      */
     @PostMapping("/generate-paper")
-    public ResponseEntity<?> generatePaperAsync(@RequestBody GeneratePaperRequest request) {
+    public ResponseEntity<?> generatePaperAsync(@Valid @RequestBody GeneratePaperRequest request,
+                                                @RequestHeader(value = "X-User-Role", required = false) String userRole) {
+        requireAllowedRole(userRole);
         if (request == null) {
             return ResponseEntity.badRequest().body(Map.of("error", "Request body is required."));
         }
 
-        Course course = resolveCourseOrSynthetic(request.courseId, request.subject, null);
-        int pattern = (request.pattern == 2) ? 2 : 1;
-        String examType = (request.examType != null && !request.examType.isBlank()) ? request.examType : "CAT-1";
+        ValidationOutcome cfg = examConfigValidator.validate(
+                request.courseId,
+                request.subject,
+                request.examType,
+                request.pattern,
+                request.maxMarks,
+                request.examDate,
+                request.session
+        );
+        if (!cfg.isValid()) {
+            return ResponseEntity.status(422).body(Map.of(
+                    "code", "CONFIG_INVALID",
+                    "details", cfg.errors
+            ));
+        }
+
+        Course course = cfg.resolvedCourse;
+        int pattern = cfg.pattern;
+        String examType = cfg.blueprintExamType;
 
         Exam existing = (request.examId != null)
                 ? examRepository.findById(request.examId).orElse(null)
                 : null;
-
-        LocalDate requestedDate;
-        try {
-            requestedDate = examCodeService.parseExamDate(request.examDate);
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
-        }
-
-        LocalDate effectiveDate;
-        if (existing == null) {
-            try {
-                examCodeService.validateExamDateNotPast(requestedDate);
-            } catch (IllegalArgumentException e) {
-                return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
-            }
-            effectiveDate = requestedDate;
-        } else {
-            boolean dateChanged = requestedDate != null && !requestedDate.equals(existing.getExamDate());
-            if (dateChanged || existing.getExamDate() == null) {
-                LocalDate candidate = requestedDate != null ? requestedDate : existing.getExamDate();
-                try {
-                    examCodeService.validateExamDateNotPast(candidate);
-                } catch (IllegalArgumentException e) {
-                    return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
-                }
-                effectiveDate = candidate;
-            } else {
-                effectiveDate = existing.getExamDate();
-            }
-        }
 
         Faculty faculty = null;
         if (existing != null && existing.getFaculty() != null) {
@@ -263,27 +303,22 @@ public class ExamGenerationController {
             return ResponseEntity.badRequest().body(Map.of("error", "Faculty record not found to own exam."));
         }
 
-        String effectiveSession = examCodeService.normalizeSession(
-                request.session != null && !request.session.isBlank()
-                        ? request.session
-                        : (existing != null ? existing.getSession() : null)
-        );
-        String resolvedCourseCode = (course.getCourseId() != null && !course.getCourseId().isBlank())
-                ? course.getCourseId()
-                : request.subject;
         String resolvedTitle = (request.title != null && !request.title.isBlank())
                 ? request.title.trim()
-                : (examType + " - " + (request.subject != null && !request.subject.isBlank() ? request.subject.trim() : course.getCourseName()));
+                : (examType + " - " + course.getCourseId() + " " + course.getCourseName());
 
         Exam targetExam = existing != null ? existing : new Exam();
         String previousStatus = existing != null ? existing.getStatus() : null;
         targetExam.setFaculty(faculty);
         targetExam.setTitle(resolvedTitle);
         targetExam.setCourseId(course.getCourseId());
-        targetExam.setExamDate(effectiveDate);
-        targetExam.setSession(effectiveSession);
+        targetExam.setExamDate(cfg.examDate);
+        targetExam.setSession(cfg.session);
         if (targetExam.getStatus() == null || targetExam.getStatus().isBlank()) {
             targetExam.setStatus("DRAFT");
+        }
+        if (!"COMPLETED".equalsIgnoreCase(targetExam.getStatus())) {
+            targetExam.setStage("GENERATING");
         }
         if (targetExam.getCreatedAt() == null) {
             targetExam.setCreatedAt(LocalDateTime.now());
@@ -293,9 +328,9 @@ public class ExamGenerationController {
         Exam persistedExam = examCodeService.saveExamWithCodePolicy(
                 targetExam,
                 previousStatus,
-                resolvedCourseCode,
+                course.getCourseId(),
                 examType,
-                effectiveDate,
+                cfg.examDate,
                 false
         );
 
@@ -314,10 +349,13 @@ public class ExamGenerationController {
         response.put("status", job.status);
         response.put("totalSlots", job.totalSlots);
         response.put("plan", job.plan);
+        response.put("partProgress", job.partProgress);
         response.put("examId", persistedExam.getId());
         response.put("paperCode", persistedExam.getPaperCode());
         response.put("examDate", persistedExam.getExamDate());
         response.put("session", persistedExam.getSession());
+        response.put("stage", persistedExam.getStage());
+        response.put("version", persistedExam.getVersion());
         return ResponseEntity.ok(response);
     }
 
@@ -325,7 +363,9 @@ public class ExamGenerationController {
      * Polls generation progress and finished slots for a given jobId.
      */
     @GetMapping("/jobs/{id}")
-    public ResponseEntity<?> getJobStatus(@PathVariable String id) {
+    public ResponseEntity<?> getJobStatus(@PathVariable String id,
+                                          @RequestHeader(value = "X-User-Role", required = false) String userRole) {
+        requireAllowedRole(userRole);
         ExamGenerationJob job = jobService.getJob(id);
         if (job == null) {
             return ResponseEntity.notFound().build();
@@ -343,10 +383,28 @@ public class ExamGenerationController {
         out.put("progressPercent", pct);
         out.put("plan", job.plan);
         out.put("finishedSlots", job.finishedSlots);
+        out.put("partProgress", job.partProgress);
+        out.put("manualFallbackSlots", job.manualFallbackSlots);
         out.put("html", job.html);
         out.put("complianceReport", job.complianceReport);
         out.put("error", job.error);
         return ResponseEntity.ok(out);
+    }
+
+    @PostMapping("/jobs/{jobId}/slots/{slotId}/manual-fallback")
+    public ResponseEntity<?> markSlotManual(@PathVariable String jobId,
+                                            @PathVariable String slotId,
+                                            @RequestHeader(value = "X-User-Role", required = false) String userRole) {
+        requireAllowedRole(userRole);
+        ExamGenerationJob updated = jobService.markSlotManualFallback(jobId, slotId);
+        if (updated == null) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.ok(Map.of(
+                "jobId", updated.jobId,
+                "manualFallbackSlots", updated.manualFallbackSlots,
+                "partProgress", updated.partProgress
+        ));
     }
 
     /**
@@ -506,35 +564,13 @@ public class ExamGenerationController {
         });
     }
 
-    private Course resolveCourseOrSynthetic(String explicitCourseId, String subject, String unitsText) {
-        String cid = null;
-        if (explicitCourseId != null && !explicitCourseId.isBlank()) {
-            cid = explicitCourseId.trim();
-        } else if (subject != null && !subject.isBlank()) {
-            String firstToken = subject.trim().split("\\s+")[0];
-            if (courseRepository.existsById(firstToken)) {
-                cid = firstToken;
-            }
-        }
+    @ExceptionHandler(SecurityException.class)
+    public ResponseEntity<Map<String, String>> handleSecurity(SecurityException e) {
+        return ResponseEntity.status(403).body(Map.of("error", e.getMessage() != null ? e.getMessage() : "Forbidden"));
+    }
 
-        if (cid != null) {
-            Optional<Course> found = courseRepository.findById(cid);
-            if (found.isPresent()) {
-                return found.get();
-            }
-        }
-
-        Course synthetic = new Course();
-        synthetic.setCourseId(cid != null ? cid : "CUSTOM");
-        synthetic.setCourseName(subject != null && !subject.isBlank() ? subject.trim() : "Engineering Subject");
-        List<SyllabusUnit> unitList = new ArrayList<>();
-        String fallbackContent = (unitsText != null && !unitsText.isBlank())
-                ? unitsText
-                : synthetic.getCourseName();
-        for (int u = 1; u <= 5; u++) {
-            unitList.add(new SyllabusUnit(u, "Unit " + u, fallbackContent, synthetic));
-        }
-        synthetic.setSyllabusUnits(unitList);
-        return synthetic;
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<Map<String, Object>> handleMethodArgNotValid(MethodArgumentNotValidException e) {
+        return ResponseEntity.badRequest().body(Map.of("error", "Invalid request parameters."));
     }
 }

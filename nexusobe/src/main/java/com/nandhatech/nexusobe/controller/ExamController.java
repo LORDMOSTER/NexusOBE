@@ -1,18 +1,26 @@
 package com.nandhatech.nexusobe.controller;
 
+import com.nandhatech.nexusobe.dto.exam.ExamSessionDtos.*;
 import com.nandhatech.nexusobe.model.Exam;
+import com.nandhatech.nexusobe.model.ExamChatMessage;
 import com.nandhatech.nexusobe.model.Faculty;
+import com.nandhatech.nexusobe.repository.ExamChatMessageRepository;
 import com.nandhatech.nexusobe.repository.ExamRepository;
 import com.nandhatech.nexusobe.repository.FacultyRepository;
 import com.nandhatech.nexusobe.service.ExamCodeService;
 import jakarta.annotation.PostConstruct;
+import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -26,8 +34,13 @@ import java.util.stream.Collectors;
 @CrossOrigin(origins = "*")
 public class ExamController {
 
+    private static final long EDIT_LOCK_TTL_SECONDS = 90L;
+
     @Autowired
     private ExamRepository examRepository;
+
+    @Autowired
+    private ExamChatMessageRepository examChatMessageRepository;
 
     @Autowired
     private FacultyRepository facultyRepository;
@@ -39,13 +52,22 @@ public class ExamController {
     private JdbcTemplate jdbcTemplate;
 
     @PostConstruct
-    public void dropLegacyNotNullConstraint() {
+    public void dropLegacyNotNullConstraintAndBackfillStage() {
         if (jdbcTemplate == null) return;
         try {
             jdbcTemplate.execute("ALTER TABLE exams ALTER COLUMN faculty_id DROP NOT NULL");
         } catch (Exception ignored) {
             // Column may not exist or constraint already dropped
         }
+        try {
+            jdbcTemplate.execute("UPDATE exams SET version = 0 WHERE version IS NULL");
+        } catch (Exception ignored) {}
+        try {
+            jdbcTemplate.execute("UPDATE exams SET stage = CASE WHEN UPPER(status) = 'COMPLETED' THEN 'FINISHED' ELSE 'REVIEW' END WHERE stage IS NULL");
+        } catch (Exception ignored) {}
+        try {
+            jdbcTemplate.execute("UPDATE exams e SET created_by = (SELECT f.faculty_id FROM faculties f WHERE f.id = e.faculty_ref_id) WHERE e.created_by IS NULL");
+        } catch (Exception ignored) {}
     }
 
     public static class SaveExamRequest {
@@ -58,6 +80,7 @@ public class ExamController {
         public Boolean saveAsCopy;
         public String title;
         public String status;
+        public String stage;
         public String htmlContent;
         public String planJson;
         public String generationReportJson;
@@ -66,7 +89,10 @@ public class ExamController {
     }
 
     @PostMapping("/add")
-    public ResponseEntity<?> saveOrUpdateExam(@RequestBody SaveExamRequest request) {
+    public ResponseEntity<?> saveOrUpdateExam(@RequestBody SaveExamRequest request,
+                                              @RequestHeader(value = "X-User-Id", required = false) Long headerUserId,
+                                              @RequestHeader(value = "X-Faculty-Id", required = false) String headerFacultyId,
+                                              @RequestHeader(value = "X-User-Role", required = false) String userRole) {
         if (request == null) {
             return ResponseEntity.badRequest().body(Map.of("error", "Request body is required."));
         }
@@ -89,6 +115,9 @@ public class ExamController {
         Exam existing = (!forceCopy && request.examId != null)
                 ? examRepository.findById(request.examId).orElse(null)
                 : null;
+        if (existing != null) {
+            assertCanEdit(existing, request.teacherId, headerUserId, headerFacultyId, userRole);
+        }
 
         LocalDate parsedDate;
         try {
@@ -128,6 +157,14 @@ public class ExamController {
 
         exam.setTitle(cleanTitle);
         exam.setStatus(cleanStatus);
+        if (request.stage != null && !request.stage.isBlank()) {
+            exam.setStage(request.stage.trim().toUpperCase(Locale.ROOT));
+        } else if ("COMPLETED".equals(cleanStatus)) {
+            exam.setStage("FINISHED");
+        } else if (exam.getStage() == null || "CONFIGURE".equals(exam.getStage()) || "GENERATING".equals(exam.getStage())) {
+            exam.setStage("REVIEW");
+        }
+        exam.setLastAutosaveAt(LocalDateTime.now());
         if (request.courseId != null && !request.courseId.trim().isEmpty()) {
             exam.setCourseId(request.courseId.trim());
         }
@@ -206,12 +243,352 @@ public class ExamController {
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<?> deleteExam(@PathVariable Long id) {
-        if (!examRepository.existsById(id)) {
+    public ResponseEntity<?> deleteExam(@PathVariable Long id,
+                                        @RequestHeader(value = "X-User-Id", required = false) Long headerUserId,
+                                        @RequestHeader(value = "X-Faculty-Id", required = false) String headerFacultyId,
+                                        @RequestHeader(value = "X-User-Role", required = false) String userRole) {
+        Exam exam = examRepository.findById(id).orElse(null);
+        if (exam == null) {
             return ResponseEntity.notFound().build();
         }
+        assertCanEdit(exam, null, headerUserId, headerFacultyId, userRole);
         examRepository.deleteById(id);
         return ResponseEntity.ok(Map.of("deleted", true));
+    }
+
+    /**
+     * Duplicates ONLY the configuration of an existing paper into a new CONFIGURE-stage draft
+     * with a fresh unique paperCode and no generated question slots.
+     */
+    @PostMapping("/{id}/duplicate")
+    public ResponseEntity<?> duplicateExamConfig(@PathVariable Long id,
+                                                 @RequestHeader(value = "X-User-Id", required = false) Long headerUserId,
+                                                 @RequestHeader(value = "X-Faculty-Id", required = false) String headerFacultyId,
+                                                 @RequestHeader(value = "X-User-Role", required = false) String userRole) {
+        Exam src = examRepository.findById(id).orElse(null);
+        if (src == null) {
+            return ResponseEntity.notFound().build();
+        }
+        assertCanEdit(src, null, headerUserId, headerFacultyId, userRole);
+
+        LocalDate today = examCodeService.todayInAppZone();
+        LocalDate effectiveDate = (src.getExamDate() != null && !src.getExamDate().isBefore(today))
+                ? src.getExamDate()
+                : today;
+
+        Exam copy = new Exam();
+        copy.setFaculty(src.getFaculty());
+        copy.setCreatedBy(src.getCreatedBy());
+        copy.setCourseId(src.getCourseId());
+        copy.setTitle(src.getTitle() != null ? src.getTitle() : "Duplicated Draft");
+        copy.setStatus("DRAFT");
+        copy.setStage("CONFIGURE");
+        copy.setExamDate(effectiveDate);
+        copy.setSession(examCodeService.normalizeSession(src.getSession()));
+        copy.setHtmlContent("");
+        copy.setPlanJson(null);
+        copy.setGenerationReportJson(null);
+        copy.setNeedsReview(false);
+        copy.setReviewReason(null);
+        copy.setCreatedAt(LocalDateTime.now());
+        copy.setUpdatedAt(LocalDateTime.now());
+
+        String courseCode = examCodeService.inferCourseCode(src);
+        String examType = examCodeService.inferExamType(src);
+        Exam saved = examCodeService.saveExamWithCodePolicy(copy, null, courseCode, examType, effectiveDate, true);
+        return ResponseEntity.status(201).body(toDto(saved));
+    }
+
+    /**
+     * Optimistic-locked draft autosave endpoint (HTTP 409 on version conflict, HTTP 423 on foreign active lock).
+     */
+    @PutMapping("/{id}/autosave")
+    public ResponseEntity<?> autosaveDraft(@PathVariable Long id,
+                                           @Valid @RequestBody AutosaveRequest req,
+                                           @RequestHeader(value = "X-User-Id", required = false) Long headerUserId,
+                                           @RequestHeader(value = "X-Faculty-Id", required = false) String headerFacultyId,
+                                           @RequestHeader(value = "X-User-Role", required = false) String userRole) {
+        Exam exam = examRepository.findById(id).orElse(null);
+        if (exam == null) {
+            return ResponseEntity.notFound().build();
+        }
+        Long callerId = req.userId != null ? req.userId : headerUserId;
+        assertCanEdit(exam, callerId, headerUserId, headerFacultyId, userRole);
+
+        LocalDateTime now = LocalDateTime.now();
+        if (exam.getLockedByUserId() != null
+                && callerId != null
+                && !Objects.equals(exam.getLockedByUserId(), callerId)
+                && exam.getLockExpiresAt() != null
+                && exam.getLockExpiresAt().isAfter(now)) {
+            String holder = exam.getLockedByName() != null ? exam.getLockedByName() : ("User #" + exam.getLockedByUserId());
+            return ResponseEntity.status(423).body(Map.of(
+                    "code", "LOCKED",
+                    "message", "Being edited by " + holder,
+                    "lockedByUserId", exam.getLockedByUserId(),
+                    "lockedByName", holder
+            ));
+        }
+
+        if (!Objects.equals(exam.getVersion(), req.version)) {
+            return ResponseEntity.status(409).body(Map.of(
+                    "code", "VERSION_CONFLICT",
+                    "message", "This draft was changed in another window",
+                    "currentVersion", exam.getVersion()
+            ));
+        }
+
+        if (req.htmlContent != null) exam.setHtmlContent(req.htmlContent);
+        if (req.title != null && !req.title.isBlank()) exam.setTitle(req.title.trim());
+        if (req.stage != null && !req.stage.isBlank()) {
+            exam.setStage(req.stage.trim().toUpperCase(Locale.ROOT));
+        } else if (!"COMPLETED".equalsIgnoreCase(exam.getStatus())) {
+            exam.setStage("REVIEW");
+        }
+        if (req.planJson != null && !req.planJson.isBlank()) exam.setPlanJson(req.planJson);
+        if (req.generationReportJson != null && !req.generationReportJson.isBlank()) {
+            exam.setGenerationReportJson(req.generationReportJson);
+        }
+        if (req.needsReview != null) exam.setNeedsReview(req.needsReview);
+        exam.setLastAutosaveAt(now);
+        exam.setUpdatedAt(now);
+
+        try {
+            Exam saved = examRepository.saveAndFlush(exam);
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("id", saved.getId());
+            out.put("version", saved.getVersion());
+            out.put("lastAutosaveAt", saved.getLastAutosaveAt());
+            out.put("stage", saved.getStage());
+            return ResponseEntity.ok(out);
+        } catch (ObjectOptimisticLockingFailureException ex) {
+            return ResponseEntity.status(409).body(Map.of(
+                    "code", "VERSION_CONFLICT",
+                    "message", "This draft was changed in another window"
+            ));
+        }
+    }
+
+    /**
+     * Acquire or renew (heartbeat) a 90-second review edit lock.
+     * Expired locks can be taken over cleanly.
+     */
+    @PostMapping("/{id}/lock")
+    public ResponseEntity<?> acquireOrRenewLock(@PathVariable Long id,
+                                                @Valid @RequestBody LockRequest req,
+                                                @RequestHeader(value = "X-User-Id", required = false) Long headerUserId,
+                                                @RequestHeader(value = "X-Faculty-Id", required = false) String headerFacultyId,
+                                                @RequestHeader(value = "X-User-Role", required = false) String userRole) {
+        Exam exam = examRepository.findById(id).orElse(null);
+        if (exam == null) {
+            return ResponseEntity.notFound().build();
+        }
+        assertCanEdit(exam, req.userId, headerUserId, headerFacultyId, userRole);
+
+        LocalDateTime now = LocalDateTime.now();
+        boolean lockActiveByOther = exam.getLockedByUserId() != null
+                && !Objects.equals(exam.getLockedByUserId(), req.userId)
+                && exam.getLockExpiresAt() != null
+                && exam.getLockExpiresAt().isAfter(now);
+
+        if (lockActiveByOther) {
+            String holder = exam.getLockedByName() != null && !exam.getLockedByName().isBlank()
+                    ? exam.getLockedByName()
+                    : ("User #" + exam.getLockedByUserId());
+            Map<String, Object> lockedBody = new LinkedHashMap<>();
+            lockedBody.put("acquired", false);
+            lockedBody.put("readOnly", true);
+            lockedBody.put("lockedByUserId", exam.getLockedByUserId());
+            lockedBody.put("lockedByName", holder);
+            lockedBody.put("lockExpiresAt", exam.getLockExpiresAt());
+            lockedBody.put("message", "Being edited by " + holder);
+            return ResponseEntity.status(423).body(lockedBody);
+        }
+
+        String displayName = (req.userName != null && !req.userName.isBlank())
+                ? req.userName.trim()
+                : facultyRepository.findById(req.userId).map(Faculty::getFullName).orElse("User #" + req.userId);
+
+        exam.setLockedByUserId(req.userId);
+        exam.setLockedByName(displayName);
+        exam.setLockExpiresAt(now.plusSeconds(EDIT_LOCK_TTL_SECONDS));
+        Exam saved = examRepository.save(exam);
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("acquired", true);
+        out.put("readOnly", false);
+        out.put("lockedByUserId", saved.getLockedByUserId());
+        out.put("lockedByName", saved.getLockedByName());
+        out.put("lockExpiresAt", saved.getLockExpiresAt());
+        out.put("version", saved.getVersion());
+        return ResponseEntity.ok(out);
+    }
+
+    @DeleteMapping("/{id}/lock")
+    public ResponseEntity<?> releaseLock(@PathVariable Long id,
+                                         @RequestParam(value = "userId", required = false) Long userId,
+                                         @RequestHeader(value = "X-User-Id", required = false) Long headerUserId,
+                                         @RequestHeader(value = "X-Faculty-Id", required = false) String headerFacultyId,
+                                         @RequestHeader(value = "X-User-Role", required = false) String userRole) {
+        Exam exam = examRepository.findById(id).orElse(null);
+        if (exam == null) {
+            return ResponseEntity.notFound().build();
+        }
+        Long callerId = userId != null ? userId : headerUserId;
+        assertCanEdit(exam, callerId, headerUserId, headerFacultyId, userRole);
+
+        boolean isAdmin = userRole != null && ("ROLE_ADMIN".equalsIgnoreCase(userRole) || "ROLE_HOD".equalsIgnoreCase(userRole));
+        boolean ownsOrExpired = exam.getLockedByUserId() == null
+                || callerId == null
+                || Objects.equals(exam.getLockedByUserId(), callerId)
+                || (exam.getLockExpiresAt() != null && !exam.getLockExpiresAt().isAfter(LocalDateTime.now()));
+        if (isAdmin || ownsOrExpired) {
+            exam.setLockedByUserId(null);
+            exam.setLockedByName(null);
+            exam.setLockExpiresAt(null);
+            examRepository.save(exam);
+        }
+        return ResponseEntity.ok(Map.of("released", true));
+    }
+
+    /* ── CHAT HISTORY PER PAPER ── */
+
+    @GetMapping("/{id}/chat")
+    public ResponseEntity<?> getChatHistory(@PathVariable Long id,
+                                            @RequestParam(value = "userId", required = false) Long userId,
+                                            @RequestHeader(value = "X-User-Id", required = false) Long headerUserId,
+                                            @RequestHeader(value = "X-Faculty-Id", required = false) String headerFacultyId,
+                                            @RequestHeader(value = "X-User-Role", required = false) String userRole) {
+        Exam exam = examRepository.findById(id).orElse(null);
+        if (exam == null) {
+            return ResponseEntity.notFound().build();
+        }
+        assertCanEdit(exam, userId, headerUserId, headerFacultyId, userRole);
+
+        List<ExamChatMessage> latest = examChatMessageRepository.findTop50ByExam_IdOrderByCreatedAtDescIdDesc(id);
+        List<ExamChatMessage> chronological = new ArrayList<>(latest);
+        Collections.reverse(chronological);
+
+        List<Map<String, Object>> out = new ArrayList<>(chronological.size());
+        for (ExamChatMessage m : chronological) {
+            out.add(toChatDto(m));
+        }
+        return ResponseEntity.ok(out);
+    }
+
+    @PostMapping("/{id}/chat")
+    public ResponseEntity<?> appendChatMessage(@PathVariable Long id,
+                                               @Valid @RequestBody ChatPostRequest req,
+                                               @RequestHeader(value = "X-User-Id", required = false) Long headerUserId,
+                                               @RequestHeader(value = "X-Faculty-Id", required = false) String headerFacultyId,
+                                               @RequestHeader(value = "X-User-Role", required = false) String userRole) {
+        Exam exam = examRepository.findById(id).orElse(null);
+        if (exam == null) {
+            return ResponseEntity.notFound().build();
+        }
+        assertCanEdit(exam, req.userId, headerUserId, headerFacultyId, userRole);
+
+        String role = req.role.trim().toUpperCase(Locale.ROOT);
+        if (!"USER".equals(role) && !"ASSISTANT".equals(role)) {
+            return ResponseEntity.badRequest().body(Map.of("error", "role must be USER or ASSISTANT."));
+        }
+
+        ExamChatMessage msg = new ExamChatMessage();
+        msg.setExam(exam);
+        msg.setRole(role);
+        msg.setContent(req.content.trim());
+        msg.setSlotLabel(req.slotLabel != null ? req.slotLabel.trim() : null);
+        msg.setProposalJson(req.proposalJson);
+        msg.setCreatedAt(LocalDateTime.now());
+        ExamChatMessage saved = examChatMessageRepository.save(msg);
+        return ResponseEntity.status(201).body(toChatDto(saved));
+    }
+
+    @PutMapping("/{id}/chat/{msgId}")
+    public ResponseEntity<?> updateChatProposal(@PathVariable Long id,
+                                                @PathVariable Long msgId,
+                                                @Valid @RequestBody ChatProposalUpdateRequest req,
+                                                @RequestHeader(value = "X-User-Id", required = false) Long headerUserId,
+                                                @RequestHeader(value = "X-Faculty-Id", required = false) String headerFacultyId,
+                                                @RequestHeader(value = "X-User-Role", required = false) String userRole) {
+        Exam exam = examRepository.findById(id).orElse(null);
+        if (exam == null) {
+            return ResponseEntity.notFound().build();
+        }
+        assertCanEdit(exam, req.userId, headerUserId, headerFacultyId, userRole);
+
+        ExamChatMessage msg = examChatMessageRepository.findById(msgId).orElse(null);
+        if (msg == null || msg.getExam() == null || !Objects.equals(msg.getExam().getId(), id)) {
+            return ResponseEntity.notFound().build();
+        }
+        msg.setProposalJson(req.proposalJson);
+        ExamChatMessage saved = examChatMessageRepository.save(msg);
+        return ResponseEntity.ok(toChatDto(saved));
+    }
+
+    @DeleteMapping("/{id}/chat")
+    public ResponseEntity<?> clearChatHistory(@PathVariable Long id,
+                                              @RequestParam(value = "userId", required = false) Long userId,
+                                              @RequestHeader(value = "X-User-Id", required = false) Long headerUserId,
+                                              @RequestHeader(value = "X-Faculty-Id", required = false) String headerFacultyId,
+                                              @RequestHeader(value = "X-User-Role", required = false) String userRole) {
+        Exam exam = examRepository.findById(id).orElse(null);
+        if (exam == null) {
+            return ResponseEntity.notFound().build();
+        }
+        assertCanEdit(exam, userId, headerUserId, headerFacultyId, userRole);
+
+        examChatMessageRepository.deleteByExam_Id(id);
+        return ResponseEntity.ok(Map.of("cleared", true));
+    }
+
+    private void assertCanEdit(Exam exam, Long bodyUserId, Long headerUserId, String headerFacultyId, String userRole) {
+        if (userRole != null && !userRole.isBlank()) {
+            String upper = userRole.trim().toUpperCase(Locale.ROOT);
+            if ("ROLE_ADMIN".equals(upper) || "ROLE_HOD".equals(upper)) {
+                return;
+            }
+            if (!"ROLE_FACULTY".equals(upper)) {
+                throw new SecurityException("Unauthorized role.");
+            }
+        }
+        if (exam.getFaculty() == null) return;
+
+        Long callerId = bodyUserId != null ? bodyUserId : headerUserId;
+        if (callerId != null && !Objects.equals(exam.getFaculty().getId(), callerId)) {
+            throw new SecurityException("You do not have permission to edit or view this exam session.");
+        }
+        if (headerFacultyId != null && !headerFacultyId.isBlank()
+                && exam.getFaculty().getFacultyId() != null
+                && !headerFacultyId.trim().equalsIgnoreCase(exam.getFaculty().getFacultyId().trim())) {
+            throw new SecurityException("You do not have permission to edit or view this exam session.");
+        }
+    }
+
+    private Map<String, Object> toChatDto(ExamChatMessage m) {
+        Map<String, Object> dto = new LinkedHashMap<>();
+        dto.put("id", m.getId());
+        dto.put("examId", m.getExam() != null ? m.getExam().getId() : null);
+        dto.put("role", m.getRole());
+        dto.put("slotLabel", m.getSlotLabel());
+        dto.put("content", m.getContent());
+        dto.put("proposalJson", m.getProposalJson());
+        dto.put("createdAt", m.getCreatedAt());
+        return dto;
+    }
+
+    @ExceptionHandler(SecurityException.class)
+    public ResponseEntity<Map<String, String>> handleForbidden(SecurityException e) {
+        return ResponseEntity.status(403).body(Map.of("error", e.getMessage() != null ? e.getMessage() : "Forbidden"));
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<Map<String, String>> handleValidationError(MethodArgumentNotValidException e) {
+        String msg = e.getBindingResult().getFieldErrors().stream()
+                .map(fe -> fe.getField() + ": " + fe.getDefaultMessage())
+                .findFirst()
+                .orElse("Invalid request payload.");
+        return ResponseEntity.badRequest().body(Map.of("error", msg));
     }
 
     private List<Map<String, Object>> filterAndMap(List<Exam> exams, String query) {
@@ -245,6 +622,12 @@ public class ExamController {
         dto.put("generationReportJson", exam.getGenerationReportJson());
         dto.put("needsReview", exam.getNeedsReview());
         dto.put("reviewReason", exam.getReviewReason());
+        dto.put("stage", exam.getStage());
+        dto.put("version", exam.getVersion());
+        dto.put("lastAutosaveAt", exam.getLastAutosaveAt());
+        dto.put("lockedByUserId", exam.getLockedByUserId());
+        dto.put("lockedByName", exam.getLockedByName());
+        dto.put("lockExpiresAt", exam.getLockExpiresAt());
         if (exam.getFaculty() != null) {
             dto.put("teacherId", exam.getFaculty().getId());
             dto.put("facultyName", exam.getFaculty().getFullName());

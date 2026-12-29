@@ -3,22 +3,33 @@ package com.nandhatech.nexusobe.service;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.nandhatech.nexusobe.dto.HistoricalUploadResponse;
+import com.nandhatech.nexusobe.dto.HistoricalUploadResponse.UploadWarning;
+import com.nandhatech.nexusobe.model.ArchiveJob;
 import com.nandhatech.nexusobe.model.Course;
 import com.nandhatech.nexusobe.model.HistoricalExam;
 import com.nandhatech.nexusobe.model.HistoricalQuestion;
+import com.nandhatech.nexusobe.model.HistoricalQuestion.MarksSource;
 import com.nandhatech.nexusobe.model.SyllabusUnit;
+import com.nandhatech.nexusobe.repository.ArchiveJobRepository;
 import com.nandhatech.nexusobe.repository.CourseRepository;
 import com.nandhatech.nexusobe.repository.HistoricalExamRepository;
 import com.nandhatech.nexusobe.repository.HistoricalQuestionRepository;
 import com.nandhatech.nexusobe.service.QuestionCropperService.CropBox;
 import com.nandhatech.nexusobe.service.QuestionCropperService.CropResult;
 import com.nandhatech.nexusobe.service.QuestionCropperService.CroppedQuestion;
+import jakarta.annotation.PostConstruct;
 import net.sourceforge.tess4j.Tesseract;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.awt.image.BufferedImage;
@@ -30,6 +41,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.LocalDate;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -49,10 +61,55 @@ public class HistoricalExamService {
     private final ImagePreprocessorService imagePreprocessorService;
     private final QuestionCropperService questionCropperService;
     private final QuestionTaggingService questionTaggingService;
+    private final PaperStructureParser paperStructureParser;
     private final NemotronService nemotronService;
     private final ChromaService chromaService;
+    private final PlatformTransactionManager transactionManager;
+    private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private final Map<String, UploadProgress> uploadProgressMap = new ConcurrentHashMap<>();
 
+    @Autowired(required = false)
+    private ArchiveJobRepository archiveJobRepository;
+
+    public static class UploadProgress {
+        public String uploadId;
+        public int percent;
+        public String stage;
+        public String detail;
+        public int completedQuestions;
+        public int totalQuestions;
+        public boolean done;
+        public String error;
+        public long updatedAt = System.currentTimeMillis();
+    }
+
+    @Autowired
+    public HistoricalExamService(CourseRepository courseRepository,
+                                 HistoricalExamRepository historicalExamRepository,
+                                 HistoricalQuestionRepository historicalQuestionRepository,
+                                 ImagePreprocessorService imagePreprocessorService,
+                                 QuestionCropperService questionCropperService,
+                                 QuestionTaggingService questionTaggingService,
+                                 PaperStructureParser paperStructureParser,
+                                 NemotronService nemotronService,
+                                 ChromaService chromaService,
+                                 @Autowired(required = false) PlatformTransactionManager transactionManager,
+                                 @Autowired(required = false) JdbcTemplate jdbcTemplate) {
+        this.courseRepository = courseRepository;
+        this.historicalExamRepository = historicalExamRepository;
+        this.historicalQuestionRepository = historicalQuestionRepository;
+        this.imagePreprocessorService = imagePreprocessorService;
+        this.questionCropperService = questionCropperService;
+        this.questionTaggingService = questionTaggingService;
+        this.paperStructureParser = paperStructureParser != null ? paperStructureParser : new PaperStructureParser();
+        this.nemotronService = nemotronService;
+        this.chromaService = chromaService;
+        this.transactionManager = transactionManager;
+        this.jdbcTemplate = jdbcTemplate;
+    }
+
+    /** Convenience constructor for unit tests without Spring TX/JDBC. */
     public HistoricalExamService(CourseRepository courseRepository,
                                  HistoricalExamRepository historicalExamRepository,
                                  HistoricalQuestionRepository historicalQuestionRepository,
@@ -61,36 +118,103 @@ public class HistoricalExamService {
                                  QuestionTaggingService questionTaggingService,
                                  NemotronService nemotronService,
                                  ChromaService chromaService) {
-        this.courseRepository = courseRepository;
-        this.historicalExamRepository = historicalExamRepository;
-        this.historicalQuestionRepository = historicalQuestionRepository;
-        this.imagePreprocessorService = imagePreprocessorService;
-        this.questionCropperService = questionCropperService;
-        this.questionTaggingService = questionTaggingService;
-        this.nemotronService = nemotronService;
-        this.chromaService = chromaService;
+        this(courseRepository, historicalExamRepository, historicalQuestionRepository,
+                imagePreprocessorService, questionCropperService, questionTaggingService,
+                new PaperStructureParser(), nemotronService, chromaService, null, null);
+    }
+
+    @PostConstruct
+    public void ensureNullableMarksColumn() {
+        if (jdbcTemplate == null) return;
+        try {
+            jdbcTemplate.execute("ALTER TABLE historical_questions ALTER COLUMN marks DROP NOT NULL");
+        } catch (Exception ignored) {
+            // Table may not exist yet or column is already nullable
+        }
     }
 
     /**
-     * End-to-end ingestion pipeline:
-     * PDF/Image -> 200 DPI grayscale + Gaussian background division + deskew
-     * -> Tess4J line-level anchor detection & cropping (with multi-page continuation)
-     * -> Save cleaned pages & crop PNGs
-     * -> Per-crop OCR -> Per-question Ollama CO/Bloom tagging (strictly null if invalid)
-     * -> PostgreSQL + ChromaDB
+     * Backward-compatible wrapper returning the saved HistoricalExam entity.
      */
-    @Transactional
     public HistoricalExam processAndSaveHistoricalExam(MultipartFile file,
                                                        String courseId,
                                                        Integer inputYear,
                                                        String inputMonth,
                                                        String inputQpCode) throws Exception {
+        HistoricalUploadResponse resp = processAndSaveHistoricalExamWithSummary(
+                file, courseId, inputYear, inputMonth, inputQpCode);
+        return historicalExamRepository.findById(resp.examId).orElse(null);
+    }
 
+    public HistoricalUploadResponse processAndSaveHistoricalExamWithSummary(MultipartFile file,
+                                                                            String courseId,
+                                                                            Integer inputYear,
+                                                                            String inputMonth,
+                                                                            String inputQpCode) throws Exception {
+        return processAndSaveHistoricalExamWithSummary(file, courseId, inputYear, inputMonth, inputQpCode, null);
+    }
+
+    public UploadProgress getUploadProgress(String uploadId) {
+        if (uploadId == null || uploadId.isBlank()) {
+            UploadProgress empty = new UploadProgress();
+            empty.percent = 0;
+            empty.stage = "Waiting";
+            empty.detail = "Preparing upload...";
+            return empty;
+        }
+        // Evict stale entries older than 15 minutes
+        long cutoff = System.currentTimeMillis() - (15 * 60 * 1000L);
+        uploadProgressMap.entrySet().removeIf(e -> e.getValue().updatedAt < cutoff);
+        UploadProgress p = uploadProgressMap.get(uploadId);
+        if (p == null) {
+            p = new UploadProgress();
+            p.uploadId = uploadId;
+            p.percent = 5;
+            p.stage = "Starting";
+            p.detail = "Initializing document ingestion...";
+        }
+        return p;
+    }
+
+    private void updateProgress(String uploadId, int percent, String stage, String detail,
+                                int completedQ, int totalQ, boolean done, String error) {
+        if (uploadId == null || uploadId.isBlank()) return;
+        UploadProgress p = new UploadProgress();
+        p.uploadId = uploadId;
+        p.percent = Math.max(0, Math.min(100, percent));
+        p.stage = stage;
+        p.detail = detail;
+        p.completedQuestions = completedQ;
+        p.totalQuestions = totalQ;
+        p.done = done;
+        p.error = error;
+        p.updatedAt = System.currentTimeMillis();
+        uploadProgressMap.put(uploadId, p);
+    }
+
+    /**
+     * Hardened end-to-end ingestion pipeline:
+     * 1. Preprocess document (200 DPI grayscale + Gaussian blur division + deskew)
+     * 2. Parse dynamic paper structure + crop questions (strict "(b)" after OR rule + PSM-6 gap recovery)
+     * 3. Per-crop OCR + Bloom/CO tagging (English verbs + confidence flags)
+     * 4. Persist each question inside its own REQUIRES_NEW transaction so one bad row never fails the upload
+     * 5. Log stage timings at INFO without logging full question text
+     */
+    public HistoricalUploadResponse processAndSaveHistoricalExamWithSummary(MultipartFile file,
+                                                                            String courseId,
+                                                                            Integer inputYear,
+                                                                            String inputMonth,
+                                                                            String inputQpCode,
+                                                                            String uploadId) throws Exception {
+        long tStart = System.nanoTime();
+        updateProgress(uploadId, 6, "Preprocessing", "Validating course and rendering PDF pages at 200 DPI...", 0, 0, false, null);
+
+        try {
         Course course = courseRepository.findById(courseId)
                 .orElseThrow(() -> new IllegalArgumentException("Course not found with ID: " + courseId));
 
         if (file == null || file.isEmpty()) {
-            throw new IllegalArgumentException("Uploaded file is empty");
+            throw new IllegalArgumentException("Uploaded file is empty.");
         }
 
         File tempFile = File.createTempFile("exam_upload_", "_" + sanitizeFileName(file.getOriginalFilename()));
@@ -100,17 +224,28 @@ public class HistoricalExamService {
 
         List<BufferedImage> cleanedPages;
         CropResult cropResult;
+        long preprocessMs;
+        long cropMs;
         try {
+            long tPre = System.nanoTime();
+            updateProgress(uploadId, 10, "Preprocessing", "Cleaning scan background & deskewing pages...", 0, 0, false, null);
             cleanedPages = imagePreprocessorService.processDocument(tempFile);
+            preprocessMs = (System.nanoTime() - tPre) / 1_000_000;
             if (cleanedPages.isEmpty()) {
-                throw new RuntimeException("Could not render any pages from the uploaded file.");
+                throw new IllegalArgumentException("Could not render any pages from the uploaded file.");
             }
+            long tCrop = System.nanoTime();
+            updateProgress(uploadId, 22, "Cropping", "Scanning layout & detecting questions across " + cleanedPages.size() + " page(s)...", 0, 0, false, null);
             cropResult = questionCropperService.detectAndCrop(cleanedPages, DEFAULT_TESSDATA);
+            cropMs = (System.nanoTime() - tCrop) / 1_000_000;
         } finally {
             if (tempFile.exists()) {
                 tempFile.delete();
             }
         }
+
+        int detectedTotal = cropResult.questions != null ? cropResult.questions.size() : 0;
+        updateProgress(uploadId, 34, "Cropping", "Saving cleaned pages (" + detectedTotal + " question slots detected)...", 0, detectedTotal, false, null);
 
         // Resolve header metadata: explicit form value wins, otherwise OCR header
         HeaderInfo headerInfo = extractHeaderFromOcr(cropResult.headerText);
@@ -121,39 +256,42 @@ public class HistoricalExamService {
         String finalQpCode = (inputQpCode != null && !inputQpCode.trim().isEmpty()) ? inputQpCode.trim().toUpperCase()
                 : (headerInfo.qpCode != null && !headerInfo.qpCode.trim().isEmpty() ? headerInfo.qpCode.trim().toUpperCase() : courseId + "-" + finalYear);
 
-        // Save exam first so we have an ID for the upload directory
-        HistoricalExam exam = new HistoricalExam();
-        exam.setCourse(course);
-        exam.setExamYear(finalYear);
-        exam.setExamMonth(finalMonth);
-        exam.setQpCode(finalQpCode);
-        exam.setPaperCode(finalQpCode);
-        exam.setTitle(finalMonth + " " + finalYear + " (" + courseId + ")");
-        exam.setRawOcrText(cropResult.headerText);
-        exam.setPageCount(cleanedPages.size());
-        exam.setNeedsReview(cropResult.needsReview);
-        exam.setReviewReason(cropResult.reviewReasons.isEmpty() ? null : String.join("; ", cropResult.reviewReasons));
-        exam = historicalExamRepository.save(exam);
+        // Create parent HistoricalExam in its own transaction so upload directory and per-question TXs have a valid FK
+        HistoricalExam examSeed = new HistoricalExam();
+        examSeed.setCourse(course);
+        examSeed.setExamYear(finalYear);
+        examSeed.setExamMonth(finalMonth);
+        examSeed.setQpCode(finalQpCode);
+        examSeed.setPaperCode(finalQpCode);
+        examSeed.setTitle(finalMonth + " " + finalYear + " (" + courseId + ")");
+        examSeed.setRawOcrText(cropResult.headerText);
+        examSeed.setPageCount(cleanedPages.size());
+        examSeed.setNeedsReview(cropResult.needsReview);
+        examSeed.setReviewReason(cropResult.reviewReasons.isEmpty() ? null : String.join("; ", cropResult.reviewReasons));
+        HistoricalExam savedExamHeader = runInNewTransaction(() -> historicalExamRepository.save(examSeed));
+        final Long examId = savedExamHeader.getId();
 
-        Path examDir = getExamDir(exam.getId());
+        Path examDir = getExamDir(examId);
         Files.createDirectories(examDir);
 
-        // Persist cleaned full-page PNGs for later re-cropping
         for (int p = 0; p < cleanedPages.size(); p++) {
             Path pagePath = resolveSafe(examDir, "page_" + (p + 1) + ".png");
             imagePreprocessorService.savePng(cleanedPages.get(p), pagePath);
         }
 
-        // Prepare syllabus context for per-question CO/Bloom tagging
-        List<SyllabusUnit> syllabusUnits = course.getSyllabusUnits() != null ? course.getSyllabusUnits() : Collections.emptyList();
-        String syllabusContext = buildSyllabusContext(syllabusUnits);
-
+        // Thread-safe per-call Tess4J instance for crop OCR
         Tesseract cropTesseract = new Tesseract();
         cropTesseract.setDatapath(DEFAULT_TESSDATA);
         cropTesseract.setLanguage("eng");
-        cropTesseract.setPageSegMode(6); // Assume uniform block of text inside each crop
+        cropTesseract.setPageSegMode(6);
 
-        List<HistoricalQuestion> savedQuestions = new ArrayList<>();
+        long tSaveStart = System.nanoTime();
+        List<HistoricalQuestion> persistedQuestions = new ArrayList<>();
+        List<UploadWarning> warnings = new ArrayList<>();
+        int questionsSaved = 0;
+        int questionsFlagged = 0;
+        List<String> examReasonSummaries = new ArrayList<>(cropResult.reviewReasons);
+
         StringBuilder fullOcr = new StringBuilder();
         if (cropResult.headerText != null && !cropResult.headerText.isEmpty()) {
             fullOcr.append(cropResult.headerText).append("\n\n");
@@ -161,6 +299,10 @@ public class HistoricalExamService {
 
         for (int qi = 0; qi < cropResult.questions.size(); qi++) {
             CroppedQuestion cq = cropResult.questions.get(qi);
+            int qPct = 35 + (int) Math.round(((qi + 1) * 55.0) / Math.max(1, detectedTotal));
+            updateProgress(uploadId, Math.min(90, qPct), "OCR & AI Tagging",
+                    "Processing Q" + cq.questionNumber + " (" + (qi + 1) + " of " + detectedTotal + "): Crop OCR & Bloom/CO tagging...",
+                    qi, detectedTotal, false, null);
 
             List<CropBox> persistedBoxes = new ArrayList<>();
             StringBuilder qText = new StringBuilder();
@@ -184,7 +326,7 @@ public class HistoricalExamService {
                         qText.append(ocrPart.trim());
                     }
                 } catch (Exception e) {
-                    logger.warn("Crop OCR failed for Q{} image {}: {}", cq.questionNumber, ci, e.getMessage());
+                    logger.warn("Crop OCR failed for exam {} Q{} box {}", examId, cq.questionNumber, ci);
                 }
             }
 
@@ -193,42 +335,132 @@ public class HistoricalExamService {
                 fullOcr.append(cq.questionNumber).append(": ").append(finalText).append("\n");
             }
 
-            // Tag Bloom (verb rules first, Ollama only if no verb matches) & CO (Ollama + keyword overlap)
-            QuestionTaggingService.TagOutcome outcome = questionTaggingService.tagQuestion(course, finalText);
+            // Marks resolution precedence: HEADING -> TOTAL_LINE -> INLINE -> MISSING
+            Integer resolvedMarks = cq.marks;
+            MarksSource resolvedSource = cq.marksSource != null ? cq.marksSource : MarksSource.MISSING;
+            if (resolvedMarks == null) {
+                Integer inlineMarks = paperStructureParser.extractInlineMarks(finalText);
+                if (inlineMarks != null) {
+                    resolvedMarks = inlineMarks;
+                    resolvedSource = MarksSource.INLINE;
+                } else {
+                    resolvedMarks = null;
+                    resolvedSource = MarksSource.MISSING;
+                }
+            }
+
+            List<String> qCodes = new ArrayList<>(cq.reviewReasonCodes);
+            List<String> qReasons = new ArrayList<>(cq.reviewReasons);
+            if (resolvedMarks == null) {
+                if (!qCodes.contains("MARKS_MISSING")) qCodes.add("MARKS_MISSING");
+                if (qReasons.stream().noneMatch(r -> r.toLowerCase().contains("marks missing"))) {
+                    qReasons.add("Marks missing - enter manually.");
+                }
+            }
+
+            QuestionTaggingService.TagOutcome outcome = questionTaggingService.tagQuestion(course, finalText, resolvedMarks);
+            for (String fc : outcome.flagCodes) {
+                if (!qCodes.contains(fc)) qCodes.add(fc);
+            }
+            qReasons.addAll(outcome.flagReasons);
+
+            boolean qReview = cq.needsReview || outcome.flagged || resolvedMarks == null || !qCodes.isEmpty();
 
             HistoricalQuestion hq = new HistoricalQuestion();
-            hq.setHistoricalExam(exam);
+            hq.setHistoricalExam(savedExamHeader);
             hq.setQuestionNumber(cq.questionNumber);
             hq.setText(finalText.isEmpty() ? "" : finalText);
-            hq.setPart(cq.part != null ? cq.part : "A");
+            hq.setPart(cq.part != null ? cq.part : "MAIN");
             hq.setSubChoice(cq.subChoice);
-            hq.setMarks(cq.marks);
+            hq.setMarks(resolvedMarks);
+            hq.setMarksSource(resolvedSource);
             hq.setCo(outcome.co);
             hq.setBloomLevel(outcome.bloomLevel);
             hq.setTagStatus("SUGGESTED");
             hq.setCropsJson(objectMapper.writeValueAsString(persistedBoxes));
-
-            boolean qReview = cq.needsReview || outcome.flagged;
-            List<String> qReasons = new ArrayList<>(cq.reviewReasons);
-            qReasons.addAll(outcome.flagReasons);
             hq.setNeedsReview(qReview);
+            hq.setReviewReasons(qCodes);
             hq.setReviewReason(qReasons.isEmpty() ? null : String.join("; ", qReasons));
 
-            savedQuestions.add(hq);
+            try {
+                HistoricalQuestion savedQ = runInNewTransaction(() -> historicalQuestionRepository.save(hq));
+                persistedQuestions.add(savedQ);
+                questionsSaved++;
+                if (Boolean.TRUE.equals(savedQ.getNeedsReview())) {
+                    questionsFlagged++;
+                    for (String code : savedQ.getReviewReasons()) {
+                        warnings.add(new UploadWarning(
+                                savedQ.getQuestionNumber(),
+                                code,
+                                savedQ.getReviewReason() != null ? savedQ.getReviewReason() : code
+                        ));
+                    }
+                    if (savedQ.getReviewReasons().isEmpty() && savedQ.getReviewReason() != null) {
+                        warnings.add(new UploadWarning(savedQ.getQuestionNumber(), "REVIEW", savedQ.getReviewReason()));
+                    }
+                }
+            } catch (Exception persistEx) {
+                logger.warn("Skipped persisting question Q{} on exam {} due to data issue", cq.questionNumber, examId);
+                warnings.add(new UploadWarning(
+                        cq.questionNumber,
+                        "SAVE_SKIPPED",
+                        "Question " + cq.questionNumber + " could not be stored cleanly; review manually."
+                ));
+                examReasonSummaries.add("Q" + cq.questionNumber + ": could not persist automatically.");
+            }
         }
+        long ocrTagSaveMs = (System.nanoTime() - tSaveStart) / 1_000_000;
 
-        exam.setRawOcrText(fullOcr.toString().trim());
-        exam.setQuestions(savedQuestions);
-        HistoricalExam savedExam = historicalExamRepository.save(exam);
+        final boolean finalNeedsReview = cropResult.needsReview || questionsFlagged > 0 || !warnings.isEmpty();
+        final String finalReviewReason = examReasonSummaries.isEmpty() ? null : String.join(" | ", new LinkedHashSet<>(examReasonSummaries));
+        final String rawOcrFull = fullOcr.toString().trim();
 
-        // Push to ChromaDB (non-fatal if offline)
+        runInNewTransaction(() -> {
+            HistoricalExam ex = historicalExamRepository.findById(examId).orElse(savedExamHeader);
+            ex.setRawOcrText(rawOcrFull);
+            ex.setNeedsReview(finalNeedsReview);
+            ex.setReviewReason(finalReviewReason);
+            return historicalExamRepository.save(ex);
+        });
+
+        updateProgress(uploadId, 94, "Indexing", "Indexing questions into ChromaDB vector store...", detectedTotal, detectedTotal, false, null);
+        long tChroma = System.nanoTime();
         try {
-            chromaService.upsertQuestions(courseId, finalYear, savedExam.getQuestions());
+            chromaService.upsertQuestions(courseId, finalYear, persistedQuestions);
         } catch (Exception ex) {
             logger.warn("ChromaDB push skipped: {}", ex.getMessage());
         }
+        long chromaMs = (System.nanoTime() - tChroma) / 1_000_000;
+        long totalMs = (System.nanoTime() - tStart) / 1_000_000;
 
-        return savedExam;
+        logger.info("Historical exam {} upload stages (ms): preprocess={}, crop={}, ocrTagSave={}, chroma={}, total={} | saved={}, flagged={}, warnings={}",
+                examId, preprocessMs, cropMs, ocrTagSaveMs, chromaMs, totalMs, questionsSaved, questionsFlagged, warnings.size());
+
+        updateProgress(uploadId, 100, "Completed",
+                "Completed: " + questionsSaved + " saved" + (questionsFlagged > 0 ? ", " + questionsFlagged + " flagged for review." : "."),
+                detectedTotal, detectedTotal, true, null);
+
+        HistoricalUploadResponse dto = new HistoricalUploadResponse();
+        dto.examId = examId;
+        dto.title = savedExamHeader.getTitle();
+        dto.paperCode = savedExamHeader.getPaperCode();
+        dto.questionsSaved = questionsSaved;
+        dto.questionsFlagged = questionsFlagged;
+        dto.warnings = warnings;
+        return dto;
+        } catch (Exception ex) {
+            updateProgress(uploadId, 100, "Failed", "Upload failed", 0, 0, true, ex.getMessage());
+            throw ex;
+        }
+    }
+
+    public <T> T runInNewTransaction(java.util.function.Supplier<T> action) {
+        if (transactionManager == null) {
+            return action.get();
+        }
+        TransactionTemplate tt = new TransactionTemplate(transactionManager);
+        tt.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        return tt.execute(status -> action.get());
     }
 
     public List<HistoricalExam> getHistoricalExamsByCourse(String courseId) {
@@ -306,6 +538,21 @@ public class HistoricalExamService {
      */
     @Transactional
     public void deleteHistoricalExam(Long id) {
+        if (archiveJobRepository != null && id != null) {
+            List<ArchiveJob> linkedJobs = archiveJobRepository.findByExamId(id);
+            if (linkedJobs != null && !linkedJobs.isEmpty()) {
+                for (ArchiveJob job : linkedJobs) {
+                    if (job.getId() != null) {
+                        Path jobsRoot = getUploadsRoot().resolve("jobs").normalize();
+                        Path jobDir = jobsRoot.resolve("job_" + job.getId()).normalize();
+                        if (jobDir.startsWith(jobsRoot)) {
+                            deleteDirectoryQuietly(jobDir);
+                        }
+                    }
+                }
+                archiveJobRepository.deleteAll(linkedJobs);
+            }
+        }
         HistoricalExam exam = historicalExamRepository.findById(id).orElse(null);
         if (exam != null) {
             List<Long> qIds = new ArrayList<>();
@@ -431,12 +678,24 @@ public class HistoricalExamService {
 
         q.setCropsJson(objectMapper.writeValueAsString(savedBoxes));
         q.setText(newText.toString().trim());
+        if (!savedBoxes.isEmpty()) {
+            q.removeReviewReasonCode("NUMBER_GAP");
+            q.removeReviewReasonCode("EMPTY_CROP");
+            if (q.getReviewReason() != null) {
+                q.setReviewReason(removeReasonPhrase(q.getReviewReason(), "not found - draw a box"));
+            }
+            if (q.getReviewReasons().isEmpty() && q.getMarks() != null) {
+                q.setNeedsReview(false);
+            }
+        }
         HistoricalQuestion saved = historicalQuestionRepository.save(q);
+        recomputeExamReviewStatus(saved.getHistoricalExam());
         return saved;
     }
 
     /**
      * Updates a question's editable metadata (numbering, part, subChoice, marks, CO, Bloom, review flags).
+     * Rejects marking CONFIRMED when marks are missing; saving marks sets marksSource=MANUAL and clears MARKS_MISSING.
      */
     @Transactional
     public HistoricalQuestion updateQuestionMeta(Long questionId,
@@ -454,15 +713,79 @@ public class HistoricalExamService {
         if (questionNumber != null) q.setQuestionNumber(questionNumber.trim());
         if (part != null && !part.isBlank()) q.setPart(part.trim().toUpperCase());
         if (subChoice != null) q.setSubChoice(subChoice.isBlank() ? null : subChoice.trim().toLowerCase());
-        if (marks != null) q.setMarks(marks > 0 ? marks : null);
+
+        if (marks != null) {
+            if (marks > 0) {
+                q.setMarks(marks);
+                q.setMarksSource(MarksSource.MANUAL);
+                q.removeReviewReasonCode("MARKS_MISSING");
+                if (q.getReviewReason() != null) {
+                    q.setReviewReason(removeReasonPhrase(q.getReviewReason(), "Marks missing"));
+                }
+            } else {
+                q.setMarks(null);
+                q.setMarksSource(MarksSource.MISSING);
+                q.addReviewReasonCode("MARKS_MISSING");
+                q.setNeedsReview(true);
+            }
+        }
+
+        String requestedStatus = (tagStatus != null && !tagStatus.isBlank())
+                ? tagStatus.trim().toUpperCase()
+                : q.getTagStatus();
+        if ("CONFIRMED".equalsIgnoreCase(requestedStatus) && q.getMarks() == null) {
+            throw new IllegalArgumentException("Marks must be entered before confirming Q" + q.getQuestionNumber() + ".");
+        }
+
         // Allow explicitly clearing CO / Bloom to null
-        if (co != null) q.setCo(co.isBlank() ? null : co.trim().toUpperCase());
-        if (bloomLevel != null) q.setBloomLevel(bloomLevel.isBlank() ? null : bloomLevel.trim().toUpperCase());
-        if (needsReview != null) q.setNeedsReview(needsReview);
-        if (reviewReason != null) q.setReviewReason(reviewReason.isBlank() ? null : reviewReason.trim());
-        if (tagStatus != null && !tagStatus.isBlank()) q.setTagStatus(tagStatus.trim().toUpperCase());
+        if (co != null) {
+            String cleanCo = co.isBlank() ? null : co.trim().toUpperCase();
+            q.setCo(cleanCo);
+            if (cleanCo != null) {
+                q.removeReviewReasonCode("MISSING_CO");
+                q.removeReviewReasonCode("LOW_CONFIDENCE");
+                q.setConfidence(1.0);
+                if (q.getReviewReason() != null) {
+                    q.setReviewReason(removeReasonPhrase(q.getReviewReason(), "Missing CO"));
+                    q.setReviewReason(removeReasonPhrase(q.getReviewReason(), "Confidence below"));
+                }
+            }
+        }
+        if (bloomLevel != null) {
+            String cleanBloom = bloomLevel.isBlank() ? null : bloomLevel.trim().toUpperCase();
+            q.setBloomLevel(cleanBloom);
+            if (cleanBloom != null) {
+                q.removeReviewReasonCode("MISSING_BLOOM");
+                if (q.getReviewReason() != null) {
+                    q.setReviewReason(removeReasonPhrase(q.getReviewReason(), "Missing Bloom"));
+                }
+            }
+        }
+        if ("CONFIRMED".equalsIgnoreCase(requestedStatus)) {
+            q.setReviewReasons(Collections.emptyList());
+            q.setNeedsReview(false);
+            q.setReviewReason(null);
+            if (q.getConfidence() == null || q.getConfidence() < 0.7) {
+                q.setConfidence(1.0);
+            }
+        } else if (needsReview != null) {
+            if (!Boolean.TRUE.equals(needsReview)) {
+                q.setReviewReasons(Collections.emptyList());
+                q.setNeedsReview(false);
+                q.setReviewReason(null);
+            } else {
+                q.setNeedsReview(true);
+            }
+        } else if (q.getMarks() != null && q.getMarks() > 0 && q.getReviewReasons().isEmpty()) {
+            q.setNeedsReview(false);
+        }
+        if (reviewReason != null && !"CONFIRMED".equalsIgnoreCase(requestedStatus) && !Boolean.FALSE.equals(needsReview)) {
+            q.setReviewReason(reviewReason.isBlank() ? null : reviewReason.trim());
+        }
+        if (tagStatus != null && !tagStatus.isBlank()) q.setTagStatus(requestedStatus);
         HistoricalQuestion saved = historicalQuestionRepository.save(q);
         HistoricalExam parent = saved.getHistoricalExam();
+        recomputeExamReviewStatus(parent);
         if (parent != null && parent.getCourse() != null) {
             chromaService.upsertQuestions(parent.getCourse().getCourseId(), parent.getExamYear(), List.of(saved));
         }
@@ -489,6 +812,8 @@ public class HistoricalExamService {
         q.setPart(part != null && !part.isBlank() ? part.trim().toUpperCase() : "A");
         q.setSubChoice(subChoice != null && !subChoice.isBlank() ? subChoice.trim().toLowerCase() : null);
         q.setMarks(marks != null && marks > 0 ? marks : null);
+        q.setMarksSource(q.getMarks() != null ? MarksSource.MANUAL : MarksSource.MISSING);
+        q.setTagStatus("SUGGESTED");
         q.setCo(co != null && !co.isBlank() ? co.trim().toUpperCase() : null);
         q.setBloomLevel(bloomLevel != null && !bloomLevel.isBlank() ? bloomLevel.trim().toUpperCase() : null);
         q.setText("");
@@ -519,6 +844,7 @@ public class HistoricalExamService {
         HistoricalExam exam = q.getHistoricalExam();
         exam.getQuestions().remove(q);
         historicalQuestionRepository.delete(q);
+        recomputeExamReviewStatus(exam);
     }
 
     /**
@@ -548,8 +874,10 @@ public class HistoricalExamService {
 
         historicalQuestionRepository.save(target);
         chromaService.deleteQuestions(List.of(sourceQuestionId));
-        source.getHistoricalExam().getQuestions().remove(source);
+        HistoricalExam exam = source.getHistoricalExam();
+        exam.getQuestions().remove(source);
         historicalQuestionRepository.delete(source);
+        recomputeExamReviewStatus(exam);
 
         return target;
     }
@@ -570,15 +898,29 @@ public class HistoricalExamService {
             if ("CONFIRMED".equalsIgnoreCase(q.getTagStatus())) {
                 continue; // Never overwrite confirmed values
             }
-            QuestionTaggingService.TagOutcome outcome = questionTaggingService.tagQuestion(course, q.getText());
+            QuestionTaggingService.TagOutcome outcome = questionTaggingService.tagQuestion(course, q.getText(), q.getMarks());
             q.setCo(outcome.co);
             q.setBloomLevel(outcome.bloomLevel);
             q.setTagStatus("SUGGESTED");
-            q.setNeedsReview(outcome.flagged);
-            q.setReviewReason(outcome.flagReasons.isEmpty() ? null : String.join("; ", outcome.flagReasons));
-            if (outcome.flagged) {
+            q.setConfidence(outcome.coConfidence != null
+                    ? outcome.coConfidence
+                    : (outcome.flagged ? 0.5 : 0.85));
+
+            List<String> codes = new ArrayList<>();
+            if (q.getMarks() == null) codes.add("MARKS_MISSING");
+            for (String fc : outcome.flagCodes) {
+                if (!codes.contains(fc)) codes.add(fc);
+            }
+            q.setReviewReasons(codes);
+
+            List<String> reasons = new ArrayList<>(outcome.flagReasons);
+            if (q.getMarks() == null) reasons.add("Marks missing - enter manually.");
+            boolean needs = outcome.flagged || q.getMarks() == null;
+            q.setNeedsReview(needs);
+            q.setReviewReason(reasons.isEmpty() ? null : String.join("; ", reasons));
+            if (needs) {
                 examFlag = true;
-                examReasons.add("Q" + q.getQuestionNumber() + ": " + String.join("; ", outcome.flagReasons));
+                examReasons.add("Q" + q.getQuestionNumber() + ": " + String.join("; ", reasons));
             }
         }
 
@@ -591,29 +933,151 @@ public class HistoricalExamService {
         return saved;
     }
 
+    public static class SkippedConfirmItem {
+        public Long questionId;
+        public String questionNumber;
+        public String reason;
+
+        public SkippedConfirmItem(Long questionId, String questionNumber, String reason) {
+            this.questionId = questionId;
+            this.questionNumber = questionNumber;
+            this.reason = reason;
+        }
+    }
+
+    public static class ConfirmAllResult {
+        public int confirmed;
+        public List<SkippedConfirmItem> skipped = new ArrayList<>();
+        public HistoricalExam exam;
+    }
+
     /**
-     * Marks all questions in an exam as CONFIRMED, clears review flags, and syncs CONFIRMED status to ChromaDB.
+     * Backward-compatible wrapper confirming all eligible questions without high-confidence filter.
      */
     @Transactional
     public HistoricalExam confirmAllTags(Long examId) {
+        return confirmAllSuggested(examId, false).exam;
+    }
+
+    /**
+     * Batch-confirms every SUGGESTED question that has marks (>0), CO, Bloom level,
+     * and (when onlyHighConfidence=true) meets the 0.70 confidence threshold.
+     * Skips ineligible questions individually inside one transaction without rolling back valid ones.
+     */
+    @Transactional
+    public ConfirmAllResult confirmAllSuggested(Long examId, boolean onlyHighConfidence) {
         HistoricalExam exam = historicalExamRepository.findById(examId)
                 .orElseThrow(() -> new NoSuchElementException("Historical exam not found: " + examId));
+
+        ConfirmAllResult result = new ConfirmAllResult();
+        boolean stillNeedsReview = false;
+        List<String> remainingReasons = new ArrayList<>();
+        List<HistoricalQuestion> newlyConfirmed = new ArrayList<>();
+
         for (HistoricalQuestion q : exam.getQuestions()) {
+            if ("CONFIRMED".equalsIgnoreCase(q.getTagStatus())) {
+                continue;
+            }
+            String skipReason = null;
+            if (q.getMarks() == null || q.getMarks() <= 0) {
+                skipReason = "Missing marks";
+            } else if (q.getCo() == null || q.getCo().isBlank()) {
+                skipReason = "Missing CO";
+            } else if (q.getBloomLevel() == null || q.getBloomLevel().isBlank()) {
+                skipReason = "Missing Bloom level";
+            } else if (onlyHighConfidence) {
+                boolean lowConf = q.getConfidence() != null
+                        ? q.getConfidence() < 0.7
+                        : q.getReviewReasons().contains("LOW_CONFIDENCE");
+                if (lowConf) {
+                    skipReason = "Confidence below 0.70";
+                }
+            }
+
+            if (skipReason != null) {
+                if (q.getMarks() == null) {
+                    q.addReviewReasonCode("MARKS_MISSING");
+                }
+                q.setNeedsReview(true);
+                q.setTagStatus("SUGGESTED");
+                result.skipped.add(new SkippedConfirmItem(q.getId(), q.getQuestionNumber(), skipReason));
+                stillNeedsReview = true;
+                remainingReasons.add("Q" + q.getQuestionNumber() + ": " + skipReason);
+                continue;
+            }
+
             q.setTagStatus("CONFIRMED");
+            q.setReviewReasons(Collections.emptyList());
             q.setNeedsReview(false);
             q.setReviewReason(null);
+            if (q.getConfidence() == null || q.getConfidence() < 0.7) {
+                q.setConfidence(1.0);
+            }
+            result.confirmed++;
+            newlyConfirmed.add(q);
         }
-        exam.setNeedsReview(false);
-        exam.setReviewReason(null);
+
+        if (!stillNeedsReview) {
+            exam.setNeedsReview(false);
+            exam.setReviewReason(null);
+        } else if (Boolean.TRUE.equals(exam.getNeedsReview()) || !onlyHighConfidence) {
+            exam.setNeedsReview(true);
+            exam.setReviewReason(remainingReasons.isEmpty() ? null : String.join(" | ", remainingReasons));
+        }
         HistoricalExam saved = historicalExamRepository.save(exam);
-        if (saved.getCourse() != null) {
-            chromaService.upsertQuestions(saved.getCourse().getCourseId(), saved.getExamYear(), saved.getQuestions());
+        if (saved.getCourse() != null && !newlyConfirmed.isEmpty()) {
+            try {
+                chromaService.upsertQuestions(saved.getCourse().getCourseId(), saved.getExamYear(), saved.getQuestions());
+            } catch (Exception ignored) {
+                // Non-fatal if ChromaDB offline
+            }
         }
-        return saved;
+        result.exam = saved;
+        return result;
+    }
+
+    private String removeReasonPhrase(String joined, String substringToRemove) {
+        if (joined == null || joined.isBlank()) return null;
+        String[] parts = joined.split(";");
+        List<String> kept = new ArrayList<>();
+        for (String p : parts) {
+            String trimmed = p.trim();
+            if (!trimmed.isEmpty() && !trimmed.toLowerCase().contains(substringToRemove.toLowerCase())) {
+                kept.add(trimmed);
+            }
+        }
+        return kept.isEmpty() ? null : String.join("; ", kept);
+    }
+
+    private void recomputeExamReviewStatus(HistoricalExam exam) {
+        if (exam == null || exam.getId() == null) return;
+        HistoricalExam fresh = historicalExamRepository.findById(exam.getId()).orElse(exam);
+        List<String> remaining = new ArrayList<>();
+        boolean anyFlagged = false;
+        if (fresh.getQuestions() != null) {
+            for (HistoricalQuestion q : fresh.getQuestions()) {
+                boolean missingMarks = q.getMarks() == null || q.getMarks() <= 0;
+                boolean hasCodes = q.getReviewReasons() != null && !q.getReviewReasons().isEmpty();
+                boolean qNeeds = Boolean.TRUE.equals(q.getNeedsReview()) || missingMarks || hasCodes;
+                if (qNeeds) {
+                    anyFlagged = true;
+                    String msg = (q.getReviewReason() != null && !q.getReviewReason().isBlank())
+                            ? q.getReviewReason()
+                            : (missingMarks ? "Missing marks" : String.join(", ", q.getReviewReasons()));
+                    if (msg != null && !msg.isBlank()) {
+                        remaining.add("Q" + q.getQuestionNumber() + ": " + msg);
+                    }
+                }
+            }
+        }
+        fresh.setNeedsReview(anyFlagged);
+        fresh.setReviewReason(remaining.isEmpty() ? null : String.join(" | ", remaining));
+        historicalExamRepository.save(fresh);
     }
 
     /**
      * Marks an exam's needsReview flag (e.g., cleared after admin review).
+     * When clearing review, also clears stale question-level review warnings and confirms complete questions.
      */
     @Transactional
     public HistoricalExam updateExamReviewStatus(Long examId, boolean needsReview, String reviewReason) {
@@ -621,7 +1085,26 @@ public class HistoricalExamService {
                 .orElseThrow(() -> new NoSuchElementException("Historical exam not found: " + examId));
         exam.setNeedsReview(needsReview);
         exam.setReviewReason(reviewReason != null && !reviewReason.isBlank() ? reviewReason.trim() : null);
-        return historicalExamRepository.save(exam);
+        if (!needsReview && exam.getQuestions() != null) {
+            for (HistoricalQuestion q : exam.getQuestions()) {
+                q.setNeedsReview(false);
+                q.setReviewReason(null);
+                q.setReviewReasons(Collections.emptyList());
+                if (q.getMarks() != null && q.getMarks() > 0
+                        && q.getCo() != null && !q.getCo().isBlank()
+                        && q.getBloomLevel() != null && !q.getBloomLevel().isBlank()) {
+                    q.setConfidence(1.0);
+                    q.setTagStatus("CONFIRMED");
+                }
+            }
+        }
+        HistoricalExam saved = historicalExamRepository.save(exam);
+        if (!needsReview && saved.getCourse() != null && saved.getQuestions() != null && !saved.getQuestions().isEmpty()) {
+            try {
+                chromaService.upsertQuestions(saved.getCourse().getCourseId(), saved.getExamYear(), saved.getQuestions());
+            } catch (Exception ignored) { /* non-fatal */ }
+        }
+        return saved;
     }
 
     private TagResult tagQuestionWithLlm(Course course, String syllabusContext, int unitCount,
@@ -698,7 +1181,7 @@ public class HistoricalExamService {
         return sb.toString();
     }
 
-    private HeaderInfo extractHeaderFromOcr(String headerText) {
+    public HeaderInfo extractHeaderFromOcr(String headerText) {
         HeaderInfo info = new HeaderInfo();
         if (headerText == null || headerText.isBlank()) return info;
 
@@ -773,7 +1256,7 @@ public class HistoricalExamService {
         return original.replaceAll("[^a-zA-Z0-9._-]", "_");
     }
 
-    private void deleteDirectoryQuietly(Path dir) {
+    public void deleteDirectoryQuietly(Path dir) {
         if (dir == null || !Files.exists(dir)) return;
         try (Stream<Path> walk = Files.walk(dir)) {
             walk.sorted(Comparator.reverseOrder()).forEach(p -> {
@@ -788,10 +1271,10 @@ public class HistoricalExamService {
         }
     }
 
-    private static class HeaderInfo {
-        Integer examYear;
-        String examMonth;
-        String qpCode;
+    public static class HeaderInfo {
+        public Integer examYear;
+        public String examMonth;
+        public String qpCode;
     }
 
     private static class TagResult {

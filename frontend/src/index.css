@@ -337,8 +337,8 @@ body {
   font-weight: 600;
   padding: 1px 6px;
   border-radius: 9999px;
-  background: #FFFFFF;
-  border: 1px solid var(--accent);
+  background: var(--tint);
+  border: 1px solid #C2D3FA;
   color: var(--primary);
   line-height: 1.4;
 }
