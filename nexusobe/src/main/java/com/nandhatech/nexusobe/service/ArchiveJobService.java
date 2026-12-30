@@ -8,6 +8,8 @@ import com.nandhatech.nexusobe.model.ArchiveJob;
 import com.nandhatech.nexusobe.model.ArchiveJob.ArchiveJobStatus;
 import com.nandhatech.nexusobe.model.Course;
 import com.nandhatech.nexusobe.model.HistoricalExam;
+import com.nandhatech.nexusobe.model.HistoricalExam.ArchiveSource;
+import com.nandhatech.nexusobe.model.HistoricalExam.ArchiveStatus;
 import com.nandhatech.nexusobe.model.HistoricalQuestion;
 import com.nandhatech.nexusobe.model.HistoricalQuestion.MarksSource;
 import com.nandhatech.nexusobe.repository.ArchiveJobRepository;
@@ -39,6 +41,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -66,6 +70,8 @@ public class ArchiveJobService {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final Map<Long, AtomicBoolean> cancelFlags = new ConcurrentHashMap<>();
+    private final Map<Long, ExecutorService> activePagePools = new ConcurrentHashMap<>();
+    private final Map<Long, Thread> activeJobThreads = new ConcurrentHashMap<>();
 
     public ArchiveJobService(ArchiveJobRepository archiveJobRepository,
                              CourseRepository courseRepository,
@@ -163,9 +169,15 @@ public class ArchiveJobService {
 
         String owner = (createdBy != null && !createdBy.isBlank()) ? createdBy.trim() : "admin";
         List<ArchiveJob> created = new ArrayList<>();
+        int queueTotal = 0;
+        for (MultipartFile mf : files) {
+            if (mf != null && !mf.isEmpty()) queueTotal++;
+        }
+        int queueIndex = 0;
 
         for (MultipartFile mf : files) {
             if (mf == null || mf.isEmpty()) continue;
+            queueIndex++;
             String origName = mf.getOriginalFilename() != null ? mf.getOriginalFilename() : "upload.pdf";
 
             final ArchiveJob initialJob = new ArchiveJob();
@@ -176,10 +188,13 @@ public class ArchiveJobService {
             initialJob.setInputQpCode(inputQpCode != null && !inputQpCode.isBlank() ? inputQpCode.trim().toUpperCase() : null);
             initialJob.setStatus(ArchiveJobStatus.QUEUED);
             initialJob.setProgressPercent(2);
-            initialJob.setCurrentStep("Queued for heading analysis");
+            initialJob.setCurrentStep(queueTotal > 1
+                    ? "Queued (" + queueIndex + " of " + queueTotal + ") · waiting in queue..."
+                    : "Queued for heading analysis");
             initialJob.setCreatedBy(owner);
 
             ArchiveJob job = historicalExamService.runInNewTransaction(() -> archiveJobRepository.save(initialJob));
+            cancelFlags.computeIfAbsent(job.getId(), k -> new AtomicBoolean(false)).set(false);
 
             String ext = origName.toLowerCase(Locale.ROOT).endsWith(".pdf") ? ".pdf"
                     : (origName.contains(".") ? origName.substring(origName.lastIndexOf('.')).replaceAll("[^a-zA-Z0-9.]", "") : ".png");
@@ -293,9 +308,9 @@ public class ArchiveJobService {
         ArchiveJob updated = updateJobFields(jobId, j -> {
             j.setConfirmedStructure(confirmedJson);
             j.setErrorMessage(null);
-            j.setStatus(ArchiveJobStatus.PROCESSING);
+            j.setStatus(ArchiveJobStatus.QUEUED);
             j.setProgressPercent(28);
-            j.setCurrentStep("Queued for high-DPI preprocessing & cropping");
+            j.setCurrentStep("Waiting in processing queue...");
         });
         submitProcessingTask(updated);
         return getJob(jobId);
@@ -311,9 +326,9 @@ public class ArchiveJobService {
         ArchiveJob updated = updateJobFields(jobId, j -> {
             j.setConfirmedStructure(autoJson);
             j.setErrorMessage(null);
-            j.setStatus(ArchiveJobStatus.PROCESSING);
+            j.setStatus(ArchiveJobStatus.QUEUED);
             j.setProgressPercent(28);
-            j.setCurrentStep("Starting automatic structure processing");
+            j.setCurrentStep("Waiting in processing queue...");
         });
         submitProcessingTask(updated);
         return getJob(jobId);
@@ -325,9 +340,23 @@ public class ArchiveJobService {
         if (job.getStatus() == ArchiveJobStatus.DONE || job.getStatus() == ArchiveJobStatus.NEEDS_REVIEW) {
             return job;
         }
-        return updateJobFields(jobId, j -> {
-            j.setStatus(ArchiveJobStatus.CANCELLED);
-            j.setCurrentStep("Cancelled by user");
+        ExecutorService runningPool = activePagePools.remove(jobId);
+        if (runningPool != null) {
+            runningPool.shutdownNow();
+        }
+        Thread runningThread = activeJobThreads.get(jobId);
+        if (runningThread != null) {
+            runningThread.interrupt();
+        }
+        return historicalExamService.runInNewTransaction(() -> {
+            ArchiveJob fresh = archiveJobRepository.findById(jobId).orElse(null);
+            if (fresh == null) return job;
+            if (fresh.getStatus() == ArchiveJobStatus.DONE || fresh.getStatus() == ArchiveJobStatus.NEEDS_REVIEW) {
+                return fresh;
+            }
+            fresh.setStatus(ArchiveJobStatus.CANCELLED);
+            fresh.setCurrentStep("Stopped by user");
+            return archiveJobRepository.save(fresh);
         });
     }
 
@@ -340,17 +369,17 @@ public class ArchiveJobService {
 
         boolean hasConfirmed = job.getConfirmedStructure() != null && !job.getConfirmedStructure().isBlank();
         if (hasConfirmed) {
-            ArchiveJob reset = updateJobFields(jobId, j -> {
+            ArchiveJob reset = resetJobForRetry(jobId, j -> {
                 j.setExamId(null);
-                j.setStatus(ArchiveJobStatus.PROCESSING);
+                j.setStatus(ArchiveJobStatus.QUEUED);
                 j.setErrorMessage(null);
                 j.setProgressPercent(28);
                 j.setPagesDone(0);
-                j.setCurrentStep("Retrying cropping & AI tagging");
+                j.setCurrentStep("Re-queued for high-DPI processing...");
             });
             submitProcessingTask(reset);
         } else {
-            ArchiveJob reset = updateJobFields(jobId, j -> {
+            ArchiveJob reset = resetJobForRetry(jobId, j -> {
                 j.setExamId(null);
                 j.setStatus(ArchiveJobStatus.QUEUED);
                 j.setErrorMessage(null);
@@ -386,6 +415,7 @@ public class ArchiveJobService {
      */
     protected void runAnalyzeStage(Long jobId) {
         if (isCancelled(jobId)) return;
+        activeJobThreads.put(jobId, Thread.currentThread());
         long t0 = System.nanoTime();
         try {
             ArchiveJob job = updateJobFields(jobId, j -> {
@@ -433,6 +463,9 @@ public class ArchiveJobService {
             if (!isCancelled(jobId)) {
                 markFailed(jobId, toHumanError(ex));
             }
+        } finally {
+            activeJobThreads.remove(jobId);
+            Thread.interrupted(); // clear interrupt flag before returning worker to pool
         }
     }
 
@@ -442,6 +475,7 @@ public class ArchiveJobService {
      */
     protected void runProcessingStage(Long jobId) {
         if (isCancelled(jobId)) return;
+        activeJobThreads.put(jobId, Thread.currentThread());
         long totalStart = System.nanoTime();
         AtomicLong preprocessMs = new AtomicLong(0);
         AtomicLong ocrMs = new AtomicLong(0);
@@ -449,6 +483,7 @@ public class ArchiveJobService {
         long tagMs = 0;
 
         ExecutorService pagePool = Executors.newFixedThreadPool(archiveProperties.getPageParallelism());
+        activePagePools.put(jobId, pagePool);
         try {
             ArchiveJob job = getJob(jobId);
             Course course = courseRepository.findById(job.getCourseId())
@@ -613,7 +648,13 @@ public class ArchiveJobService {
             List<BatchQuestionInput> batchInputs = new ArrayList<>(totalQ);
             for (int i = 0; i < totalQ; i++) {
                 CroppedQuestion cq = cropResult.questions.get(i);
-                batchInputs.add(new BatchQuestionInput(cq.questionNumber, ocrTextsPerQ.get(i), resolvedMarksPerQ.get(i)));
+                batchInputs.add(new BatchQuestionInput(
+                        cq.questionNumber,
+                        ocrTextsPerQ.get(i),
+                        resolvedMarksPerQ.get(i),
+                        cq.part,
+                        "MAIN".equalsIgnoreCase(cq.part) ? cq.groupNumber : null
+                ));
             }
             List<TagOutcome> tagOutcomes = questionTaggingService.tagQuestionsBatch(course, batchInputs);
             tagMs = (System.nanoTime() - tt0) / 1_000_000;
@@ -634,6 +675,7 @@ public class ArchiveJobService {
                     : (headerInfo.qpCode != null && !headerInfo.qpCode.isBlank() ? headerInfo.qpCode : course.getCourseId() + "-" + finalYear);
 
             final String targetCourseId = course.getCourseId();
+            final OffsetDateTime visibleNow = OffsetDateTime.now(ZoneId.of("Asia/Kolkata"));
             HistoricalExam savedExam = historicalExamService.runInNewTransaction(() -> {
                 Course managedCourse = courseRepository.findById(targetCourseId)
                         .orElseThrow(() -> new IllegalArgumentException("Course not found: " + targetCourseId));
@@ -648,6 +690,10 @@ public class ArchiveJobService {
                 examSeed.setPageCount(cleanedPages.size());
                 examSeed.setNeedsReview(cropResult.needsReview);
                 examSeed.setReviewReason(cropResult.reviewReasons.isEmpty() ? null : String.join("; ", cropResult.reviewReasons));
+                examSeed.setSource(ArchiveSource.UPLOADED);
+                examSeed.setArchiveStatus(ArchiveStatus.ACTIVE);
+                examSeed.setVisibleFrom(visibleNow);
+                examSeed.setAuthorFacultyId(job.getCreatedBy());
                 return historicalExamRepository.save(examSeed);
             });
             final Long examId = savedExam.getId();
@@ -668,6 +714,8 @@ public class ArchiveJobService {
                 fullOcr.append(cropResult.headerText).append("\n\n");
             }
 
+            Map<Integer, String> savedGroupJsonCache = new HashMap<>();
+
             for (int qi = 0; qi < totalQ; qi++) {
                 CroppedQuestion cq = cropResult.questions.get(qi);
                 String qText = ocrTextsPerQ.get(qi);
@@ -685,6 +733,29 @@ public class ArchiveJobService {
                         Path cropPath = historicalExamService.resolveSafe(examDir, fileName);
                         imagePreprocessorService.savePng(qImgs.get(ci), cropPath);
                         persistedBoxes.add(new CropBox(fileName, box.page, box.x, box.y, box.w, box.h));
+                    }
+                }
+
+                String groupCropsJsonStr = null;
+                if (cq.groupCrops != null && !cq.groupCrops.isEmpty()) {
+                    int grpHash = System.identityHashCode(cq.groupCrops);
+                    groupCropsJsonStr = savedGroupJsonCache.get(grpHash);
+                    if (groupCropsJsonStr == null) {
+                        List<CropBox> persistedGroupBoxes = new ArrayList<>();
+                        for (int gi = 0; gi < cq.groupCrops.size(); gi++) {
+                            CropBox gBox = cq.groupCrops.get(gi);
+                            int pIdx = gBox.page - 1;
+                            if (pIdx < 0 || pIdx >= cleanedPages.size()) continue;
+                            BufferedImage gImg = questionCropperService.cropImage(cleanedPages.get(pIdx), gBox);
+                            String gFile = "q_group_" + (cq.groupNumber != null ? cq.groupNumber : qi) + "_" + gi + "_" + System.nanoTime() + ".png";
+                            Path gPath = historicalExamService.resolveSafe(examDir, gFile);
+                            imagePreprocessorService.savePng(gImg, gPath);
+                            persistedGroupBoxes.add(new CropBox(gFile, gBox.page, gBox.x, gBox.y, gBox.w, gBox.h));
+                        }
+                        if (!persistedGroupBoxes.isEmpty()) {
+                            groupCropsJsonStr = objectMapper.writeValueAsString(persistedGroupBoxes);
+                            savedGroupJsonCache.put(grpHash, groupCropsJsonStr);
+                        }
                     }
                 }
 
@@ -710,6 +781,7 @@ public class ArchiveJobService {
                 boolean qRev = cq.needsReview || (outcome != null && outcome.flagged) || rMarks == null || !codes.isEmpty();
 
                 final String cropsJsonStr = objectMapper.writeValueAsString(persistedBoxes);
+                final String finalGroupCropsJson = groupCropsJsonStr;
                 final String reasonJoined = reasons.isEmpty() ? null : String.join("; ", reasons);
 
                 try {
@@ -724,7 +796,15 @@ public class ArchiveJobService {
                         hq.setMarksSource(rSrc);
                         hq.setCo(outcome != null ? outcome.co : null);
                         hq.setBloomLevel(outcome != null ? outcome.bloomLevel : null);
+                        hq.setUnitNumber(outcome != null && outcome.suggestedUnit != null
+                                ? outcome.suggestedUnit
+                                : ("MAIN".equalsIgnoreCase(cq.part) ? cq.groupNumber : null));
+                        hq.setProblemType(outcome != null ? outcome.problemType : null);
+                        hq.setGroupCropsJson(finalGroupCropsJson);
                         hq.setTagStatus("SUGGESTED");
+                        hq.setSource(ArchiveSource.UPLOADED);
+                        hq.setArchiveStatus(ArchiveStatus.ACTIVE);
+                        hq.setVisibleFrom(visibleNow);
                         if (outcome != null) {
                             hq.setConfidence(outcome.coConfidence != null
                                     ? outcome.coConfidence
@@ -793,7 +873,10 @@ public class ArchiveJobService {
                 markFailed(jobId, toHumanError(ex));
             }
         } finally {
+            activePagePools.remove(jobId, pagePool);
+            activeJobThreads.remove(jobId);
             pagePool.shutdownNow();
+            Thread.interrupted(); // clear interrupt flag before returning worker to pool
         }
     }
 
@@ -801,6 +884,7 @@ public class ArchiveJobService {
         int n = pages.size();
         List<List<String>> out = new ArrayList<>(Collections.nCopies(n, Collections.emptyList()));
         ExecutorService pool = Executors.newFixedThreadPool(archiveProperties.getPageParallelism());
+        activePagePools.put(jobId, pool);
         try {
             AtomicInteger done = new AtomicInteger(0);
             List<Future<?>> futures = new ArrayList<>(n);
@@ -826,6 +910,7 @@ public class ArchiveJobService {
         } catch (Exception e) {
             logger.warn("Low-DPI line scan interrupted on job {}: {}", jobId, e.getMessage());
         } finally {
+            activePagePools.remove(jobId, pool);
             pool.shutdownNow();
         }
         return out;
@@ -841,6 +926,17 @@ public class ArchiveJobService {
     }
 
     private ArchiveJob updateJobFields(Long jobId, java.util.function.Consumer<ArchiveJob> updater) {
+        return historicalExamService.runInNewTransaction(() -> {
+            ArchiveJob j = archiveJobRepository.findById(jobId).orElse(null);
+            if (j == null || j.getStatus() == ArchiveJobStatus.CANCELLED || isCancelled(jobId)) {
+                return j;
+            }
+            updater.accept(j);
+            return archiveJobRepository.save(j);
+        });
+    }
+
+    private ArchiveJob resetJobForRetry(Long jobId, java.util.function.Consumer<ArchiveJob> updater) {
         return historicalExamService.runInNewTransaction(() -> {
             ArchiveJob j = archiveJobRepository.findById(jobId).orElse(null);
             if (j == null) return null;

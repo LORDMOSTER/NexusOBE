@@ -23,7 +23,23 @@ public class ExamSlotGeneratorService {
     private final ExamSlotValidatorService validatorService;
     private final BlueprintConfigService blueprintConfigService;
     private final InstructionParser instructionParser;
+    private final McqValidatorService mcqValidatorService;
+    private final TamilTranslationService tamilTranslationService;
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @Autowired(required = false)
+    private EngineeringGraphicsTemplateService engineeringGraphicsTemplateService;
+
+    private EngineeringGraphicsTemplateService resolveEgService() {
+        if (engineeringGraphicsTemplateService == null) {
+            engineeringGraphicsTemplateService = new EngineeringGraphicsTemplateService(nemotronService, null, null);
+        }
+        return engineeringGraphicsTemplateService;
+    }
+
+    public void setEngineeringGraphicsTemplateService(EngineeringGraphicsTemplateService service) {
+        this.engineeringGraphicsTemplateService = service;
+    }
 
     @Value("${exam.generation.max-retries:3}")
     private int maxRetries = 3;
@@ -34,21 +50,65 @@ public class ExamSlotGeneratorService {
     @Value("${exam.generation.temperature:0.3}")
     private double temperature = 0.3;
 
+    @Value("${nexus.chat.edit-timeout-seconds:90}")
+    private int chatEditTimeoutSeconds = 90;
+
+    @Autowired(required = false)
+    private InstructionSatisfactionChecker satisfactionChecker;
+
+    @Autowired(required = false)
+    private SlotLockGuard slotLockGuard;
+
+    public void setChatEditTimeoutSeconds(int seconds) {
+        this.chatEditTimeoutSeconds = Math.max(1, seconds);
+    }
+
+    private InstructionSatisfactionChecker resolveSatisfactionChecker() {
+        if (satisfactionChecker == null) {
+            satisfactionChecker = new InstructionSatisfactionChecker(validatorService, blueprintConfigService);
+        }
+        return satisfactionChecker;
+    }
+
+    private SlotLockGuard resolveSlotLockGuard() {
+        if (slotLockGuard == null) {
+            slotLockGuard = new SlotLockGuard(blueprintConfigService);
+        }
+        return slotLockGuard;
+    }
+
     @Autowired
     public ExamSlotGeneratorService(NemotronService nemotronService,
                                     ExamSlotValidatorService validatorService,
                                     BlueprintConfigService blueprintConfigService,
-                                    InstructionParser instructionParser) {
+                                    InstructionParser instructionParser,
+                                    @Autowired(required = false) McqValidatorService mcqValidatorService,
+                                    @Autowired(required = false) TamilTranslationService tamilTranslationService) {
         this.nemotronService = nemotronService;
         this.validatorService = validatorService;
         this.blueprintConfigService = blueprintConfigService;
         this.instructionParser = instructionParser;
+        this.mcqValidatorService = mcqValidatorService != null
+                ? mcqValidatorService
+                : new McqValidatorService(validatorService);
+        this.tamilTranslationService = tamilTranslationService != null
+                ? tamilTranslationService
+                : new TamilTranslationService(nemotronService);
+    }
+
+    public ExamSlotGeneratorService(NemotronService nemotronService,
+                                    ExamSlotValidatorService validatorService,
+                                    BlueprintConfigService blueprintConfigService,
+                                    InstructionParser instructionParser) {
+        this(nemotronService, validatorService, blueprintConfigService, instructionParser,
+                new McqValidatorService(validatorService), new TamilTranslationService(nemotronService));
     }
 
     public ExamSlotGeneratorService(NemotronService nemotronService,
                                     ExamSlotValidatorService validatorService,
                                     BlueprintConfigService blueprintConfigService) {
-        this(nemotronService, validatorService, blueprintConfigService, new InstructionParser());
+        this(nemotronService, validatorService, blueprintConfigService, new InstructionParser(),
+                new McqValidatorService(validatorService), new TamilTranslationService(nemotronService));
     }
 
     public Map<String, Object> buildSlotJsonSchema() {
@@ -108,6 +168,14 @@ public class ExamSlotGeneratorService {
         Map<String, Integer> partBVerbCounts = new LinkedHashMap<>();
         BlueprintRules rules = blueprintConfigService.getRules();
 
+        int quizTotal = (int) plan.slots.stream().filter(this::isMcqSlot).count();
+        McqValidatorService.McqAggregateStats mcqStats = quizTotal > 0
+                ? new McqValidatorService.McqAggregateStats(quizTotal)
+                : null;
+        long quizSeed = ((plan.courseId != null ? plan.courseId.hashCode() : 17L) * 1000003L)
+                ^ System.currentTimeMillis();
+        int mcqIndex = 0;
+
         for (PlannedSlot slot : plan.slots) {
             if (partFilter != null && !partFilter.isBlank() && !slot.part.equalsIgnoreCase(partFilter)) {
                 continue;
@@ -121,9 +189,21 @@ public class ExamSlotGeneratorService {
                     }
                 }
             }
-            GeneratedSlotResult res = generateSingleSlotWithRetries(
-                    plan.courseName, slot, archive, acceptedPaperTexts, null, null, null, modelOverride, overusedVerbs);
+            int currentMcqIdx = isMcqSlot(slot) ? mcqIndex++ : 0;
+            GeneratedSlotResult res = ("MAIN".equalsIgnoreCase(slot.part) || (slot.templateId != null && !slot.templateId.isBlank()))
+                    ? resolveEgService().generateSlotContent(slot, modelOverride)
+                    : generateSingleSlotWithRetriesInternal(
+                            plan.courseName, slot, archive, acceptedPaperTexts, null, null, null,
+                            modelOverride, overusedVerbs, mcqStats, quizSeed, currentMcqIdx);
+            com.nandhatech.nexusobe.model.PaperLanguage lang =
+                    com.nandhatech.nexusobe.model.PaperLanguage.parseOrDefault(plan.paperLanguage);
+            if (lang != com.nandhatech.nexusobe.model.PaperLanguage.EN && tamilTranslationService != null) {
+                tamilTranslationService.translateResultIfNeeded(res, lang);
+            }
             results.add(res);
+            if (isMcqSlot(slot) && mcqStats != null && res.content != null) {
+                mcqStats.record(res.content);
+            }
             String flat = validatorService.flattenSlotText(res.content);
             if (!flat.isBlank()) {
                 acceptedPaperTexts.add(flat);
@@ -169,7 +249,316 @@ public class ExamSlotGeneratorService {
                                                              String selectedText,
                                                              String modelOverride,
                                                              List<String> forbiddenStarters) {
+        long seed = ((slot != null && slot.id != null ? slot.id.hashCode() : 19L) * 31L) ^ System.currentTimeMillis();
+        return generateSingleSlotWithRetriesInternal(
+                courseName, slot, archive, acceptedPaperTexts, currentSlot, editInstruction, selectedText,
+                modelOverride, forbiddenStarters, null, seed, 0);
+    }
+
+    /**
+     * Hardened chat-edit loop with up to 4 attempts, progressive temperatures [0.3, 0.5, 0.7, 0.8],
+     * rotated starter verb + sub-topic hint per retry, avoid-list for recent proposals,
+     * timeout cap (nexus.chat.edit-timeout-seconds), SlotLockGuard, and authoritative InstructionSatisfactionChecker.
+     */
+    public GeneratedSlotResult generateChatEditWithGuards(String courseName,
+                                                            PlannedSlot baseSlot,
+                                                            EditIntent intent,
+                                                            ParsedInstruction parsedInstruction,
+                                                            List<HistoricalQuestion> archive,
+                                                            List<String> otherPaperTexts,
+                                                            Set<String> usedSubTopicsSamePart,
+                                                            List<String> unitTopicsList,
+                                                            List<String> avoidRecentProposals,
+                                                            SlotContent currentSlot,
+                                                            String selectedText,
+                                                            String modelOverride,
+                                                            Long seedOverride) {
+        long variationSeed = (seedOverride != null && seedOverride > 0)
+                ? seedOverride
+                : (((baseSlot != null && baseSlot.id != null ? baseSlot.id.hashCode() : 19L) * 131L) ^ System.currentTimeMillis());
+
+        SlotLockGuard lockGuard = resolveSlotLockGuard();
+        PlannedSlot workingSlot = lockGuard.enforceLocksAndBuildTarget(baseSlot, parsedInstruction, unitTopicsList);
+
+        GeneratedSlotResult res = new GeneratedSlotResult();
+        res.slot = workingSlot;
+        res.modelUsed = (modelOverride != null && !modelOverride.isBlank())
+                ? modelOverride : nemotronService.getActiveModelName();
+        res.seed = variationSeed;
+
+        if ("MAIN".equalsIgnoreCase(workingSlot.part) || (workingSlot.templateId != null && !workingSlot.templateId.isBlank())) {
+            GeneratedSlotResult egRes = resolveEgService().generateOrEditSlot(
+                    workingSlot, currentSlot, parsedInstruction != null ? parsedInstruction.rawInstruction : "", modelOverride);
+            egRes.seed = variationSeed;
+            egRes.status = egRes.finalValid ? "VALID" : "FAILED";
+            return egRes;
+        }
+
+        double[] attemptTemps = {0.3, 0.5, 0.7, 0.8};
+        long deadlineNanos = System.nanoTime() + (long) Math.max(1, chatEditTimeoutSeconds) * 1_000_000_000L;
+
+        InstructionSatisfactionChecker checker = resolveSatisfactionChecker();
+        List<String> lastFailureReasons = Collections.emptyList();
+        List<String> permittedVerbs = validatorService.getPermittedVerbs(workingSlot.bloomLevel);
+        boolean isMcq = isMcqSlot(workingSlot);
+        boolean hasSubparts = !isMcq && workingSlot.subMarks != null && workingSlot.subMarks.size() > 1;
+        int subpartCount = hasSubparts ? workingSlot.subMarks.size() : 0;
+        String systemPrompt = isMcq ? buildMcqSystemPrompt() : buildSystemPrompt(hasSubparts);
+        Map<String, Object> schema = isMcq ? buildMcqJsonSchema() : buildSlotJsonSchema(hasSubparts, subpartCount);
+        int numPredict = isMcq ? 360 : resolveNumPredict(workingSlot.part);
+
+        SlotContent bestCandidate = null;
+        CheckReport bestReport = null;
+        int bestFailCount = Integer.MAX_VALUE;
+        boolean timedOut = false;
+
+        for (int attempt = 1; attempt <= attemptTemps.length; attempt++) {
+            if (System.nanoTime() > deadlineNanos) {
+                timedOut = true;
+                break;
+            }
+            variationSeed++;
+            double callTemp = attemptTemps[attempt - 1];
+
+            // Rotate suggested opening verb & sub-topic hint across retries
+            String hintVerb = (permittedVerbs != null && !permittedVerbs.isEmpty())
+                    ? permittedVerbs.get((int) ((Math.abs(variationSeed) + attempt) % permittedVerbs.size()))
+                    : null;
+            String hintSubTopic = (unitTopicsList != null && !unitTopicsList.isEmpty())
+                    ? pickAlternativeSubTopic(unitTopicsList, workingSlot.subTopic, usedSubTopicsSamePart, attempt - 1)
+                    : null;
+
+            String userPrompt = buildFocusedChatUserPrompt(
+                    courseName, workingSlot, intent, parsedInstruction, currentSlot, selectedText,
+                    otherPaperTexts, avoidRecentProposals, hintVerb, hintSubTopic, lastFailureReasons);
+
+            String raw = nemotronService.generateStructuredJson(
+                    systemPrompt, userPrompt, schema, modelOverride, callTemp, numPredict);
+
+            SlotContent parsed;
+            if (isMcq) {
+                parsed = mcqValidatorService.parseMcqSlotJson(raw);
+                if (parsed != null) mcqValidatorService.shuffleOptionsSeeded(parsed, variationSeed, attempt);
+            } else {
+                parsed = validatorService.parseSlotJson(raw);
+            }
+
+            CheckReport report = checker.checkCandidate(
+                    intent, parsedInstruction, baseSlot, workingSlot, currentSlot, parsed,
+                    archive, otherPaperTexts, usedSubTopicsSamePart, unitTopicsList, avoidRecentProposals, duplicateThreshold);
+
+            // Second-opinion AI self-check ONLY runs if Java checks passed (can never overrule a failed Java check)
+            if (report.allPassed && !isMcq) {
+                SelfCheckOutcome selfCheck = performChatSelfCheck(
+                        parsedInstruction != null ? parsedInstruction.rawInstruction : "", parsed, modelOverride);
+                if (!selfCheck.ok && selfCheck.reason != null && !selfCheck.reason.isBlank()) {
+                    report.checks.add(new CheckResult("AI_SECOND_OPINION", "AI quality check", false, selfCheck.reason));
+                    report.failedCodes.add("AI_SECOND_OPINION");
+                    report.failureReasons.add(selfCheck.reason);
+                    report.allPassed = false;
+                }
+            }
+
+            SlotAttemptLog log = new SlotAttemptLog();
+            log.attempt = attempt;
+            log.valid = report.allPassed;
+            log.violations = new ArrayList<>(report.failureReasons);
+            log.maxSimilarity = report.maxSimilarity;
+            log.matchedDuplicate = report.matchedDuplicate;
+            log.rawOutput = null; // Never persist/log raw question text in attempt debug logs
+            res.attemptLogs.add(log);
+
+            if (report.failedCodes.size() < bestFailCount || (report.failedCodes.size() == bestFailCount && bestCandidate == null)) {
+                bestFailCount = report.failedCodes.size();
+                bestCandidate = parsed;
+                bestReport = report;
+            }
+
+            if (report.allPassed) {
+                if (report.matchedSubTopic != null) {
+                    workingSlot.subTopic = report.matchedSubTopic;
+                }
+                res.content = parsed;
+                res.finalValid = true;
+                res.needsReview = false;
+                res.status = "VALID";
+                res.seed = variationSeed;
+                res.totalAttempts = attempt;
+                res.maxSimilarity = report.maxSimilarity;
+                res.matchedDuplicate = report.matchedDuplicate;
+                res.checks = report.checks;
+                res.failedCheckCodes = Collections.emptyList();
+                return res;
+            }
+
+            lastFailureReasons = report.failureReasons;
+            logger.info("Chat edit slot {} attempt {} rejected codes={}", workingSlot.id, attempt, report.failedCodes);
+        }
+
+        // All attempts failed or timed out — NEVER present unchanged text as a valid/new proposal
+        res.seed = variationSeed;
+        res.totalAttempts = res.attemptLogs.size();
+        res.finalValid = false;
+        res.needsReview = true;
+        res.status = "FAILED";
+        if (timedOut) {
+            res.honestMessage = "Chat edit timed out after " + chatEditTimeoutSeconds + "s before finding a compliant replacement for "
+                    + workingSlot.co + " / " + workingSlot.bloomLevel + ".";
+            res.failedCheckCodes = List.of("TIMEOUT");
+            res.checks = List.of(new CheckResult("TIMEOUT", "Time limit", false, res.honestMessage));
+            res.reviewReason = res.honestMessage;
+            res.content = null;
+        } else {
+            res.honestMessage = "I could not change this question while keeping "
+                    + workingSlot.co + " and " + workingSlot.bloomLevel + ".";
+            res.failedCheckCodes = bestReport != null ? new ArrayList<>(bestReport.failedCodes) : List.of("VALIDATOR");
+            res.checks = bestReport != null ? new ArrayList<>(bestReport.checks) : Collections.emptyList();
+            res.reviewReason = bestReport != null ? String.join("; ", bestReport.failureReasons) : res.honestMessage;
+            res.maxSimilarity = bestReport != null ? bestReport.maxSimilarity : 0.0;
+            res.matchedDuplicate = bestReport != null ? bestReport.matchedDuplicate : null;
+            // Never leak/present unchanged previous text as an After proposal
+            res.content = (bestCandidate != null && (bestReport == null || !bestReport.failedCodes.contains("CHANGED")))
+                    ? bestCandidate : null;
+        }
+        return res;
+    }
+
+    private String pickAlternativeSubTopic(List<String> unitTopics, String currentSubTopic, Set<String> usedSamePart, int rotation) {
+        List<String> candidates = new ArrayList<>();
+        for (String t : unitTopics) {
+            if (t == null || t.isBlank()) continue;
+            if (currentSubTopic != null && t.equalsIgnoreCase(currentSubTopic)) continue;
+            if (usedSamePart != null && usedSamePart.contains(t.toLowerCase(Locale.ROOT))) continue;
+            candidates.add(t);
+        }
+        if (candidates.isEmpty()) {
+            for (String t : unitTopics) {
+                if (t != null && !t.isBlank()) candidates.add(t);
+            }
+        }
+        if (candidates.isEmpty()) return null;
+        return candidates.get(rotation % candidates.size());
+    }
+
+    private String buildFocusedChatUserPrompt(String courseName,
+                                              PlannedSlot slot,
+                                              EditIntent intent,
+                                              ParsedInstruction directive,
+                                              SlotContent currentSlot,
+                                              String selectedText,
+                                              List<String> otherPaperTexts,
+                                              List<String> avoidRecentProposals,
+                                              String rotatedVerb,
+                                              String subTopicHint,
+                                              List<String> previousFailures) {
+        BlueprintRules rules = blueprintConfigService.getRules();
+        List<String> permitted = validatorService.getPermittedVerbs(slot.bloomLevel);
+        boolean hasSubparts = slot.subMarks != null && slot.subMarks.size() > 1;
+        EditConstraints c = intent != null && intent.constraints != null ? intent.constraints : new EditConstraints();
+        int maxWords = c.maxWords != null ? c.maxWords
+                : ("A".equalsIgnoreCase(slot.part) ? rules.partAMaxWords
+                : (hasSubparts ? rules.partBSubpartMaxWords : rules.partBSingleMaxWords));
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("LOCKED SLOT SPEC:\n")
+                .append("Course: ").append(courseName)
+                .append(" | Slot: ").append(slot.id)
+                .append(" | Part ").append(slot.part)
+                .append(" | Unit ").append(slot.unit)
+                .append(" (").append(slot.unitTitle).append(")")
+                .append(" | CO: ").append(slot.co)
+                .append(" | K Level: ").append(slot.bloomLevel)
+                .append(" | Marks: ").append(slot.marks).append("\n");
+
+        sb.append("Target topic: ").append(subTopicHint != null ? subTopicHint : slot.topic).append("\n");
+        if (c.verb != null && !c.verb.isBlank()) {
+            sb.append("MUST start with verb: ").append(c.verb).append("\n");
+        } else if (rotatedVerb != null && !rotatedVerb.isBlank()) {
+            sb.append("Suggested opening verb (from ").append(slot.bloomLevel).append(" tier): ").append(rotatedVerb)
+                    .append(" (other allowed: ").append(String.join(", ", permitted)).append(")\n");
+        } else {
+            sb.append("Allowed opening verbs: ").append(String.join(", ", permitted)).append("\n");
+        }
+
+        if (!hasSubparts) {
+            sb.append("Shape: SINGLE stem question (subparts = []), max ").append(maxWords).append(" words.\n");
+        } else {
+            sb.append("Shape: SPLIT into ").append(slot.subMarks.size()).append(" subparts with marks ")
+                    .append(slot.subMarks).append(", max ").append(maxWords).append(" words each.\n");
+        }
+
+        sb.append("\nUSER INSTRUCTION: ").append(directive != null ? directive.rawInstruction : "").append("\n");
+        sb.append("DERIVED CONSTRAINTS:\n");
+        if (intent != null && intent.action != null) {
+            sb.append("- Action: ").append(intent.action.name()).append(" (MUST be meaningfully different from PREVIOUS)\n");
+        }
+        if (!c.topicKeywords.isEmpty()) sb.append("- Must test topic keyword(s): ").append(String.join(", ", c.topicKeywords)).append("\n");
+        if (!c.mustInclude.isEmpty()) sb.append("- Must include: ").append(String.join(", ", c.mustInclude)).append("\n");
+        if (!c.mustExclude.isEmpty()) sb.append("- Must EXCLUDE: ").append(String.join(", ", c.mustExclude)).append("\n");
+        if (c.numerical) sb.append("- Must be a numerical/quantitative problem with explicit numbers and units.\n");
+        if (Boolean.TRUE.equals(c.tableRequired)) {
+            sb.append("- MUST include a non-null \"table\" JSON with headers and at least ")
+                    .append(Math.max(2, rules.numericalK3MinTableRows)).append(" rows.\n");
+        } else if (Boolean.FALSE.equals(c.tableRequired)) {
+            sb.append("- MUST NOT include a table (\"table\": null).\n");
+        }
+        if (selectedText != null && !selectedText.isBlank()) {
+            sb.append("- Focus phrase highlighted by user: ").append(selectedText).append("\n");
+        }
+
+        if (currentSlot != null) {
+            String prevFlat = validatorService.flattenSlotText(currentSlot);
+            if (!prevFlat.isBlank()) {
+                sb.append("\nPREVIOUS (DO NOT repeat, copy, or lightly reword this):\n")
+                        .append(prevFlat).append("\n");
+            }
+        }
+
+        if (otherPaperTexts != null && !otherPaperTexts.isEmpty()) {
+            sb.append("\nOTHER SLOTS SUMMARY (DO NOT overlap or duplicate):\n");
+            int cap = Math.min(8, otherPaperTexts.size());
+            for (int i = 0; i < cap; i++) {
+                String t = otherPaperTexts.get(i);
+                if (t != null && !t.isBlank()) {
+                    sb.append("- ").append(t.length() > 110 ? t.substring(0, 110) + "..." : t).append("\n");
+                }
+            }
+        }
+
+        if (avoidRecentProposals != null && !avoidRecentProposals.isEmpty()) {
+            sb.append("\nPREVIOUS REJECTED/RECENT PROPOSALS (MUST NOT repeat):\n");
+            for (String av : avoidRecentProposals) {
+                if (av != null && !av.isBlank()) sb.append("- ").append(av).append("\n");
+            }
+        }
+
+        if (previousFailures != null && !previousFailures.isEmpty()) {
+            sb.append("\nFIX ALL REJECTED CHECKS FROM PREVIOUS ATTEMPT:\n");
+            for (String err : previousFailures) {
+                sb.append("- ").append(err).append("\n");
+            }
+        }
+
+        sb.append("\nOutput ONLY valid JSON.");
+        return sb.toString();
+    }
+
+    private GeneratedSlotResult generateSingleSlotWithRetriesInternal(String courseName,
+                                                                      PlannedSlot slot,
+                                                                      List<HistoricalQuestion> archive,
+                                                                      List<String> acceptedPaperTexts,
+                                                                      SlotContent currentSlot,
+                                                                      String editInstruction,
+                                                                      String selectedText,
+                                                                      String modelOverride,
+                                                                      List<String> forbiddenStarters,
+                                                                      McqValidatorService.McqAggregateStats mcqStats,
+                                                                      long quizSeed,
+                                                                      int mcqSlotIndex) {
         boolean isChatEdit = editInstruction != null && !editInstruction.isBlank();
+        if ("MAIN".equalsIgnoreCase(slot.part) || (slot.templateId != null && !slot.templateId.isBlank())) {
+            return resolveEgService().generateOrEditSlot(slot, currentSlot, editInstruction, modelOverride);
+        }
         ParsedInstruction directive = isChatEdit
                 ? instructionParser.parse(editInstruction, slot.marks, slot.subMarks)
                 : null;
@@ -191,26 +580,41 @@ public class ExamSlotGeneratorService {
         int bestViolationCount = Integer.MAX_VALUE;
         boolean selfCheckRetried = false;
 
-        boolean hasSubparts = workingSlot.subMarks != null && workingSlot.subMarks.size() > 1;
+        boolean isMcq = isMcqSlot(workingSlot);
+        boolean hasSubparts = !isMcq && workingSlot.subMarks != null && workingSlot.subMarks.size() > 1;
         int subpartCount = hasSubparts ? workingSlot.subMarks.size() : 0;
-        String systemPrompt = buildSystemPrompt(hasSubparts);
-        Map<String, Object> schema = buildSlotJsonSchema(hasSubparts, subpartCount);
-        int numPredict = resolveNumPredict(workingSlot.part);
+        String systemPrompt = isMcq ? buildMcqSystemPrompt() : buildSystemPrompt(hasSubparts);
+        Map<String, Object> schema = isMcq ? buildMcqJsonSchema() : buildSlotJsonSchema(hasSubparts, subpartCount);
+        int numPredict = isMcq ? 360 : resolveNumPredict(workingSlot.part);
 
         for (int attempt = 1; attempt <= maxAttempts + 1; attempt++) {
             // Allow an extra attempt ONLY if self-check failed once on a chat edit
             if (attempt > maxAttempts && !selfCheckRetried) {
                 break;
             }
-            String userPrompt = buildSlotUserPrompt(
-                    courseName, workingSlot, currentSlot, editInstruction, selectedText,
-                    directive, forbiddenStarters, lastViolations);
+            String userPrompt = isMcq
+                    ? buildMcqUserPrompt(courseName, workingSlot, currentSlot, editInstruction, selectedText, lastViolations)
+                    : buildSlotUserPrompt(
+                            courseName, workingSlot, currentSlot, editInstruction, selectedText,
+                            directive, forbiddenStarters, lastViolations);
 
             String raw = nemotronService.generateStructuredJson(
                     systemPrompt, userPrompt, schema, modelOverride, temperature, numPredict);
-            SlotContent parsed = validatorService.parseSlotJson(raw);
-            ValidationResult vr = validatorService.validateSlot(
-                    workingSlot, parsed, archive, acceptedPaperTexts, duplicateThreshold, allowLonger, directive);
+
+            SlotContent parsed;
+            ValidationResult vr;
+            if (isMcq) {
+                parsed = mcqValidatorService.parseMcqSlotJson(raw);
+                if (parsed != null) {
+                    mcqValidatorService.shuffleOptionsSeeded(parsed, quizSeed, mcqSlotIndex);
+                }
+                vr = mcqValidatorService.validateMcq(
+                        parsed, workingSlot, archive, acceptedPaperTexts, mcqStats, duplicateThreshold);
+            } else {
+                parsed = validatorService.parseSlotJson(raw);
+                vr = validatorService.validateSlot(
+                        workingSlot, parsed, archive, acceptedPaperTexts, duplicateThreshold, allowLonger, directive);
+            }
 
             if (!isChatEdit && forbiddenStarters != null && !forbiddenStarters.isEmpty() && parsed != null) {
                 String leadVerb = validatorService.extractLeadingWord(
@@ -280,7 +684,9 @@ public class ExamSlotGeneratorService {
         }
 
         if (bestContent == null) {
-            bestContent = buildEmergencyFallbackSlot(workingSlot);
+            bestContent = isMcq
+                    ? buildMcqFallbackSlot(workingSlot, quizSeed, mcqSlotIndex)
+                    : buildEmergencyFallbackSlot(workingSlot);
         }
         finalRes.content = bestContent;
         finalRes.finalValid = false;
@@ -536,6 +942,93 @@ public class ExamSlotGeneratorService {
                 .append(" words. One sentence per sub-part. No answer, no definition, no background, no scenario unless Part C. Do not repeat the stem inside sub-parts. Output JSON only.");
 
         return sb.toString();
+    }
+
+    private boolean isMcqSlot(PlannedSlot slot) {
+        return slot != null && "Q".equalsIgnoreCase(slot.part);
+    }
+
+    public Map<String, Object> buildMcqJsonSchema() {
+        return Map.of(
+                "type", "object",
+                "properties", Map.of(
+                        "stem", Map.of("type", "string"),
+                        "options", Map.of(
+                                "type", "array",
+                                "minItems", 4,
+                                "maxItems", 4,
+                                "items", Map.of(
+                                        "type", "object",
+                                        "properties", Map.of(
+                                                "text", Map.of("type", "string")
+                                        ),
+                                        "required", List.of("text")
+                                )
+                        ),
+                        "explanation", Map.of("type", "string")
+                ),
+                "required", List.of("stem", "options", "explanation")
+        );
+    }
+
+    private String buildMcqSystemPrompt() {
+        return "You are an Anna University OBE exam setter creating a conceptual 1-mark Multiple Choice Question (MCQ). "
+                + "Return ONLY JSON matching {\"stem\": string, \"options\": [{\"text\": string}, ... (4 items)], \"explanation\": string}. "
+                + "CRITICAL RULE FOR OPTION ORDERING: Put the SINGLE CORRECT option FIRST at index 0 (options[0]), and put 3 plausible distractors at indices 1, 2, 3. "
+                + "The server will shuffle option positions automatically. "
+                + "RULES: "
+                + "(1) Stem must be concise (<= 25 words), clear, and NEVER leak or hint at the answer. "
+                + "(2) All 4 options must be distinct (<= 85% similar), concise, and roughly similar in character length. "
+                + "(3) Distractors must represent plausible common student misconceptions—not silly or obviously absurd choices. "
+                + "(4) Avoid 'All of the above' and 'None of the above'. "
+                + "(5) Do NOT include 'A.', '(a)', or question numbers in stem or option text.";
+    }
+
+    private String buildMcqUserPrompt(String courseName,
+                                      PlannedSlot slot,
+                                      SlotContent currentSlot,
+                                      String editInstruction,
+                                      String selectedText,
+                                      List<String> previousViolations) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Course: ").append(courseName).append("\n");
+        sb.append("Slot: ").append(slot.id).append(" | Unit ").append(slot.unit)
+                .append(" (").append(slot.unitTitle).append(") | Topic: ").append(slot.topic)
+                .append(" | Bloom: ").append(slot.bloomLevel).append(" | Marks: 1\n");
+        if (editInstruction != null && !editInstruction.isBlank()) {
+            sb.append("Edit instruction: ").append(editInstruction).append("\n");
+            if (currentSlot != null && currentSlot.stem != null) {
+                sb.append("Current stem: ").append(currentSlot.stem).append("\n");
+            }
+            if (selectedText != null && !selectedText.isBlank()) {
+                sb.append("Selected text: ").append(selectedText).append("\n");
+            }
+        }
+        if (previousViolations != null && !previousViolations.isEmpty()) {
+            sb.append("\nFix ALL violations from the previous attempt:\n");
+            for (String v : previousViolations) {
+                sb.append("- ").append(v).append("\n");
+            }
+        }
+        sb.append("\nWrite ONE crisp 1-mark MCQ testing understanding/application of \"").append(slot.topic)
+                .append("\" at ").append(slot.bloomLevel)
+                .append(". Remember: options[0] MUST be the correct answer and options[1..3] realistic misconceptions. Output JSON only.");
+        return sb.toString();
+    }
+
+    private SlotContent buildMcqFallbackSlot(PlannedSlot slot, long seed, int index) {
+        SlotContent sc = new SlotContent();
+        sc.stem = "Which statement best applies to " + (slot.topic != null ? slot.topic : "this concept") + "?";
+        sc.options = new ArrayList<>(List.of(
+                new McqOption("A", "Standard principle of " + (slot.topic != null ? slot.topic : "the topic")),
+                new McqOption("B", "Inverted dependency assumption"),
+                new McqOption("C", "Unbounded latency guarantee"),
+                new McqOption("D", "Static allocation bypass rule")
+        ));
+        sc.correctLabel = "A";
+        sc.explanation = "Generated fallback MCQ — review before final approval.";
+        mcqValidatorService.shuffleOptionsSeeded(sc, seed, index);
+        return sc;
     }
 
     private SlotContent buildEmergencyFallbackSlot(PlannedSlot slot) {

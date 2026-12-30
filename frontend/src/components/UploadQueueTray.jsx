@@ -27,7 +27,7 @@ const STATUS_STYLE = {
   NEEDS_REVIEW:          { bg: '#FFF0C2', color: '#6A4600', label: 'Ready' },
   DONE:                  { bg: '#EDF5EE', color: '#2F6B35', label: 'Done' },
   FAILED:                { bg: '#FDECEB', color: '#B42318', label: 'Failed' },
-  CANCELLED:             { bg: '#F1F5F9', color: '#526079', label: 'Cancelled' },
+  CANCELLED:             { bg: '#F1F5F9', color: '#526079', label: 'Stopped' },
 };
 
 const UploadQueueTray = ({ currentUser }) => {
@@ -322,10 +322,22 @@ const UploadQueueTray = ({ currentUser }) => {
                           <button
                             type="button"
                             onClick={() => cancelArchiveJob(job.id, currentUser, toast)}
-                            className="btn btn-secondary btn-sm"
-                            style={{ fontSize: '11px', padding: '3px 9px' }}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              padding: '3px 9px',
+                              borderRadius: '9999px',
+                              border: '1px solid #F5C2BE',
+                              background: '#FDECEB',
+                              color: '#B42318',
+                              cursor: 'pointer',
+                            }}
                           >
-                            Cancel
+                            <span style={{ width: 6, height: 6, borderRadius: 1.5, background: '#B42318', display: 'inline-block' }} />
+                            Stop
                           </button>
                         )}
                         {canRetry && (

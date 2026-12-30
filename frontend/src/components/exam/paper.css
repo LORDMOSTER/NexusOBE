@@ -660,7 +660,115 @@
   font-size: 1em;
 }
 
+/* MCQ Question Block (Quiz Generator) */
+.nx-mcq-block {
+  break-inside: avoid;
+  page-break-inside: avoid;
+  text-align: left;
+  font-family: 'Times New Roman', Times, serif;
+  color: #000000;
+}
+
+.nx-mcq-stem-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.nx-mcq-stem {
+  margin-bottom: 4px;
+  font-weight: normal;
+  text-align: left;
+}
+
+.nx-mcq-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 14px;
+  padding-left: 6px;
+}
+
+.nx-mcq-option {
+  text-align: left;
+  line-height: 1.32;
+}
+
+.nx-mcq-opt-label {
+  font-weight: bold;
+}
+
+/* Tamil and Bilingual Question Typography (do not bundle external fonts) */
+.nx-ta-text,
+.nx-ta-line,
+[lang="ta"] {
+  font-family: "Latha", "Noto Sans Tamil", "Nirmala UI", serif;
+}
+
+.nx-ta-line {
+  font-size: 10.5pt;
+  line-height: 1.4;
+  margin-top: 3px;
+  color: #000000;
+}
+
+.nx-sealed-watermark {
+  border: 1.5px solid #000000;
+  padding: 4px 10px;
+  text-align: center;
+  font-weight: bold;
+  font-size: 10pt;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  margin-bottom: 8px;
+  color: #000000;
+  background: #FFFFFF;
+}
+
+/* Review-only template tag (visible in Step 3 TipTap editor ONLY, stripped/hidden from PDF/print/DOCX) */
+.nx-editor-only.nx-template-tag {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #E8EDF7;
+  border: 1px solid #C2D3FA;
+  color: #1D4ED8;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  user-select: none;
+}
+
+/* EG 5x20 choice wrap with right-aligned marks on (a) and (b) */
+.nx-eg-choice-wrap {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+}
+
+.nx-eg-choice-wrap > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.nx-eg-choice-marks {
+  margin-left: auto;
+  padding-left: 10px;
+  font-weight: bold;
+  white-space: nowrap;
+  text-align: right;
+  user-select: none;
+}
+
 @media print {
+  .nx-editor-only {
+    display: none !important;
+  }
   html,
   body {
     margin: 0 !important;

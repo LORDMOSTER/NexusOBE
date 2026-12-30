@@ -1,0 +1,665 @@
+{
+  "courses": {
+    "GE3251": [
+      {
+        "id": "EG_U1_ELLIPSE_ECC",
+        "unit": 1,
+        "problemType": "ellipse",
+        "verb": "Construct",
+        "coCode": "CO1",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": false,
+        "statementPattern": "Construct an ellipse when the distance of the focus from the directrix is equal to {focusDist} mm and eccentricity is {ecc}. Also draw the tangent and normal to the curve at a point {tanDist} mm from the focus.",
+        "params": {
+          "focusDist": { "min": 40, "max": 65, "step": 5, "unit": "mm" },
+          "ecc": { "allowedValues": ["2/3", "3/4", "3/5"] },
+          "tanDist": { "min": 25, "max": 45, "step": 5, "unit": "mm" }
+        },
+        "rules": [
+          "multipleOf(focusDist, 5)",
+          "multipleOf(tanDist, 5)",
+          "lessThan(tanDist, focusDist)"
+        ]
+      },
+      {
+        "id": "EG_U1_PARABOLA_ECC",
+        "unit": 1,
+        "problemType": "parabola",
+        "verb": "Draw",
+        "coCode": "CO1",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": false,
+        "statementPattern": "Draw a parabola when the distance between the focus and directrix is {focusDist} mm. Draw a normal and tangent at a point {pointDist} mm from the focus.",
+        "params": {
+          "focusDist": { "min": 45, "max": 70, "step": 5, "unit": "mm" },
+          "pointDist": { "min": 30, "max": 55, "step": 5, "unit": "mm" }
+        },
+        "rules": [
+          "multipleOf(focusDist, 5)",
+          "multipleOf(pointDist, 5)",
+          "lessThan(pointDist, focusDist)"
+        ]
+      },
+      {
+        "id": "EG_U1_HYPERBOLA_ECC",
+        "unit": 1,
+        "problemType": "hyperbola",
+        "verb": "Construct",
+        "coCode": "CO1",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": false,
+        "statementPattern": "Construct a hyperbola given the distance from the focus to the directrix is {focusDist} mm and eccentricity is {ecc}. Draw a tangent and normal at a point {tanDist} mm from the directrix.",
+        "params": {
+          "focusDist": { "min": 40, "max": 60, "step": 5, "unit": "mm" },
+          "ecc": { "allowedValues": ["3/2", "4/3", "5/3"] },
+          "tanDist": { "min": 25, "max": 50, "step": 5, "unit": "mm" }
+        },
+        "rules": [
+          "multipleOf(focusDist, 5)",
+          "multipleOf(tanDist, 5)"
+        ]
+      },
+      {
+        "id": "EG_U1_CYCLOID_ROLL",
+        "unit": 1,
+        "problemType": "cycloid",
+        "verb": "Trace",
+        "coCode": "CO1",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": false,
+        "statementPattern": "A circle of {diam} mm diameter rolls along a straight horizontal line without slipping for one complete revolution. Trace the path of a point P on the circumference and draw a tangent and normal at a point {heightPt} mm above the base line.",
+        "params": {
+          "diam": { "min": 40, "max": 60, "step": 5, "unit": "mm" },
+          "heightPt": { "min": 15, "max": 35, "step": 5, "unit": "mm" }
+        },
+        "rules": [
+          "multipleOf(diam, 5)",
+          "multipleOf(heightPt, 5)",
+          "lessThan(heightPt, diam)"
+        ]
+      },
+      {
+        "id": "EG_U1_INVOLUTE_CIRCLE",
+        "unit": 1,
+        "problemType": "involute",
+        "verb": "Draw",
+        "coCode": "CO1",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": false,
+        "statementPattern": "Draw the involute of a circle of diameter {diam} mm when the string unwinds for one full turn. Draw the tangent and normal at a distance of {radialDist} mm from the centre of the circle.",
+        "params": {
+          "diam": { "min": 35, "max": 55, "step": 5, "unit": "mm" },
+          "radialDist": { "min": 45, "max": 85, "step": 5, "unit": "mm" }
+        },
+        "rules": [
+          "multipleOf(diam, 5)",
+          "multipleOf(radialDist, 5)",
+          "lessThan(diam, radialDist)"
+        ]
+      },
+      {
+        "id": "EG_U1_ORTHO_GIVEN_FIG",
+        "unit": 1,
+        "problemType": "orthographic",
+        "verb": "Sketch",
+        "coCode": "CO1",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": true,
+        "statementPattern": "Sketch freehand the front view, top view and right side view of the machine component shown in the given pictorial figure using first-angle projection.",
+        "params": {},
+        "rules": []
+      },
+
+      {
+        "id": "EG_U2_LINE_INCLINED_BOTH",
+        "unit": 2,
+        "problemType": "line",
+        "verb": "Project",
+        "coCode": "CO2",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": false,
+        "statementPattern": "A straight line AB of true length {trueLen} mm has its end A {aboveHp} mm above HP and {inFrontVp} mm in front of VP. The line is inclined at {theta} degrees to HP and {phi} degrees to VP. Project its front and top views and determine the lengths of the projections.",
+        "params": {
+          "trueLen": { "min": 65, "max": 90, "step": 5, "unit": "mm" },
+          "aboveHp": { "min": 10, "max": 25, "step": 5, "unit": "mm" },
+          "inFrontVp": { "min": 15, "max": 30, "step": 5, "unit": "mm" },
+          "theta": { "min": 30, "max": 45, "step": 5, "unit": "deg" },
+          "phi": { "min": 25, "max": 45, "step": 5, "unit": "deg" }
+        },
+        "rules": [
+          "sumMax(theta, phi, 80)",
+          "multipleOf(trueLen, 5)",
+          "lessThan(aboveHp, trueLen)"
+        ]
+      },
+      {
+        "id": "EG_U2_LINE_LOCUS_ANGLE",
+        "unit": 2,
+        "problemType": "line",
+        "verb": "Draw",
+        "coCode": "CO2",
+        "kLevel": "K3",
+        "difficulty": 3,
+        "givenFigureRequired": false,
+        "statementPattern": "One end P of a line PQ, {trueLen} mm long, is {aboveHp} mm above HP and {inFrontVp} mm in front of VP. The line is inclined at {theta} degrees to HP and its top view has a length of {topLen} mm. Draw the projections of the line and find its true inclination with VP.",
+        "params": {
+          "trueLen": { "min": 70, "max": 95, "step": 5, "unit": "mm" },
+          "aboveHp": { "min": 10, "max": 25, "step": 5, "unit": "mm" },
+          "inFrontVp": { "min": 15, "max": 25, "step": 5, "unit": "mm" },
+          "theta": { "min": 30, "max": 45, "step": 5, "unit": "deg" },
+          "topLen": { "min": 45, "max": 65, "step": 5, "unit": "mm" }
+        },
+        "rules": [
+          "lessThan(topLen, trueLen)",
+          "multipleOf(trueLen, 5)",
+          "multipleOf(topLen, 5)"
+        ]
+      },
+      {
+        "id": "EG_U2_PLANE_HEXAGON",
+        "unit": 2,
+        "problemType": "plane",
+        "verb": "Draw",
+        "coCode": "CO2",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": false,
+        "statementPattern": "A regular hexagonal lamina of {side} mm side rests on HP on one of its sides such that the surface is inclined at {theta} degrees to HP. Draw its projections when the resting side is inclined at {phi} degrees to VP.",
+        "params": {
+          "side": { "min": 25, "max": 40, "step": 5, "unit": "mm" },
+          "theta": { "min": 30, "max": 50, "step": 5, "unit": "deg" },
+          "phi": { "min": 30, "max": 50, "step": 5, "unit": "deg" }
+        },
+        "rules": [
+          "sumMax(theta, phi, 85)",
+          "multipleOf(side, 5)"
+        ]
+      },
+      {
+        "id": "EG_U2_PLANE_PENTAGON",
+        "unit": 2,
+        "problemType": "plane",
+        "verb": "Project",
+        "coCode": "CO2",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": false,
+        "statementPattern": "A regular pentagonal plate of {side} mm side has one corner touching HP with its surface inclined at {theta} degrees to HP. Project its front and top views when the side opposite to the resting corner makes {phi} degrees with VP.",
+        "params": {
+          "side": { "min": 25, "max": 40, "step": 5, "unit": "mm" },
+          "theta": { "min": 35, "max": 55, "step": 5, "unit": "deg" },
+          "phi": { "min": 25, "max": 45, "step": 5, "unit": "deg" }
+        },
+        "rules": [
+          "multipleOf(side, 5)",
+          "oneOf(phi, [25, 30, 35, 40, 45])"
+        ]
+      },
+      {
+        "id": "EG_U2_PLANE_CIRCLE",
+        "unit": 2,
+        "problemType": "plane",
+        "verb": "Construct",
+        "coCode": "CO2",
+        "kLevel": "K3",
+        "difficulty": 3,
+        "givenFigureRequired": false,
+        "statementPattern": "A circular lamina of diameter {diam} mm rests on VP on a point on its circumference so that its surface is inclined at {phi} degrees to VP and the diameter through the resting point appears inclined at {alpha} degrees to HP in the front view. Construct its projections.",
+        "params": {
+          "diam": { "min": 45, "max": 65, "step": 5, "unit": "mm" },
+          "phi": { "min": 30, "max": 45, "step": 5, "unit": "deg" },
+          "alpha": { "min": 30, "max": 60, "step": 5, "unit": "deg" }
+        },
+        "rules": [
+          "multipleOf(diam, 5)"
+        ]
+      },
+
+      {
+        "id": "EG_U3_SOLID_PENT_PRISM",
+        "unit": 3,
+        "problemType": "solid",
+        "verb": "Draw",
+        "coCode": "CO3",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": false,
+        "statementPattern": "A pentagonal prism of base side {side} mm and axis height {axis} mm rests on one of its base edges on HP such that its axis is inclined at {theta} degrees to HP and the top view of the axis is inclined at {beta} degrees to VP. Draw its projections.",
+        "params": {
+          "side": { "min": 25, "max": 35, "step": 5, "unit": "mm" },
+          "axis": { "min": 55, "max": 75, "step": 5, "unit": "mm" },
+          "theta": { "min": 30, "max": 45, "step": 5, "unit": "deg" },
+          "beta": { "min": 30, "max": 45, "step": 5, "unit": "deg" }
+        },
+        "rules": [
+          "lessThan(side, axis)",
+          "multipleOf(side, 5)",
+          "multipleOf(axis, 5)"
+        ]
+      },
+      {
+        "id": "EG_U3_SOLID_HEX_PYRAMID",
+        "unit": 3,
+        "problemType": "solid",
+        "verb": "Project",
+        "coCode": "CO3",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": false,
+        "statementPattern": "A hexagonal pyramid of base edge {side} mm and axis {axis} mm rests on HP on one of its base edges such that the triangular face containing the resting edge is perpendicular to HP and parallel to VP. Project the front and top views of the pyramid.",
+        "params": {
+          "side": { "min": 25, "max": 35, "step": 5, "unit": "mm" },
+          "axis": { "min": 55, "max": 75, "step": 5, "unit": "mm" }
+        },
+        "rules": [
+          "lessThan(side, axis)",
+          "multipleOf(side, 5)",
+          "multipleOf(axis, 5)"
+        ]
+      },
+      {
+        "id": "EG_U3_SOLID_CONE_INCLINED",
+        "unit": 3,
+        "problemType": "solid",
+        "verb": "Draw",
+        "coCode": "CO3",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": false,
+        "statementPattern": "A right circular cone of base diameter {diam} mm and axis height {axis} mm rests on a point of its base circle on HP with its axis inclined at {theta} degrees to HP and {phi} degrees to VP. Draw its front and top views.",
+        "params": {
+          "diam": { "min": 40, "max": 55, "step": 5, "unit": "mm" },
+          "axis": { "min": 60, "max": 80, "step": 5, "unit": "mm" },
+          "theta": { "min": 30, "max": 45, "step": 5, "unit": "deg" },
+          "phi": { "min": 30, "max": 45, "step": 5, "unit": "deg" }
+        },
+        "rules": [
+          "sumMax(theta, phi, 85)",
+          "lessThan(diam, axis)",
+          "multipleOf(diam, 5)"
+        ]
+      },
+      {
+        "id": "EG_U3_SOLID_CYLINDER_CORNER",
+        "unit": 3,
+        "problemType": "solid",
+        "verb": "Construct",
+        "coCode": "CO3",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": false,
+        "statementPattern": "A cylinder of base diameter {diam} mm and axis length {axis} mm rests on the ground on a point of its base rim with its axis inclined at {theta} degrees to HP and parallel to VP. Construct its projections.",
+        "params": {
+          "diam": { "min": 40, "max": 55, "step": 5, "unit": "mm" },
+          "axis": { "min": 60, "max": 80, "step": 5, "unit": "mm" },
+          "theta": { "min": 35, "max": 55, "step": 5, "unit": "deg" }
+        },
+        "rules": [
+          "lessThan(diam, axis)",
+          "multipleOf(diam, 5)",
+          "multipleOf(axis, 5)"
+        ]
+      },
+
+      {
+        "id": "EG_U4_SECTION_SQ_PYRAMID",
+        "unit": 4,
+        "problemType": "section",
+        "verb": "Draw",
+        "coCode": "CO4",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": false,
+        "statementPattern": "A square pyramid of base side {side} mm and axis height {axis} mm rests with its base on HP such that all sides of the base are equally inclined to VP. It is cut by a section plane perpendicular to VP, inclined at {cutAngle} degrees to HP, passing through the axis at {cutHeight} mm above the base. Draw the sectional top view and true shape of section.",
+        "params": {
+          "side": { "min": 30, "max": 45, "step": 5, "unit": "mm" },
+          "axis": { "min": 60, "max": 80, "step": 5, "unit": "mm" },
+          "cutAngle": { "min": 30, "max": 50, "step": 5, "unit": "deg" },
+          "cutHeight": { "min": 25, "max": 45, "step": 5, "unit": "mm" }
+        },
+        "rules": [
+          "lessThan(cutHeight, axis)",
+          "lessThan(side, axis)",
+          "multipleOf(side, 5)"
+        ]
+      },
+      {
+        "id": "EG_U4_SECTION_CONE_VT",
+        "unit": 4,
+        "problemType": "section",
+        "verb": "Project",
+        "coCode": "CO4",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": false,
+        "statementPattern": "A cone of base diameter {diam} mm and axis {axis} mm rests on HP on its base. A section plane perpendicular to VP and inclined at {cutAngle} degrees to HP bisects the axis of the cone. Project the front view, sectional top view and true shape of the cut section.",
+        "params": {
+          "diam": { "min": 45, "max": 60, "step": 5, "unit": "mm" },
+          "axis": { "min": 65, "max": 85, "step": 5, "unit": "mm" },
+          "cutAngle": { "min": 35, "max": 55, "step": 5, "unit": "deg" }
+        },
+        "rules": [
+          "lessThan(diam, axis)",
+          "multipleOf(diam, 5)",
+          "multipleOf(axis, 5)"
+        ]
+      },
+      {
+        "id": "EG_U4_DEV_HEX_PRISM",
+        "unit": 4,
+        "problemType": "development",
+        "verb": "Develop",
+        "coCode": "CO4",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": false,
+        "statementPattern": "A hexagonal prism of base side {side} mm and axis {axis} mm rests on its base on HP with two rectangular faces parallel to VP. It is cut by an inclined plane perpendicular to VP and at {cutAngle} degrees to HP passing through a point {cutHeight} mm above the base on the axis. Develop the lateral surface of the retained lower prism.",
+        "params": {
+          "side": { "min": 25, "max": 35, "step": 5, "unit": "mm" },
+          "axis": { "min": 55, "max": 75, "step": 5, "unit": "mm" },
+          "cutAngle": { "min": 30, "max": 50, "step": 5, "unit": "deg" },
+          "cutHeight": { "min": 25, "max": 45, "step": 5, "unit": "mm" }
+        },
+        "rules": [
+          "lessThan(cutHeight, axis)",
+          "lessThan(side, axis)",
+          "multipleOf(axis, 5)"
+        ]
+      },
+      {
+        "id": "EG_U4_DEV_CYLINDER_RADIAL",
+        "unit": 4,
+        "problemType": "development",
+        "verb": "Draw",
+        "coCode": "CO4",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": false,
+        "statementPattern": "A vertical cylinder of diameter {diam} mm and height {axis} mm stands on HP and is cut by a section plane perpendicular to VP, inclined at {cutAngle} degrees to HP, passing through the midpoint of the axis. Draw the development of the lateral surface of the truncated cylinder.",
+        "params": {
+          "diam": { "min": 40, "max": 55, "step": 5, "unit": "mm" },
+          "axis": { "min": 60, "max": 80, "step": 5, "unit": "mm" },
+          "cutAngle": { "min": 30, "max": 50, "step": 5, "unit": "deg" }
+        },
+        "rules": [
+          "lessThan(diam, axis)",
+          "multipleOf(diam, 5)",
+          "oneOf(cutAngle, [30, 35, 40, 45, 50])"
+        ]
+      },
+
+      {
+        "id": "EG_U5_ISO_FRUSTUM_PYRAMID",
+        "unit": 5,
+        "problemType": "isometric",
+        "verb": "Draw",
+        "coCode": "CO5",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": false,
+        "statementPattern": "A frustum of a square pyramid has bottom edge {baseSide} mm, top edge {topSide} mm, and axial height {height} mm. Draw the isometric projection of the frustum showing all visible edges cleanly.",
+        "params": {
+          "baseSide": { "min": 45, "max": 60, "step": 5, "unit": "mm" },
+          "topSide": { "min": 20, "max": 35, "step": 5, "unit": "mm" },
+          "height": { "min": 50, "max": 70, "step": 5, "unit": "mm" }
+        },
+        "rules": [
+          "lessThan(topSide, baseSide)",
+          "multipleOf(baseSide, 5)",
+          "multipleOf(topSide, 5)"
+        ]
+      },
+      {
+        "id": "EG_U5_ISO_COMPOUND_CYLINDER",
+        "unit": 5,
+        "problemType": "isometric",
+        "verb": "Construct",
+        "coCode": "CO5",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": false,
+        "statementPattern": "A cylindrical slab of diameter {slabDiam} mm and thickness {slabThick} mm carries a vertical cone of base diameter {coneDiam} mm and axis height {coneHeight} mm placed coaxially on top. Construct the isometric view of the combined solids.",
+        "params": {
+          "slabDiam": { "min": 55, "max": 75, "step": 5, "unit": "mm" },
+          "slabThick": { "min": 15, "max": 25, "step": 5, "unit": "mm" },
+          "coneDiam": { "min": 35, "max": 50, "step": 5, "unit": "mm" },
+          "coneHeight": { "min": 45, "max": 65, "step": 5, "unit": "mm" }
+        },
+        "rules": [
+          "lessThan(coneDiam, slabDiam)",
+          "multipleOf(slabDiam, 5)",
+          "multipleOf(coneDiam, 5)"
+        ]
+      },
+      {
+        "id": "EG_U5_PERSP_PRISM_RAY",
+        "unit": 5,
+        "problemType": "perspective",
+        "verb": "Draw",
+        "coCode": "CO5",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": false,
+        "statementPattern": "A square prism of base side {side} mm and length {len} mm rests on the ground plane with one rectangular face on GP and an end face touching PP. Draw its perspective view when the station point is {eyeInFront} mm in front of PP, {eyeAbove} mm above GP and aligned {eyeOffset} mm to the right of the prism axis.",
+        "params": {
+          "side": { "min": 25, "max": 35, "step": 5, "unit": "mm" },
+          "len": { "min": 45, "max": 65, "step": 5, "unit": "mm" },
+          "eyeInFront": { "min": 55, "max": 80, "step": 5, "unit": "mm" },
+          "eyeAbove": { "min": 50, "max": 70, "step": 5, "unit": "mm" },
+          "eyeOffset": { "min": 20, "max": 35, "step": 5, "unit": "mm" }
+        },
+        "rules": [
+          "lessThan(side, len)",
+          "lessThan(eyeOffset, eyeInFront)",
+          "multipleOf(eyeInFront, 5)"
+        ]
+      },
+      {
+        "id": "EG_U5_PERSP_PYRAMID_RAY",
+        "unit": 5,
+        "problemType": "perspective",
+        "verb": "Project",
+        "coCode": "CO5",
+        "kLevel": "K3",
+        "difficulty": 3,
+        "givenFigureRequired": false,
+        "statementPattern": "A hexagonal pyramid of base side {side} mm and axis {axis} mm rests on its base on GP with an edge parallel to PP and {distBehind} mm behind it. The station point is {eyeInFront} mm in front of PP and {eyeAbove} mm above GP in a central plane {eyeOffset} mm left of the axis. Project its perspective view.",
+        "params": {
+          "side": { "min": 25, "max": 35, "step": 5, "unit": "mm" },
+          "axis": { "min": 50, "max": 65, "step": 5, "unit": "mm" },
+          "distBehind": { "min": 10, "max": 25, "step": 5, "unit": "mm" },
+          "eyeInFront": { "min": 50, "max": 75, "step": 5, "unit": "mm" },
+          "eyeAbove": { "min": 55, "max": 75, "step": 5, "unit": "mm" },
+          "eyeOffset": { "min": 20, "max": 35, "step": 5, "unit": "mm" }
+        },
+        "rules": [
+          "lessThan(distBehind, eyeInFront)",
+          "lessThan(side, axis)",
+          "multipleOf(axis, 5)"
+        ]
+      }
+    ],
+    "DEFAULT": [
+      {
+        "id": "EG_DEF_U1_ELLIPSE",
+        "unit": 1,
+        "problemType": "ellipse",
+        "verb": "Construct",
+        "coCode": "CO1",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": false,
+        "statementPattern": "Construct an ellipse with focus {focusDist} mm from directrix and eccentricity {ecc}, including tangent and normal at {tanDist} mm from the focus.",
+        "params": {
+          "focusDist": { "min": 40, "max": 65, "step": 5, "unit": "mm" },
+          "ecc": { "allowedValues": ["2/3", "3/4"] },
+          "tanDist": { "min": 25, "max": 45, "step": 5, "unit": "mm" }
+        },
+        "rules": [ "lessThan(tanDist, focusDist)", "multipleOf(focusDist, 5)" ]
+      },
+      {
+        "id": "EG_DEF_U1_CYCLOID",
+        "unit": 1,
+        "problemType": "cycloid",
+        "verb": "Trace",
+        "coCode": "CO1",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": false,
+        "statementPattern": "Trace the cycloid generated by a circle of diameter {diam} mm rolling without slip along a straight line for one full turn, and draw a tangent at height {heightPt} mm.",
+        "params": {
+          "diam": { "min": 40, "max": 60, "step": 5, "unit": "mm" },
+          "heightPt": { "min": 15, "max": 35, "step": 5, "unit": "mm" }
+        },
+        "rules": [ "lessThan(heightPt, diam)", "multipleOf(diam, 5)" ]
+      },
+      {
+        "id": "EG_DEF_U2_LINE",
+        "unit": 2,
+        "problemType": "line",
+        "verb": "Project",
+        "coCode": "CO2",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": false,
+        "statementPattern": "Project the front and top views of a {trueLen} mm line AB inclined at {theta} degrees to HP and {phi} degrees to VP with end A {aboveHp} mm above HP and {inFrontVp} mm in front of VP.",
+        "params": {
+          "trueLen": { "min": 65, "max": 90, "step": 5, "unit": "mm" },
+          "aboveHp": { "min": 10, "max": 25, "step": 5, "unit": "mm" },
+          "inFrontVp": { "min": 15, "max": 25, "step": 5, "unit": "mm" },
+          "theta": { "min": 30, "max": 45, "step": 5, "unit": "deg" },
+          "phi": { "min": 25, "max": 40, "step": 5, "unit": "deg" }
+        },
+        "rules": [ "sumMax(theta, phi, 80)", "multipleOf(trueLen, 5)" ]
+      },
+      {
+        "id": "EG_DEF_U2_PLANE",
+        "unit": 2,
+        "problemType": "plane",
+        "verb": "Draw",
+        "coCode": "CO2",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": false,
+        "statementPattern": "Draw the projections of a regular hexagonal lamina of {side} mm side resting on HP with surface inclined at {theta} degrees to HP and resting edge at {phi} degrees to VP.",
+        "params": {
+          "side": { "min": 25, "max": 40, "step": 5, "unit": "mm" },
+          "theta": { "min": 30, "max": 45, "step": 5, "unit": "deg" },
+          "phi": { "min": 25, "max": 45, "step": 5, "unit": "deg" }
+        },
+        "rules": [ "sumMax(theta, phi, 85)", "multipleOf(side, 5)" ]
+      },
+      {
+        "id": "EG_DEF_U3_PRISM",
+        "unit": 3,
+        "problemType": "solid",
+        "verb": "Draw",
+        "coCode": "CO3",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": false,
+        "statementPattern": "Draw the projections of a pentagonal prism of base side {side} mm and axis {axis} mm resting on a base edge on HP with axis inclined at {theta} degrees to HP.",
+        "params": {
+          "side": { "min": 25, "max": 35, "step": 5, "unit": "mm" },
+          "axis": { "min": 55, "max": 75, "step": 5, "unit": "mm" },
+          "theta": { "min": 30, "max": 45, "step": 5, "unit": "deg" }
+        },
+        "rules": [ "lessThan(side, axis)", "multipleOf(axis, 5)" ]
+      },
+      {
+        "id": "EG_DEF_U3_CONE",
+        "unit": 3,
+        "problemType": "solid",
+        "verb": "Project",
+        "coCode": "CO3",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": false,
+        "statementPattern": "Project the views of a cone of base diameter {diam} mm and axis {axis} mm resting on HP on a base rim point with axis inclined at {theta} degrees to HP and parallel to VP.",
+        "params": {
+          "diam": { "min": 40, "max": 55, "step": 5, "unit": "mm" },
+          "axis": { "min": 60, "max": 80, "step": 5, "unit": "mm" },
+          "theta": { "min": 30, "max": 45, "step": 5, "unit": "deg" }
+        },
+        "rules": [ "lessThan(diam, axis)", "multipleOf(diam, 5)" ]
+      },
+      {
+        "id": "EG_DEF_U4_SECTION",
+        "unit": 4,
+        "problemType": "section",
+        "verb": "Draw",
+        "coCode": "CO4",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": false,
+        "statementPattern": "A square pyramid of side {side} mm and axis {axis} mm resting on HP is cut at {cutHeight} mm above base by a plane inclined at {cutAngle} degrees to HP. Draw sectional top view and true shape.",
+        "params": {
+          "side": { "min": 30, "max": 45, "step": 5, "unit": "mm" },
+          "axis": { "min": 60, "max": 80, "step": 5, "unit": "mm" },
+          "cutAngle": { "min": 30, "max": 50, "step": 5, "unit": "deg" },
+          "cutHeight": { "min": 25, "max": 45, "step": 5, "unit": "mm" }
+        },
+        "rules": [ "lessThan(cutHeight, axis)", "multipleOf(side, 5)" ]
+      },
+      {
+        "id": "EG_DEF_U4_DEVELOPMENT",
+        "unit": 4,
+        "problemType": "development",
+        "verb": "Develop",
+        "coCode": "CO4",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": false,
+        "statementPattern": "Develop the lateral surface of a vertical cylinder of diameter {diam} mm and height {axis} mm cut by a plane inclined at {cutAngle} degrees to HP through the axis midpoint.",
+        "params": {
+          "diam": { "min": 40, "max": 55, "step": 5, "unit": "mm" },
+          "axis": { "min": 60, "max": 80, "step": 5, "unit": "mm" },
+          "cutAngle": { "min": 30, "max": 50, "step": 5, "unit": "deg" }
+        },
+        "rules": [ "lessThan(diam, axis)", "oneOf(cutAngle, [30, 35, 40, 45, 50])" ]
+      },
+      {
+        "id": "EG_DEF_U5_ISOMETRIC",
+        "unit": 5,
+        "problemType": "isometric",
+        "verb": "Draw",
+        "coCode": "CO5",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": false,
+        "statementPattern": "Draw the isometric projection of a frustum of a square pyramid of bottom side {baseSide} mm, top side {topSide} mm and height {height} mm.",
+        "params": {
+          "baseSide": { "min": 45, "max": 60, "step": 5, "unit": "mm" },
+          "topSide": { "min": 20, "max": 35, "step": 5, "unit": "mm" },
+          "height": { "min": 50, "max": 70, "step": 5, "unit": "mm" }
+        },
+        "rules": [ "lessThan(topSide, baseSide)", "multipleOf(baseSide, 5)" ]
+      },
+      {
+        "id": "EG_DEF_U5_PERSPECTIVE",
+        "unit": 5,
+        "problemType": "perspective",
+        "verb": "Project",
+        "coCode": "CO5",
+        "kLevel": "K3",
+        "difficulty": 2,
+        "givenFigureRequired": false,
+        "statementPattern": "Project the perspective view of a square prism of side {side} mm and length {len} mm resting on GP with station point {eyeInFront} mm in front of PP and {eyeAbove} mm above GP.",
+        "params": {
+          "side": { "min": 25, "max": 35, "step": 5, "unit": "mm" },
+          "len": { "min": 45, "max": 65, "step": 5, "unit": "mm" },
+          "eyeInFront": { "min": 55, "max": 80, "step": 5, "unit": "mm" },
+          "eyeAbove": { "min": 50, "max": 70, "step": 5, "unit": "mm" }
+        },
+        "rules": [ "lessThan(side, len)", "multipleOf(eyeInFront, 5)" ]
+      }
+    ]
+  }
+}

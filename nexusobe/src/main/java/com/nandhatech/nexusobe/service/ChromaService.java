@@ -1,5 +1,7 @@
 package com.nandhatech.nexusobe.service;
 
+import com.nandhatech.nexusobe.model.HistoricalExam;
+import com.nandhatech.nexusobe.model.HistoricalExam.ArchiveStatus;
 import com.nandhatech.nexusobe.model.HistoricalQuestion;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -11,6 +13,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 
+import java.time.Instant;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -85,6 +88,11 @@ public class ChromaService {
         }
     }
 
+    public static class ScoredQueryResult {
+        public List<ChromaMatch> matches = new ArrayList<>();
+        public boolean usedFallback;
+    }
+
     /**
      * Pushes parsed historical questions and metadata into ChromaDB collection.
      */
@@ -118,6 +126,27 @@ public class ChromaService {
                 meta.put("bloomLevel", q.getBloomLevel() != null ? q.getBloomLevel() : "");
                 meta.put("marks", q.getMarks() != null ? q.getMarks() : 0);
                 meta.put("tagStatus", q.getTagStatus() != null ? q.getTagStatus() : "SUGGESTED");
+                meta.put("source", q.getSource() != null ? q.getSource().name() : "UPLOADED");
+                meta.put("archiveStatus", q.getArchiveStatus() != null ? q.getArchiveStatus().name() : "ACTIVE");
+                long visEpoch = 0L;
+                if (q.getVisibleFrom() != null) {
+                    visEpoch = q.getVisibleFrom().toEpochSecond();
+                } else if (q.getHistoricalExam() != null && q.getHistoricalExam().getVisibleFrom() != null) {
+                    visEpoch = q.getHistoricalExam().getVisibleFrom().toEpochSecond();
+                }
+                meta.put("visible_from_epoch", visEpoch);
+                if (q.getHistoricalExam() != null && q.getHistoricalExam().getPaperCode() != null) {
+                    meta.put("paperCode", q.getHistoricalExam().getPaperCode());
+                }
+                if (q.getQuestionNumber() != null) {
+                    meta.put("questionNumber", q.getQuestionNumber());
+                }
+                if (q.getSourceExamId() != null) {
+                    meta.put("sourceExamId", q.getSourceExamId());
+                }
+                if (q.getId() != null) {
+                    meta.put("questionId", q.getId());
+                }
                 metadatas.add(meta);
             }
 
@@ -142,12 +171,21 @@ public class ChromaService {
     }
 
     /**
-     * Queries top-k similar historical questions for anti-duplication generation.
+     * Queries top-k similar historical questions for human-facing archive/style search
+     * (enforces visibleFrom <= now AND archiveStatus = ACTIVE).
      */
     public List<String> querySimilarHistoricalQuestions(String courseId, String topic, int topK) {
-        List<ChromaMatch> matches = querySimilarWithScores(courseId, topic, null, topK, Collections.emptyList());
+        return querySimilarHistoricalQuestions(courseId, topic, topK, Collections.emptyList());
+    }
+
+    public List<String> querySimilarHistoricalQuestions(String courseId,
+                                                        String topic,
+                                                        int topK,
+                                                        List<HistoricalQuestion> humanFallbackArchive) {
+        ScoredQueryResult scored = querySimilarScored(
+                courseId, topic, null, topK, humanFallbackArchive, true, Instant.now().getEpochSecond());
         List<String> out = new ArrayList<>();
-        for (ChromaMatch m : matches) {
+        for (ChromaMatch m : scored.matches) {
             if (m.text != null && !m.text.isBlank()) {
                 out.add(m.text);
             }
@@ -156,18 +194,35 @@ public class ChromaService {
     }
 
     /**
-     * Queries ChromaDB with similarity scores (cosine 0..1), falling back gracefully to
-     * calibrated Java semantic similarity over fallbackArchive if ChromaDB is unavailable.
+     * Backward-compatible overload enforcing human visibility by default unless called with enforceHumanVisibility=false.
      */
-    @SuppressWarnings("unchecked")
     public List<ChromaMatch> querySimilarWithScores(String courseId,
                                                     String queryText,
                                                     Map<String, Object> whereFilters,
                                                     int topK,
                                                     List<HistoricalQuestion> fallbackArchive) {
-        List<ChromaMatch> results = new ArrayList<>();
+        return querySimilarScored(
+                courseId, queryText, whereFilters, topK, fallbackArchive, true, Instant.now().getEpochSecond()
+        ).matches;
+    }
+
+    /**
+     * Queries ChromaDB with similarity scores (cosine 0..1), falling back gracefully to
+     * calibrated Java semantic similarity over fallbackArchive if ChromaDB is unavailable.
+     * Applies archiveStatus=ACTIVE and (when enforceHumanVisibility=true) visible_from_epoch <= nowEpoch
+     * in BOTH the Chroma `where` filter and in Java after retrieval as a safety net.
+     */
+    @SuppressWarnings("unchecked")
+    public ScoredQueryResult querySimilarScored(String courseId,
+                                                String queryText,
+                                                Map<String, Object> whereFilters,
+                                                int topK,
+                                                List<HistoricalQuestion> fallbackArchive,
+                                                boolean enforceHumanVisibility,
+                                                long nowEpoch) {
+        ScoredQueryResult scored = new ScoredQueryResult();
         if (queryText == null || queryText.isBlank() || topK <= 0) {
-            return results;
+            return scored;
         }
 
         try {
@@ -175,10 +230,10 @@ public class ChromaService {
             if (collectionId != null) {
                 Map<String, Object> queryBody = new HashMap<>();
                 queryBody.put("query_texts", List.of(queryText));
-                queryBody.put("n_results", topK);
+                queryBody.put("n_results", enforceHumanVisibility ? Math.max(topK * 3, topK) : topK);
                 queryBody.put("include", List.of("documents", "metadatas", "distances"));
 
-                Map<String, Object> where = buildWhereClause(courseId, whereFilters);
+                Map<String, Object> where = buildWhereClause(courseId, whereFilters, enforceHumanVisibility, nowEpoch);
                 if (!where.isEmpty()) {
                     queryBody.put("where", where);
                 }
@@ -205,6 +260,9 @@ public class ChromaService {
                             String doc = docs.get(i);
                             String id = i < ids.size() ? ids.get(i) : ("chroma_" + i);
                             Map<String, Object> meta = i < metas.size() ? metas.get(i) : Collections.emptyMap();
+                            if (!passesJavaVisibilitySafetyNet(meta, enforceHumanVisibility, nowEpoch)) {
+                                continue;
+                            }
                             double sim;
                             if (i < dists.size() && dists.get(i) != null) {
                                 double d = dists.get(i).doubleValue();
@@ -213,10 +271,14 @@ public class ChromaService {
                             } else {
                                 sim = computeTextSimilarity(queryText, doc);
                             }
-                            results.add(new ChromaMatch(id, doc, sim, meta));
+                            scored.matches.add(new ChromaMatch(id, doc, sim, meta));
                         }
-                        if (!results.isEmpty()) {
-                            return results;
+                        if (scored.matches.size() > topK) {
+                            scored.matches = new ArrayList<>(scored.matches.subList(0, topK));
+                        }
+                        if (!scored.matches.isEmpty()) {
+                            scored.usedFallback = false;
+                            return scored;
                         }
                     }
                 }
@@ -226,34 +288,50 @@ public class ChromaService {
         }
 
         // Fallback across stored PostgreSQL historical questions when ChromaDB is offline
+        scored.usedFallback = true;
         if (fallbackArchive != null && !fallbackArchive.isEmpty()) {
             for (HistoricalQuestion q : fallbackArchive) {
                 if (q.getText() == null || q.getText().isBlank()) continue;
-                if (!matchesFilters(q, courseId, whereFilters)) continue;
+                if (!matchesFilters(q, courseId, whereFilters, enforceHumanVisibility, nowEpoch)) continue;
                 double sim = computeTextSimilarity(queryText, q.getText());
                 Map<String, Object> meta = new HashMap<>();
+                meta.put("questionId", q.getId());
                 meta.put("part", q.getPart());
                 meta.put("marks", q.getMarks());
                 meta.put("co", q.getCo());
                 meta.put("bloomLevel", q.getBloomLevel());
                 meta.put("tagStatus", q.getTagStatus());
-                if (q.getHistoricalExam() != null && q.getHistoricalExam().getExamYear() != null) {
+                meta.put("source", q.getSource() != null ? q.getSource().name() : "UPLOADED");
+                meta.put("archiveStatus", q.getArchiveStatus() != null ? q.getArchiveStatus().name() : "ACTIVE");
+                meta.put("questionNumber", q.getQuestionNumber());
+                if (q.getHistoricalExam() != null) {
                     meta.put("examYear", q.getHistoricalExam().getExamYear());
+                    meta.put("paperCode", q.getHistoricalExam().getPaperCode());
+                    meta.put("sourceExamId", q.getHistoricalExam().getSourceExamId());
+                    meta.put("visible_from_epoch", q.getHistoricalExam().getVisibleFrom() != null
+                            ? q.getHistoricalExam().getVisibleFrom().toEpochSecond() : 0L);
                 }
-                results.add(new ChromaMatch("hq_" + q.getId(), q.getText(), sim, meta));
+                scored.matches.add(new ChromaMatch("hq_" + q.getId(), q.getText(), sim, meta));
             }
-            results.sort((a, b) -> Double.compare(b.similarity, a.similarity));
-            if (results.size() > topK) {
-                return new ArrayList<>(results.subList(0, topK));
+            scored.matches.sort((a, b) -> Double.compare(b.similarity, a.similarity));
+            if (scored.matches.size() > topK) {
+                scored.matches = new ArrayList<>(scored.matches.subList(0, topK));
             }
         }
-        return results;
+        return scored;
     }
 
-    private Map<String, Object> buildWhereClause(String courseId, Map<String, Object> extra) {
+    private Map<String, Object> buildWhereClause(String courseId,
+                                                 Map<String, Object> extra,
+                                                 boolean enforceHumanVisibility,
+                                                 long nowEpoch) {
         List<Map<String, Object>> clauses = new ArrayList<>();
         if (courseId != null && !courseId.isBlank()) {
             clauses.add(Map.of("courseId", courseId));
+        }
+        clauses.add(Map.of("archiveStatus", "ACTIVE"));
+        if (enforceHumanVisibility) {
+            clauses.add(Map.of("visible_from_epoch", Map.of("$lte", nowEpoch)));
         }
         if (extra != null) {
             for (Map.Entry<String, Object> e : extra.entrySet()) {
@@ -267,7 +345,44 @@ public class ChromaService {
         return Map.of("$and", clauses);
     }
 
-    private boolean matchesFilters(HistoricalQuestion q, String courseId, Map<String, Object> filters) {
+    public boolean passesJavaVisibilitySafetyNet(Map<String, Object> meta,
+                                                 boolean enforceHumanVisibility,
+                                                 long nowEpoch) {
+        if (meta == null) return !enforceHumanVisibility;
+        Object st = meta.get("archiveStatus");
+        if (st != null && "WITHDRAWN".equalsIgnoreCase(String.valueOf(st))) {
+            return false;
+        }
+        if (enforceHumanVisibility) {
+            Object visObj = meta.get("visible_from_epoch");
+            if (visObj instanceof Number num) {
+                if (num.longValue() > nowEpoch) return false;
+            } else if (visObj != null) {
+                try {
+                    if (Long.parseLong(String.valueOf(visObj)) > nowEpoch) return false;
+                } catch (NumberFormatException ignored) {}
+            }
+        }
+        return true;
+    }
+
+    private boolean matchesFilters(HistoricalQuestion q,
+                                   String courseId,
+                                   Map<String, Object> filters,
+                                   boolean enforceHumanVisibility,
+                                   long nowEpoch) {
+        if (q.getArchiveStatus() == ArchiveStatus.WITHDRAWN) return false;
+        HistoricalExam ex = q.getHistoricalExam();
+        if (ex != null && ex.getArchiveStatus() == ArchiveStatus.WITHDRAWN) return false;
+        if (enforceHumanVisibility) {
+            long qVis = q.getVisibleFrom() != null
+                    ? q.getVisibleFrom().toEpochSecond()
+                    : (ex != null && ex.getVisibleFrom() != null ? ex.getVisibleFrom().toEpochSecond() : 0L);
+            if (qVis > nowEpoch) return false;
+        }
+        if (courseId != null && !courseId.isBlank() && ex != null && ex.getCourse() != null) {
+            if (!courseId.equalsIgnoreCase(ex.getCourse().getCourseId())) return false;
+        }
         if (filters == null || filters.isEmpty()) return true;
         if (filters.containsKey("part") && filters.get("part") != null) {
             String p = String.valueOf(filters.get("part"));

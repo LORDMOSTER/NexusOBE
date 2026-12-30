@@ -68,6 +68,8 @@ public class QuestionTaggingService {
         public Double coConfidence;     // 0..1 from Ollama if returned
         public Integer llmUnit;         // 1..N from Ollama
         public Integer keywordUnit;     // 1..N from keyword overlap
+        public Integer suggestedUnit;   // Resolved syllabus unit number
+        public String problemType;      // Detected EG topic type (ellipse, parabola, line, solid, etc.)
         public String tagStatus = "SUGGESTED";
         public Double bloomConfidence;
         public boolean flagged;
@@ -93,7 +95,20 @@ public class QuestionTaggingService {
      *    If the course has no syllabus units, leaves CO null and flags NO_UNITS.
      */
     public TagOutcome tagQuestion(Course course, String questionText, Integer marks) {
+        return tagQuestion(course, questionText, marks, null);
+    }
+
+    /**
+     * Tags a single question. When egQuestionPosition is provided (EG 5x20 MAIN papers),
+     * unit/CO defaults from the real course unit matching that position with confidence 0.60
+     * and sets problemType + LOW_CONFIDENCE review flag.
+     */
+    public TagOutcome tagQuestion(Course course, String questionText, Integer marks, Integer egQuestionPosition) {
         TagOutcome out = new TagOutcome();
+        out.problemType = detectProblemType(questionText);
+        if (egQuestionPosition != null && egQuestionPosition > 0) {
+            return tagEgQuestion(course, questionText, marks, egQuestionPosition, out);
+        }
         if (questionText == null || questionText.isBlank()) {
             if (marks != null && marks <= 2) {
                 out.bloomLevel = "K2";
@@ -369,6 +384,8 @@ public class QuestionTaggingService {
         public String questionNumber;
         public String text;
         public Integer marks;
+        public String part;
+        public Integer egPosition;
 
         public BatchQuestionInput() {}
 
@@ -376,6 +393,14 @@ public class QuestionTaggingService {
             this.questionNumber = questionNumber;
             this.text = text;
             this.marks = marks;
+        }
+
+        public BatchQuestionInput(String questionNumber, String text, Integer marks, String part, Integer egPosition) {
+            this.questionNumber = questionNumber;
+            this.text = text;
+            this.marks = marks;
+            this.part = part;
+            this.egPosition = egPosition;
         }
     }
 
@@ -402,10 +427,16 @@ public class QuestionTaggingService {
         // 1. Pre-compute deterministic verb-rule Bloom & keyword overlap CO for all questions
         String[] ruleBlooms = new String[items.size()];
         Integer[] keywordUnits = new Integer[items.size()];
+        String[] problemTypes = new String[items.size()];
         List<Map<String, Object>> llmPayloadList = new ArrayList<>();
 
         for (int i = 0; i < items.size(); i++) {
             BatchQuestionInput item = items.get(i);
+            problemTypes[i] = detectProblemType(item.text);
+            if ("MAIN".equalsIgnoreCase(item.part) && item.egPosition != null && item.egPosition > 0) {
+                results.set(i, tagQuestion(course, item.text, item.marks, item.egPosition));
+                continue;
+            }
             String text = item.text != null ? item.text.trim() : "";
             ruleBlooms[i] = detectBloomByVerb(text);
             keywordUnits[i] = units.isEmpty() ? null : findBestKeywordUnit(units, text);
@@ -481,15 +512,20 @@ public class QuestionTaggingService {
 
         int consecutivePerQuestionFails = 0;
         for (int i = 0; i < items.size(); i++) {
+            if (results.get(i) != null) continue;
             BatchQuestionInput item = items.get(i);
             JsonNode batchNode = batchOk ? batchParsedByIdx.get(i) : null;
 
             if (item.text == null || item.text.isBlank()) {
-                results.set(i, tagQuestionsDeterministicFallback(item, ruleBlooms[i], keywordUnits[i], units));
+                TagOutcome fb = tagQuestionsDeterministicFallback(item, ruleBlooms[i], keywordUnits[i], units);
+                fb.problemType = problemTypes[i];
+                fb.suggestedUnit = keywordUnits[i];
+                results.set(i, fb);
                 continue;
             }
             if (batchOk && batchNode != null) {
                 TagOutcome out = new TagOutcome();
+                out.problemType = problemTypes[i];
                 // Bloom: verb rule always wins; otherwise read batch bloom or fall back safely
                 if (ruleBlooms[i] != null) {
                     out.bloomLevel = ruleBlooms[i];
@@ -532,6 +568,7 @@ public class QuestionTaggingService {
                     Double conf = (batchNode.has("confidence") && !batchNode.get("confidence").isNull()) ? batchNode.get("confidence").asDouble(-1.0) : null;
                     if (llmUnit != null && validUnits.contains(llmUnit)) {
                         out.llmUnit = llmUnit;
+                        out.suggestedUnit = llmUnit;
                         out.coConfidence = (conf != null && conf >= 0.0 && conf <= 1.0) ? conf : null;
                         out.co = "CO" + llmUnit;
                         boolean lowConf = (out.coConfidence == null || out.coConfidence < MIN_CONFIDENCE);
@@ -546,6 +583,7 @@ public class QuestionTaggingService {
                             out.flagReasons.add("Low CO confidence (< 0.70).");
                         }
                     } else if (out.keywordUnit != null) {
+                        out.suggestedUnit = out.keywordUnit;
                         out.co = "CO" + out.keywordUnit;
                         out.flagged = true;
                         out.flagCodes.add("LOW_CONFIDENCE");
@@ -559,19 +597,106 @@ public class QuestionTaggingService {
                 }
                 results.set(i, out);
             } else if (batchTransportFailed || consecutivePerQuestionFails >= 2) {
-                results.set(i, tagQuestionsDeterministicFallback(item, ruleBlooms[i], keywordUnits[i], units));
+                TagOutcome fb = tagQuestionsDeterministicFallback(item, ruleBlooms[i], keywordUnits[i], units);
+                fb.problemType = problemTypes[i];
+                fb.suggestedUnit = keywordUnits[i];
+                results.set(i, fb);
             } else {
                 // Fallback per-question Ollama -> keyword/verb fallback
-                TagOutcome single = tagQuestion(course, item.text, item.marks);
+                TagOutcome single = tagQuestion(course, item.text, item.marks, item.egPosition);
                 if (single.llmUnit == null && !units.isEmpty()) {
                     consecutivePerQuestionFails++;
                 } else {
                     consecutivePerQuestionFails = 0;
                 }
+                if (single.suggestedUnit == null && single.llmUnit != null) {
+                    single.suggestedUnit = single.llmUnit;
+                } else if (single.suggestedUnit == null && single.keywordUnit != null) {
+                    single.suggestedUnit = single.keywordUnit;
+                }
                 results.set(i, single);
             }
         }
         return results;
+    }
+
+    /**
+     * Engineering Graphics deterministic tagging:
+     * - Bloom via verb rules (draw/construct/sketch/project/develop/trace = K3; name/identify/state = K1)
+     * - Unit & CO defaulted from question position mapped against actual course syllabus units (never hardcoded)
+     * - Confidence 0.60 and flagged for confirmation + problemType inferred from keywords
+     */
+    private TagOutcome tagEgQuestion(Course course,
+                                     String questionText,
+                                     Integer marks,
+                                     int egPosition,
+                                     TagOutcome out) {
+        String ruleBloom = detectBloomByVerb(questionText);
+        if (ruleBloom != null) {
+            out.bloomLevel = ruleBloom;
+            out.bloomConfidence = 1.0;
+            out.bloomSource = "VERB_RULE";
+        } else {
+            out.bloomLevel = null;
+            out.bloomConfidence = 0.0;
+            out.bloomSource = "NONE";
+            out.flagReasons.add("Bloom unassigned: no EG verb rule matched.");
+        }
+
+        List<SyllabusUnit> units = (course != null && course.getSyllabusUnits() != null)
+                ? new ArrayList<>(course.getSyllabusUnits())
+                : Collections.emptyList();
+        units.sort(Comparator.comparingInt(u -> u.getUnitNumber() != null ? u.getUnitNumber() : Integer.MAX_VALUE));
+
+        SyllabusUnit matchedUnit = null;
+        for (SyllabusUnit u : units) {
+            if (u.getUnitNumber() != null && u.getUnitNumber() == egPosition) {
+                matchedUnit = u;
+                break;
+            }
+        }
+        if (matchedUnit == null && egPosition >= 1 && egPosition <= units.size()) {
+            matchedUnit = units.get(egPosition - 1);
+        }
+
+        if (matchedUnit != null && matchedUnit.getUnitNumber() != null) {
+            out.suggestedUnit = matchedUnit.getUnitNumber();
+            out.co = "CO" + matchedUnit.getUnitNumber();
+            out.coConfidence = 0.6;
+            out.flagged = true;
+            out.flagCodes.add("LOW_CONFIDENCE");
+            out.flagReasons.add("EG position default: Unit " + matchedUnit.getUnitNumber() + " (" + out.co + "), confidence 0.60 — confirm tags.");
+        } else {
+            out.co = null;
+            out.coConfidence = 0.6;
+            out.flagged = true;
+            out.flagCodes.add("LOW_CONFIDENCE");
+            out.flagReasons.add("Course has no syllabus unit configured for EG question position " + egPosition + ".");
+        }
+        return out;
+    }
+
+    /**
+     * Infers EG problemType keyword for repeat-avoidance across past and generated papers.
+     */
+    public String detectProblemType(String text) {
+        if (text == null || text.isBlank()) return null;
+        String lower = text.toLowerCase(Locale.ROOT);
+        if (Pattern.compile("\\b(?:isometric)\\b").matcher(lower).find()) return "isometric";
+        if (Pattern.compile("\\b(?:perspective)\\b").matcher(lower).find()) return "perspective";
+        if (Pattern.compile("\\b(?:orthographic)\\b").matcher(lower).find()) return "orthographic";
+        if (Pattern.compile("\\b(?:ellipse|ellipses|elliptical)\\b").matcher(lower).find()) return "ellipse";
+        if (Pattern.compile("\\b(?:parabola|parabolas|parabolic)\\b").matcher(lower).find()) return "parabola";
+        if (Pattern.compile("\\b(?:hyperbola|hyperbolas|hyperbolic)\\b").matcher(lower).find()) return "hyperbola";
+        if (Pattern.compile("\\b(?:cycloid|cycloids|epicycloid|hypocycloid)\\b").matcher(lower).find()) return "cycloid";
+        if (Pattern.compile("\\b(?:involute|involutes)\\b").matcher(lower).find()) return "involute";
+        if (Pattern.compile("\\b(?:development|developments)\\b").matcher(lower).find()) return "development";
+        if (Pattern.compile("\\b(?:section|sections|sectional)\\b").matcher(lower).find()) return "section";
+        if (Pattern.compile("\\b(?:solid|solids|prism|pyramid|cylinder|cone|tetrahedron)\\b").matcher(lower).find()) return "solid";
+        if (Pattern.compile("\\b(?:plane|planes|lamina)\\b").matcher(lower).find()) return "plane";
+        if (Pattern.compile("\\b(?:line|lines)\\b").matcher(lower).find()) return "line";
+        if (Pattern.compile("\\b(?:point|points)\\b").matcher(lower).find()) return "point";
+        return null;
     }
 
     private TagOutcome tagQuestionsDeterministicFallback(BatchQuestionInput item,

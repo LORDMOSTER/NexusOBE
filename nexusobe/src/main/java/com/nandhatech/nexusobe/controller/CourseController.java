@@ -5,6 +5,8 @@ import com.nandhatech.nexusobe.model.Course;
 import com.nandhatech.nexusobe.model.SyllabusUnit;
 import com.nandhatech.nexusobe.repository.CollegeRepository;
 import com.nandhatech.nexusobe.repository.CourseRepository;
+import com.nandhatech.nexusobe.service.ArchiveReadinessService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -19,10 +21,19 @@ public class CourseController {
 
     private final CourseRepository courseRepository;
     private final CollegeRepository collegeRepository;
+    private final ArchiveReadinessService archiveReadinessService;
 
-    public CourseController(CourseRepository courseRepository, CollegeRepository collegeRepository) {
+    @Autowired
+    public CourseController(CourseRepository courseRepository,
+                            CollegeRepository collegeRepository,
+                            ArchiveReadinessService archiveReadinessService) {
         this.courseRepository = courseRepository;
         this.collegeRepository = collegeRepository;
+        this.archiveReadinessService = archiveReadinessService;
+    }
+
+    public CourseController(CourseRepository courseRepository, CollegeRepository collegeRepository) {
+        this(courseRepository, collegeRepository, null);
     }
 
     @PostMapping("/add")
@@ -61,6 +72,22 @@ public class CourseController {
     @GetMapping("/all")
     public ResponseEntity<List<Course>> getAllCourses() {
         return ResponseEntity.ok(courseRepository.findAll());
+    }
+
+    @GetMapping("/archive/readiness")
+    public ResponseEntity<?> getAllArchiveReadiness() {
+        if (archiveReadinessService == null) {
+            return ResponseEntity.ok(java.util.Collections.emptyMap());
+        }
+        return ResponseEntity.ok(archiveReadinessService.getReadinessAllCourses());
+    }
+
+    @GetMapping("/{courseId}/archive/readiness")
+    public ResponseEntity<?> getCourseArchiveReadiness(@PathVariable String courseId) {
+        if (!courseRepository.existsById(courseId)) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(java.util.Map.of("error", "Course not found"));
+        }
+        return ResponseEntity.ok(archiveReadinessService.getReadinessForCourse(courseId));
     }
 
     @GetMapping("/{courseId}")

@@ -1,10 +1,17 @@
 package com.nandhatech.nexusobe.controller;
 
 import com.nandhatech.nexusobe.model.Faculty;
+import com.nandhatech.nexusobe.model.PaperLanguage;
+import com.nandhatech.nexusobe.model.PaperRequest;
+import com.nandhatech.nexusobe.model.PaperRequestStatus;
+import com.nandhatech.nexusobe.model.VaultState;
 import com.nandhatech.nexusobe.repository.ExamRepository;
 import com.nandhatech.nexusobe.repository.ExamRepository.FacultyDashboardExamRow;
 import com.nandhatech.nexusobe.repository.FacultyRepository;
+import com.nandhatech.nexusobe.repository.PaperRequestRepository;
 import com.nandhatech.nexusobe.service.ExamCodeService;
+import com.nandhatech.nexusobe.service.VaultService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -21,13 +28,26 @@ public class DashboardController {
     private final ExamRepository examRepository;
     private final FacultyRepository facultyRepository;
     private final ExamCodeService examCodeService;
+    private final PaperRequestRepository paperRequestRepository;
+    private final VaultService vaultService;
+
+    @Autowired
+    public DashboardController(ExamRepository examRepository,
+                               FacultyRepository facultyRepository,
+                               ExamCodeService examCodeService,
+                               @Autowired(required = false) PaperRequestRepository paperRequestRepository,
+                               @Autowired(required = false) VaultService vaultService) {
+        this.examRepository = examRepository;
+        this.facultyRepository = facultyRepository;
+        this.examCodeService = examCodeService;
+        this.paperRequestRepository = paperRequestRepository;
+        this.vaultService = vaultService;
+    }
 
     public DashboardController(ExamRepository examRepository,
                                FacultyRepository facultyRepository,
                                ExamCodeService examCodeService) {
-        this.examRepository = examRepository;
-        this.facultyRepository = facultyRepository;
-        this.examCodeService = examCodeService;
+        this(examRepository, facultyRepository, examCodeService, null, null);
     }
 
     @GetMapping("/faculty")
@@ -54,6 +74,7 @@ public class DashboardController {
         if (resolvedUserId == null) {
             return ResponseEntity.status(401).body(Map.of("error", "Signed-in faculty ID is required."));
         }
+        Optional<Faculty> callerOpt = facultyRepository.findById(resolvedUserId);
 
         // Single projection query scoped to the logged-in user (no N+1 across courses or exams)
         List<FacultyDashboardExamRow> rows = examRepository.findFacultyDashboardRows(resolvedUserId);
@@ -136,10 +157,57 @@ public class DashboardController {
             card.put("status", rawStatus);
             card.put("stage", row.getStage());
             card.put("needsReview", isNeedsReview);
-            card.put("hasHtml", !html.isBlank());
+            card.put("paperLanguage", (row.getPaperLanguage() != null ? row.getPaperLanguage() : PaperLanguage.EN).name());
+            VaultState effectiveVault = row.getVaultState() != null ? row.getVaultState() : VaultState.OPEN;
+            if (effectiveVault == VaultState.SEALED && row.getReleaseAt() != null
+                    && !java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC).isBefore(row.getReleaseAt())) {
+                effectiveVault = VaultState.RELEASED;
+            }
+            card.put("vaultState", effectiveVault.name());
+            card.put("releaseAt", row.getReleaseAt() != null ? row.getReleaseAt().toString() : null);
+            card.put("releaseAtDisplay", (vaultService != null && row.getReleaseAt() != null)
+                    ? vaultService.formatDisplayIst(row.getReleaseAt())
+                    : null);
+            card.put("hasHtml", !html.isBlank() || effectiveVault == VaultState.SEALED);
             card.put("progress", progress);
             card.put("updatedAt", touched);
             allMapped.add(card);
+        }
+
+        if (paperRequestRepository != null && callerOpt.isPresent()) {
+            String facId = callerOpt.get().getFacultyId();
+            List<PaperRequest> assignedOpen = paperRequestRepository.findByAssigneeIdAndStatusInOrderByDueDateAsc(
+                    facId,
+                    List.of(PaperRequestStatus.REQUESTED, PaperRequestStatus.CHANGES_REQUESTED, PaperRequestStatus.IN_PROGRESS));
+            for (PaperRequest pr : assignedOpen) {
+                long dueDays = pr.getDueDate() != null ? ChronoUnit.DAYS.between(today, pr.getDueDate()) : 99;
+                if (pr.getStatus() == PaperRequestStatus.CHANGES_REQUESTED) {
+                    attention.add(Map.of(
+                            "type", "REQUEST_CHANGES",
+                            "title", "Changes requested on " + pr.getCourseId() + " (" + pr.getExamType() + ")",
+                            "link", "/faculty?tab=requests",
+                            "requestId", pr.getId()
+                    ));
+                } else if (pr.getStatus() == PaperRequestStatus.REQUESTED || dueDays <= 3) {
+                    String dueTxt = pr.getDueDate() != null ? ("due " + pr.getDueDate()) : "action required";
+                    attention.add(Map.of(
+                            "type", "PAPER_REQUEST",
+                            "title", "Paper request: " + pr.getCourseId() + " (" + pr.getExamType() + ") · " + dueTxt,
+                            "link", "/faculty?tab=requests",
+                            "requestId", pr.getId()
+                    ));
+                }
+            }
+            List<PaperRequest> pendingReview = paperRequestRepository.findByRequestedByAndStatusInOrderByUpdatedAtDesc(
+                    facId, List.of(PaperRequestStatus.SUBMITTED));
+            for (PaperRequest pr : pendingReview) {
+                attention.add(Map.of(
+                        "type", "REQUEST_REVIEW",
+                        "title", "Awaiting your approval: " + pr.getCourseId() + " (" + pr.getExamType() + ")",
+                        "link", "/faculty?tab=requests",
+                        "requestId", pr.getId()
+                ));
+            }
         }
 
         // Apply filters for papers list

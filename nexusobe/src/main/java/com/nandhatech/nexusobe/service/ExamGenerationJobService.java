@@ -59,6 +59,12 @@ public class ExamGenerationJobService {
     private final HistoricalQuestionRepository historicalQuestionRepository;
     private final ExamRepository examRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private QuestionBankService questionBankService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AnswerKeyService answerKeyService;
+
     @Value("${exam.duplicate.threshold:0.82}")
     private double duplicateThreshold;
 
@@ -92,10 +98,27 @@ public class ExamGenerationJobService {
                                            String paperCode,
                                            java.time.LocalDate examDate,
                                            String session) {
+        return startPaperJob(course, examType, pattern, modelOverride, examId, paperCode, examDate, session, null);
+    }
+
+    public ExamGenerationJob startPaperJob(Course course,
+                                           String examType,
+                                           int pattern,
+                                           String modelOverride,
+                                           Long examId,
+                                           String paperCode,
+                                           java.time.LocalDate examDate,
+                                           String session,
+                                           String paperLanguage) {
         ExamPlan plan = plannerService.buildPlan(course, examType, pattern);
-        List<HistoricalQuestion> archive = (course != null && course.getCourseId() != null)
-                ? historicalQuestionRepository.findByHistoricalExam_Course_CourseId(course.getCourseId())
-                : Collections.emptyList();
+        plan.paperLanguage = com.nandhatech.nexusobe.model.PaperLanguage.parseOrDefault(paperLanguage).name();
+        List<HistoricalQuestion> archive = new ArrayList<>();
+        if (course != null && course.getCourseId() != null) {
+            archive.addAll(historicalQuestionRepository.findForEngine(course.getCourseId()));
+            if (questionBankService != null) {
+                archive.addAll(questionBankService.getApprovedBankStyleExamples(course));
+            }
+        }
 
         ExamGenerationJob job = new ExamGenerationJob();
         job.jobId = UUID.randomUUID().toString();
@@ -144,6 +167,13 @@ public class ExamGenerationJobService {
 
                 if (examId != null) {
                     persistReportToExam(examId, plan, job.complianceReport, job.html);
+                    if (answerKeyService != null) {
+                        try {
+                            answerKeyService.autoSaveMcqAnswerKeys(examId, plan, ordered);
+                        } catch (Exception ex) {
+                            logger.warn("Auto-saving MCQ answer keys failed for exam {}: {}", examId, ex.getMessage());
+                        }
+                    }
                 }
             } catch (Exception e) {
                 logger.error("Exam generation job {} failed", job.jobId, e);

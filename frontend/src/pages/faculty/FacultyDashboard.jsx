@@ -7,6 +7,11 @@ import SpotlightCard from '../../components/SpotlightCard';
 import { SettingsContext } from '../../context/SettingsContext';
 import { useToast, useConfirm } from '../../components/Notifications';
 import { downloadExamPdf } from '../../utils/examPdf';
+import {
+  VaultLockedModal,
+  VaultReasonModal,
+  downloadExamDocxWithVault,
+} from '../../components/exam/VaultModals';
 
 const API_DASHBOARD = 'http://localhost:8080/api/dashboard/faculty';
 const API_EXAMS = 'http://localhost:8080/api/exams';
@@ -76,6 +81,7 @@ const FacultyDashboard = ({ onNavigate, onResumeExam, currentUser }) => {
   const [courses, setCourses] = useState([]);
   const [openMenuId, setOpenMenuId] = useState(null);
   const [downloadingId, setDownloadingId] = useState(null);
+  const [vaultChallenge, setVaultChallenge] = useState(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -147,18 +153,33 @@ const FacultyDashboard = ({ onNavigate, onResumeExam, currentUser }) => {
     return () => clearTimeout(tId);
   }, [loadDashboard]);
 
-  const handleDownloadPaper = async (paper) => {
+  const handleDownloadPaper = async (paper, { vaultReason, vaultReasonText } = {}) => {
     setOpenMenuId(null);
     setDownloadingId(paper.id);
     try {
-      const res = await fetch(`${API_EXAMS}/${paper.id}`, { headers: authHeaders });
+      const params = new URLSearchParams();
+      if (vaultReason) params.set('reason', vaultReason);
+      if (vaultReasonText) params.set('reasonText', vaultReasonText);
+      if (vaultReason) params.set('action', 'EXPORT_PDF');
+      const qs = params.toString() ? `?${params.toString()}` : '';
+
+      const res = await fetch(`${API_EXAMS}/${paper.id}${qs}`, { headers: authHeaders });
+      if (res.status === 423) {
+        const d = await res.json().catch(() => ({}));
+        setVaultChallenge({ ...d, examId: paper.id, paper, targetAction: 'EXPORT_PDF' });
+        return;
+      }
       if (!res.ok) throw new Error('Could not load paper HTML.');
       const full = await res.json();
       if (!full?.htmlContent) {
         toast?.('This draft has no generated content yet. Click Continue to generate.', 'info');
         return;
       }
-      const ok = downloadExamPdf(full.htmlContent, full.paperCode || full.title, { qpCode: full.paperCode || '' });
+      const ok = downloadExamPdf(full.htmlContent, full.paperCode || full.title, {
+        qpCode: full.paperCode || '',
+        approvalFooter: full.approvalStatus === 'APPROVED' ? (full.approvalFooter || '') : '',
+        confidentialHeader: full.sealedConfidentialHeader || '',
+      });
       if (!ok) {
         toast?.('Pop-up blocked. Allow pop-ups to download the PDF.', 'warning');
       }
@@ -167,6 +188,54 @@ const FacultyDashboard = ({ onNavigate, onResumeExam, currentUser }) => {
     } finally {
       setDownloadingId(null);
     }
+  };
+
+  const handleDownloadWord = async (paper, { vaultReason, vaultReasonText } = {}) => {
+    setOpenMenuId(null);
+    setDownloadingId(paper.id);
+    try {
+      await downloadExamDocxWithVault({
+        examId: paper.id,
+        authHeaders,
+        toast,
+        vaultReason,
+        vaultReasonText,
+        fallbackFilename: `${paper.code || 'exam'}.docx`,
+        onVaultGate: (challenge) => setVaultChallenge({ ...challenge, paper }),
+      });
+    } catch (err) {
+      toast?.(err.message || 'Word export failed.', 'error');
+    } finally {
+      setDownloadingId(null);
+    }
+  };
+
+  const handleVaultUnlock = async (reason, reasonText, challenge) => {
+    if (challenge.targetAction === 'EXPORT_DOCX') {
+      setVaultChallenge(null);
+      await handleDownloadWord(challenge.paper, { vaultReason: reason, vaultReasonText: reasonText });
+      return;
+    }
+    if (challenge.targetAction === 'EXPORT_PDF') {
+      setVaultChallenge(null);
+      await handleDownloadPaper(challenge.paper, { vaultReason: reason, vaultReasonText: reasonText });
+      return;
+    }
+    setVaultChallenge(null);
+    onResumeExam?.(challenge.examId);
+  };
+
+  const handleEmergencyUnseal = async (examId, reason) => {
+    const res = await fetch(`${API_EXAMS}/${examId}/emergency-unseal`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders },
+      body: JSON.stringify({ reason }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || 'Emergency unseal failed.');
+    setVaultChallenge(null);
+    toast?.('Paper emergency-unsealed and HOD notified.', 'success');
+    await loadDashboard();
   };
 
   const handleDuplicatePaper = async (paper) => {
@@ -275,6 +344,15 @@ const FacultyDashboard = ({ onNavigate, onResumeExam, currentUser }) => {
                     {p.needsReview && (
                       <span className="badge badge-amber" style={{ fontSize: '12px', fontWeight: 600 }}>
                         Needs review
+                      </span>
+                    )}
+                    {p.vaultState === 'SEALED' && (
+                      <span
+                        className="badge badge-red"
+                        title={p.releaseAtDisplay ? `Locked until ${p.releaseAtDisplay} IST` : 'Sealed in Vault'}
+                        style={{ fontSize: '12px', fontWeight: 700 }}
+                      >
+                        🔒 Sealed
                       </span>
                     )}
                   </div>
@@ -388,7 +466,15 @@ const FacultyDashboard = ({ onNavigate, onResumeExam, currentUser }) => {
                           className="btn btn-secondary btn-sm"
                           style={{ justifyContent: 'flex-start', border: 'none', boxShadow: 'none', fontSize: '13px' }}
                         >
-                          Download
+                          Download PDF
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadWord(p)}
+                          className="btn btn-secondary btn-sm"
+                          style={{ justifyContent: 'flex-start', border: 'none', boxShadow: 'none', fontSize: '13px' }}
+                        >
+                          Download Word (.docx)
                         </button>
                         <button
                           type="button"
@@ -526,7 +612,13 @@ const FacultyDashboard = ({ onNavigate, onResumeExam, currentUser }) => {
                   <button
                     key={idx}
                     type="button"
-                    onClick={() => onResumeExam?.(a.examId)}
+                    onClick={() => {
+                      if (a.type === 'PAPER_REQUEST' || a.type === 'REQUEST_CHANGES' || a.type === 'REQUEST_REVIEW') {
+                        onNavigate?.('requests');
+                      } else {
+                        onResumeExam?.(a.examId);
+                      }
+                    }}
                     className="btn btn-secondary btn-sm"
                     style={{
                       background: '#FFFFFF',
@@ -536,7 +628,15 @@ const FacultyDashboard = ({ onNavigate, onResumeExam, currentUser }) => {
                       padding: '6px 12px',
                     }}
                   >
-                    {a.type === 'DUE_SOON' ? 'Due Soon' : 'Stale Draft'} · {a.title} →
+                    {a.type === 'DUE_SOON'
+                      ? 'Due Soon'
+                      : a.type === 'PAPER_REQUEST'
+                        ? 'Paper Request'
+                        : a.type === 'REQUEST_CHANGES'
+                          ? 'Changes Requested'
+                          : a.type === 'REQUEST_REVIEW'
+                            ? 'Awaiting Approval'
+                            : 'Stale Draft'} · {a.title} →
                   </button>
                 ))}
               </div>
@@ -638,6 +738,19 @@ const FacultyDashboard = ({ onNavigate, onResumeExam, currentUser }) => {
             </div>
           )}
         </>
+      )}
+
+      {vaultChallenge && !vaultChallenge.authorizedForReasonUnlock && (
+        <VaultLockedModal sealedInfo={vaultChallenge} onClose={() => setVaultChallenge(null)} />
+      )}
+      {vaultChallenge && vaultChallenge.authorizedForReasonUnlock && (
+        <VaultReasonModal
+          sealedInfo={vaultChallenge}
+          isAdmin={String(currentUser?.role || '').toUpperCase() === 'ROLE_ADMIN'}
+          onClose={() => setVaultChallenge(null)}
+          onUnlockWithReason={handleVaultUnlock}
+          onEmergencyUnseal={handleEmergencyUnseal}
+        />
       )}
     </div>
   );

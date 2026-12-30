@@ -7,12 +7,16 @@ import com.nandhatech.nexusobe.dto.HistoricalUploadResponse;
 import com.nandhatech.nexusobe.dto.HistoricalUploadResponse.UploadWarning;
 import com.nandhatech.nexusobe.model.ArchiveJob;
 import com.nandhatech.nexusobe.model.Course;
+import com.nandhatech.nexusobe.model.Faculty;
 import com.nandhatech.nexusobe.model.HistoricalExam;
+import com.nandhatech.nexusobe.model.HistoricalExam.ArchiveSource;
+import com.nandhatech.nexusobe.model.HistoricalExam.ArchiveStatus;
 import com.nandhatech.nexusobe.model.HistoricalQuestion;
 import com.nandhatech.nexusobe.model.HistoricalQuestion.MarksSource;
 import com.nandhatech.nexusobe.model.SyllabusUnit;
 import com.nandhatech.nexusobe.repository.ArchiveJobRepository;
 import com.nandhatech.nexusobe.repository.CourseRepository;
+import com.nandhatech.nexusobe.repository.FacultyRepository;
 import com.nandhatech.nexusobe.repository.HistoricalExamRepository;
 import com.nandhatech.nexusobe.repository.HistoricalQuestionRepository;
 import com.nandhatech.nexusobe.service.QuestionCropperService.CropBox;
@@ -40,6 +44,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
@@ -71,6 +77,12 @@ public class HistoricalExamService {
 
     @Autowired(required = false)
     private ArchiveJobRepository archiveJobRepository;
+
+    @Autowired(required = false)
+    private FacultyRepository facultyRepository;
+
+    @Autowired(required = false)
+    private ArchiveIngestionService archiveIngestionService;
 
     public static class UploadProgress {
         public String uploadId;
@@ -257,6 +269,7 @@ public class HistoricalExamService {
                 : (headerInfo.qpCode != null && !headerInfo.qpCode.trim().isEmpty() ? headerInfo.qpCode.trim().toUpperCase() : courseId + "-" + finalYear);
 
         // Create parent HistoricalExam in its own transaction so upload directory and per-question TXs have a valid FK
+        final OffsetDateTime visibleNow = OffsetDateTime.now(ZoneId.of("Asia/Kolkata"));
         HistoricalExam examSeed = new HistoricalExam();
         examSeed.setCourse(course);
         examSeed.setExamYear(finalYear);
@@ -268,6 +281,9 @@ public class HistoricalExamService {
         examSeed.setPageCount(cleanedPages.size());
         examSeed.setNeedsReview(cropResult.needsReview);
         examSeed.setReviewReason(cropResult.reviewReasons.isEmpty() ? null : String.join("; ", cropResult.reviewReasons));
+        examSeed.setSource(ArchiveSource.UPLOADED);
+        examSeed.setArchiveStatus(ArchiveStatus.ACTIVE);
+        examSeed.setVisibleFrom(visibleNow);
         HistoricalExam savedExamHeader = runInNewTransaction(() -> historicalExamRepository.save(examSeed));
         final Long examId = savedExamHeader.getId();
 
@@ -296,6 +312,7 @@ public class HistoricalExamService {
         if (cropResult.headerText != null && !cropResult.headerText.isEmpty()) {
             fullOcr.append(cropResult.headerText).append("\n\n");
         }
+        Map<Integer, String> savedGroupJsonCache = new HashMap<>();
 
         for (int qi = 0; qi < cropResult.questions.size(); qi++) {
             CroppedQuestion cq = cropResult.questions.get(qi);
@@ -358,11 +375,35 @@ public class HistoricalExamService {
                 }
             }
 
-            QuestionTaggingService.TagOutcome outcome = questionTaggingService.tagQuestion(course, finalText, resolvedMarks);
+            Integer egPosition = "MAIN".equalsIgnoreCase(cq.part) ? cq.groupNumber : null;
+            QuestionTaggingService.TagOutcome outcome = questionTaggingService.tagQuestion(course, finalText, resolvedMarks, egPosition);
             for (String fc : outcome.flagCodes) {
                 if (!qCodes.contains(fc)) qCodes.add(fc);
             }
             qReasons.addAll(outcome.flagReasons);
+
+            String groupCropsJsonStr = null;
+            if (cq.groupCrops != null && !cq.groupCrops.isEmpty()) {
+                int grpHash = System.identityHashCode(cq.groupCrops);
+                groupCropsJsonStr = savedGroupJsonCache.get(grpHash);
+                if (groupCropsJsonStr == null) {
+                    List<CropBox> persistedGroupBoxes = new ArrayList<>();
+                    for (int gi = 0; gi < cq.groupCrops.size(); gi++) {
+                        CropBox gBox = cq.groupCrops.get(gi);
+                        int pIdx = gBox.page - 1;
+                        if (pIdx < 0 || pIdx >= cleanedPages.size()) continue;
+                        BufferedImage gImg = questionCropperService.cropImage(cleanedPages.get(pIdx), gBox);
+                        String gFile = "q_group_" + (cq.groupNumber != null ? cq.groupNumber : qi) + "_" + gi + "_" + System.nanoTime() + ".png";
+                        Path gPath = resolveSafe(examDir, gFile);
+                        imagePreprocessorService.savePng(gImg, gPath);
+                        persistedGroupBoxes.add(new CropBox(gFile, gBox.page, gBox.x, gBox.y, gBox.w, gBox.h));
+                    }
+                    if (!persistedGroupBoxes.isEmpty()) {
+                        groupCropsJsonStr = objectMapper.writeValueAsString(persistedGroupBoxes);
+                        savedGroupJsonCache.put(grpHash, groupCropsJsonStr);
+                    }
+                }
+            }
 
             boolean qReview = cq.needsReview || outcome.flagged || resolvedMarks == null || !qCodes.isEmpty();
 
@@ -376,7 +417,14 @@ public class HistoricalExamService {
             hq.setMarksSource(resolvedSource);
             hq.setCo(outcome.co);
             hq.setBloomLevel(outcome.bloomLevel);
+            hq.setUnitNumber(outcome.suggestedUnit != null ? outcome.suggestedUnit : egPosition);
+            hq.setProblemType(outcome.problemType);
+            hq.setGroupCropsJson(groupCropsJsonStr);
+            hq.setConfidence(outcome.coConfidence);
             hq.setTagStatus("SUGGESTED");
+            hq.setSource(ArchiveSource.UPLOADED);
+            hq.setArchiveStatus(ArchiveStatus.ACTIVE);
+            hq.setVisibleFrom(visibleNow);
             hq.setCropsJson(objectMapper.writeValueAsString(persistedBoxes));
             hq.setNeedsReview(qReview);
             hq.setReviewReasons(qCodes);
@@ -463,20 +511,117 @@ public class HistoricalExamService {
         return tt.execute(status -> action.get());
     }
 
+    /**
+     * Human view: returns only ACTIVE historical exams whose visibleFrom <= now.
+     */
     public List<HistoricalExam> getHistoricalExamsByCourse(String courseId) {
-        List<HistoricalExam> exams = historicalExamRepository.findByCourse_CourseIdOrderByExamYearDescExamMonthDesc(courseId);
+        OffsetDateTime now = OffsetDateTime.now(ZoneId.of("Asia/Kolkata"));
+        List<HistoricalExam> exams = historicalExamRepository.findVisibleActiveByCourse(courseId, now);
         for (HistoricalExam exam : exams) {
             sortExamQuestions(exam);
         }
         return exams;
     }
 
+    /**
+     * Human-facing archive list API payload:
+     * - ACTIVE + visibleFrom <= now -> full unlocked exam payload
+     * - ACTIVE + visibleFrom > now  -> unlocked for author; {locked:true, paperCode, visibleFrom} (no questions/count) for same-department users; omitted for unrelated depts
+     * - WITHDRAWN -> never returned
+     */
+    public List<Map<String, Object>> getCourseArchiveListing(String courseId,
+                                                             Long viewerUserId,
+                                                             String viewerFacultyId,
+                                                             String viewerDeptCode,
+                                                             String viewerRole) {
+        OffsetDateTime now = OffsetDateTime.now(ZoneId.of("Asia/Kolkata"));
+        String resolvedDept = viewerDeptCode;
+        if ((resolvedDept == null || resolvedDept.isBlank()) && facultyRepository != null) {
+            Optional<Faculty> vf = Optional.empty();
+            if (viewerUserId != null) vf = facultyRepository.findById(viewerUserId);
+            else if (viewerFacultyId != null && !viewerFacultyId.isBlank()) vf = facultyRepository.findByFacultyId(viewerFacultyId.trim());
+            if (vf.isPresent() && vf.get().getDepartment() != null) {
+                resolvedDept = vf.get().getDepartment().getDepartmentCode();
+            }
+        }
+
+        List<HistoricalExam> active = historicalExamRepository.findActiveByCourseOrdered(courseId);
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (HistoricalExam exam : active) {
+            if (exam.getArchiveStatus() == ArchiveStatus.WITHDRAWN) continue;
+            boolean visible = exam.getVisibleFrom() == null || !exam.getVisibleFrom().isAfter(now);
+            boolean isAuthor = (viewerUserId != null && viewerUserId.equals(exam.getAuthorUserId()))
+                    || (viewerFacultyId != null && !viewerFacultyId.isBlank()
+                    && viewerFacultyId.trim().equalsIgnoreCase(exam.getAuthorFacultyId()));
+
+            if (visible || isAuthor) {
+                sortExamQuestions(exam);
+                out.add(toVisibleArchiveMap(exam));
+            } else {
+                boolean differentDept = resolvedDept != null && !resolvedDept.isBlank()
+                        && exam.getDepartmentCode() != null && !exam.getDepartmentCode().isBlank()
+                        && !resolvedDept.trim().equalsIgnoreCase(exam.getDepartmentCode().trim());
+                if (differentDept && !"ROLE_ADMIN".equalsIgnoreCase(viewerRole)) {
+                    continue;
+                }
+                Map<String, Object> locked = new LinkedHashMap<>();
+                locked.put("id", exam.getId());
+                locked.put("locked", true);
+                locked.put("paperCode", exam.getPaperCode());
+                locked.put("qpCode", exam.getPaperCode());
+                locked.put("visibleFrom", exam.getVisibleFrom());
+                locked.put("examYear", exam.getExamYear());
+                locked.put("examMonth", exam.getExamMonth());
+                locked.put("source", exam.getSource().name());
+                out.add(locked);
+            }
+        }
+        return out;
+    }
+
+    private Map<String, Object> toVisibleArchiveMap(HistoricalExam e) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", e.getId());
+        m.put("locked", false);
+        m.put("examYear", e.getExamYear());
+        m.put("examMonth", e.getExamMonth());
+        m.put("examDate", e.getExamDate());
+        m.put("qpCode", e.getQpCode());
+        m.put("paperCode", e.getPaperCode());
+        m.put("title", e.getTitle());
+        m.put("patternType", e.getPatternType());
+        m.put("createdAt", e.getCreatedAt());
+        m.put("pageCount", e.getPageCount());
+        m.put("needsReview", e.getNeedsReview());
+        m.put("reviewReason", e.getReviewReason());
+        m.put("source", e.getSource().name());
+        m.put("sourceExamId", e.getSourceExamId());
+        m.put("visibleFrom", e.getVisibleFrom());
+        m.put("archiveStatus", e.getArchiveStatus().name());
+        m.put("examType", e.getExamType());
+        m.put("examSession", e.getExamSession());
+        m.put("questions", e.getQuestions() != null ? e.getQuestions() : Collections.emptyList());
+        return m;
+    }
+
     public HistoricalExam getHistoricalExamById(Long id) {
         HistoricalExam exam = historicalExamRepository.findById(id).orElse(null);
         if (exam != null) {
+            if (exam.getArchiveStatus() == ArchiveStatus.WITHDRAWN) {
+                return null;
+            }
             sortExamQuestions(exam);
         }
         return exam;
+    }
+
+    public boolean isVisibleOrAuthor(HistoricalExam exam, Long viewerUserId, String viewerFacultyId) {
+        if (exam == null || exam.getArchiveStatus() == ArchiveStatus.WITHDRAWN) return false;
+        OffsetDateTime now = OffsetDateTime.now(ZoneId.of("Asia/Kolkata"));
+        if (exam.getVisibleFrom() == null || !exam.getVisibleFrom().isAfter(now)) return true;
+        return (viewerUserId != null && viewerUserId.equals(exam.getAuthorUserId()))
+                || (viewerFacultyId != null && !viewerFacultyId.isBlank()
+                && viewerFacultyId.trim().equalsIgnoreCase(exam.getAuthorFacultyId()));
     }
 
     private void sortExamQuestions(HistoricalExam exam) {
@@ -568,6 +713,9 @@ public class HistoricalExamService {
             historicalExamRepository.deleteById(id);
             deleteDirectoryQuietly(getExamDir(id));
         }
+        if (archiveIngestionService != null) {
+            archiveIngestionService.bumpArchiveRevision();
+        }
     }
 
     /**
@@ -588,6 +736,28 @@ public class HistoricalExamService {
         Path filePath = resolveSafe(examDir, fileName);
         if (!Files.exists(filePath)) {
             throw new NoSuchElementException("Crop image file not found on disk: " + fileName);
+        }
+        return Files.readAllBytes(filePath);
+    }
+
+    /**
+     * Loads a question's combined group crop PNG (a + Or + b) at index with path traversal protection.
+     */
+    public byte[] loadQuestionGroupImage(Long questionId, int index) throws IOException {
+        HistoricalQuestion q = historicalQuestionRepository.findById(questionId)
+                .orElseThrow(() -> new NoSuchElementException("Question not found: " + questionId));
+        List<CropBox> boxes = parseCropsJson(q.getGroupCropsJson());
+        if (index < 0 || index >= boxes.size()) {
+            throw new NoSuchElementException("Group crop image index out of range: " + index);
+        }
+        String fileName = boxes.get(index).file;
+        if (fileName == null || fileName.isBlank()) {
+            throw new NoSuchElementException("Group crop file missing at index: " + index);
+        }
+        Path examDir = getExamDir(q.getHistoricalExam().getId());
+        Path filePath = resolveSafe(examDir, fileName);
+        if (!Files.exists(filePath)) {
+            throw new NoSuchElementException("Group crop image file not found on disk: " + fileName);
         }
         return Files.readAllBytes(filePath);
     }
@@ -708,11 +878,36 @@ public class HistoricalExamService {
                                                  Boolean needsReview,
                                                  String reviewReason,
                                                  String tagStatus) {
+        return updateQuestionMeta(
+                questionId, questionNumber, part, subChoice, marks,
+                co, bloomLevel, needsReview, reviewReason, tagStatus, null, null
+        );
+    }
+
+    @Transactional
+    public HistoricalQuestion updateQuestionMeta(Long questionId,
+                                                 String questionNumber,
+                                                 String part,
+                                                 String subChoice,
+                                                 Integer marks,
+                                                 String co,
+                                                 String bloomLevel,
+                                                 Boolean needsReview,
+                                                 String reviewReason,
+                                                 String tagStatus,
+                                                 Integer unitNumber,
+                                                 String problemType) {
         HistoricalQuestion q = historicalQuestionRepository.findById(questionId)
                 .orElseThrow(() -> new NoSuchElementException("Question not found: " + questionId));
         if (questionNumber != null) q.setQuestionNumber(questionNumber.trim());
         if (part != null && !part.isBlank()) q.setPart(part.trim().toUpperCase());
         if (subChoice != null) q.setSubChoice(subChoice.isBlank() ? null : subChoice.trim().toLowerCase());
+        if (unitNumber != null && unitNumber > 0) {
+            q.setUnitNumber(unitNumber);
+        }
+        if (problemType != null) {
+            q.setProblemType(problemType.isBlank() ? null : problemType.trim().toLowerCase(Locale.ROOT));
+        }
 
         if (marks != null) {
             if (marks > 0) {
@@ -1025,6 +1220,9 @@ public class HistoricalExamService {
             exam.setReviewReason(remainingReasons.isEmpty() ? null : String.join(" | ", remainingReasons));
         }
         HistoricalExam saved = historicalExamRepository.save(exam);
+        if (archiveIngestionService != null) {
+            archiveIngestionService.bumpArchiveRevision();
+        }
         if (saved.getCourse() != null && !newlyConfirmed.isEmpty()) {
             try {
                 chromaService.upsertQuestions(saved.getCourse().getCourseId(), saved.getExamYear(), saved.getQuestions());
@@ -1099,6 +1297,9 @@ public class HistoricalExamService {
             }
         }
         HistoricalExam saved = historicalExamRepository.save(exam);
+        if (archiveIngestionService != null) {
+            archiveIngestionService.bumpArchiveRevision();
+        }
         if (!needsReview && saved.getCourse() != null && saved.getQuestions() != null && !saved.getQuestions().isEmpty()) {
             try {
                 chromaService.upsertQuestions(saved.getCourse().getCourseId(), saved.getExamYear(), saved.getQuestions());

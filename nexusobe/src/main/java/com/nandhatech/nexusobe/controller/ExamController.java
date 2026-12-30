@@ -1,19 +1,33 @@
 package com.nandhatech.nexusobe.controller;
 
 import com.nandhatech.nexusobe.dto.exam.ExamSessionDtos.*;
+import com.nandhatech.nexusobe.event.ExamCompletedEvent;
+import com.nandhatech.nexusobe.exception.PaperSealedException;
 import com.nandhatech.nexusobe.model.Exam;
 import com.nandhatech.nexusobe.model.ExamChatMessage;
 import com.nandhatech.nexusobe.model.Faculty;
+import com.nandhatech.nexusobe.model.PaperLanguage;
+import com.nandhatech.nexusobe.model.VaultAction;
+import com.nandhatech.nexusobe.model.VaultState;
 import com.nandhatech.nexusobe.repository.ExamChatMessageRepository;
 import com.nandhatech.nexusobe.repository.ExamRepository;
 import com.nandhatech.nexusobe.repository.FacultyRepository;
+import com.nandhatech.nexusobe.service.ActivityLogger;
+import com.nandhatech.nexusobe.service.ArchiveIngestionService;
+import com.nandhatech.nexusobe.service.CourseAllocationService;
 import com.nandhatech.nexusobe.service.ExamCodeService;
+import com.nandhatech.nexusobe.service.ExamSnapshotService;
+import com.nandhatech.nexusobe.service.RepeatRadarService;
+import com.nandhatech.nexusobe.service.VaultService;
 import jakarta.annotation.PostConstruct;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.*;
 
@@ -49,7 +63,31 @@ public class ExamController {
     private ExamCodeService examCodeService;
 
     @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
+
+    @Autowired(required = false)
+    private ArchiveIngestionService archiveIngestionService;
+
+    @Autowired(required = false)
+    private RepeatRadarService repeatRadarService;
+
+    @Autowired(required = false)
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired(required = false)
+    private CourseAllocationService courseAllocationService;
+
+    @Autowired(required = false)
+    private ExamSnapshotService examSnapshotService;
+
+    @Autowired(required = false)
+    private ActivityLogger activityLogger;
+
+    @Autowired(required = false)
+    private VaultService vaultService;
+
+    @Autowired(required = false)
+    private com.nandhatech.nexusobe.repository.PaperRequestRepository paperRequestRepository;
 
     @PostConstruct
     public void dropLegacyNotNullConstraintAndBackfillStage() {
@@ -68,6 +106,9 @@ public class ExamController {
         try {
             jdbcTemplate.execute("UPDATE exams e SET created_by = (SELECT f.faculty_id FROM faculties f WHERE f.id = e.faculty_ref_id) WHERE e.created_by IS NULL");
         } catch (Exception ignored) {}
+        try {
+            jdbcTemplate.execute("UPDATE exams SET approval_status = 'NOT_SUBMITTED' WHERE approval_status IS NULL");
+        } catch (Exception ignored) {}
     }
 
     public static class SaveExamRequest {
@@ -81,11 +122,13 @@ public class ExamController {
         public String title;
         public String status;
         public String stage;
+        public Boolean editedManually;
         public String htmlContent;
         public String planJson;
         public String generationReportJson;
         public Boolean needsReview;
         public String reviewReason;
+        public String paperLanguage;
     }
 
     @PostMapping("/add")
@@ -117,6 +160,25 @@ public class ExamController {
                 : null;
         if (existing != null) {
             assertCanEdit(existing, request.teacherId, headerUserId, headerFacultyId, userRole);
+            if (!forceCopy && existing.getApprovalStatus() == com.nandhatech.nexusobe.model.ApprovalStatus.APPROVED) {
+                throw new com.nandhatech.nexusobe.exception.ForbiddenException(
+                        "Paper is approved and frozen. Ask your HOD to reopen before editing.");
+            }
+            if (!forceCopy && existing.getVaultState() == VaultState.SEALED) {
+                throw new PaperSealedException(
+                        "Sealed exam paper cannot be modified while locked in vault.",
+                        existing.getReleaseAt(),
+                        vaultService != null ? vaultService.formatDisplayIst(existing.getReleaseAt()) : "",
+                        false);
+            }
+        }
+        if (courseAllocationService != null) {
+            Faculty actorForCheck = headerFacultyId != null && !headerFacultyId.isBlank()
+                    ? facultyRepository.findByFacultyId(headerFacultyId.trim()).orElse(faculty)
+                    : faculty;
+            courseAllocationService.assertFacultyAllowedForCourse(
+                    request.courseId != null ? request.courseId : (existing != null ? existing.getCourseId() : null),
+                    actorForCheck);
         }
 
         LocalDate parsedDate;
@@ -168,6 +230,9 @@ public class ExamController {
         if (request.courseId != null && !request.courseId.trim().isEmpty()) {
             exam.setCourseId(request.courseId.trim());
         }
+        if (request.paperLanguage != null && !request.paperLanguage.isBlank()) {
+            exam.setPaperLanguage(PaperLanguage.parseOrDefault(request.paperLanguage));
+        }
 
         LocalDate effectiveDate = parsedDate != null
                 ? parsedDate
@@ -208,6 +273,45 @@ public class ExamController {
                 effectiveDate,
                 forceCopy
         );
+        Faculty actor = (headerFacultyId != null && !headerFacultyId.isBlank())
+                ? facultyRepository.findByFacultyId(headerFacultyId.trim()).orElse(faculty)
+                : (headerUserId != null ? facultyRepository.findById(headerUserId).orElse(faculty) : faculty);
+        if (examSnapshotService != null) {
+            String snapshotReason = "COMPLETED".equalsIgnoreCase(saved.getStatus()) ? "COMPLETED" : "MANUAL_SAVE";
+            examSnapshotService.createSnapshot(saved, actor, snapshotReason);
+        }
+        if (activityLogger != null) {
+            if (existing == null || forceCopy) {
+                activityLogger.log(actor, com.nandhatech.nexusobe.model.ActivityAction.EXAM_CREATED,
+                        "EXAM", String.valueOf(saved.getId()), saved.getCourseId(),
+                        "Created exam paper " + saved.getPaperCode(),
+                        Map.of("examId", saved.getId(), "paperCode", String.valueOf(saved.getPaperCode())));
+            }
+            if ("COMPLETED".equalsIgnoreCase(saved.getStatus())) {
+                activityLogger.log(actor, com.nandhatech.nexusobe.model.ActivityAction.EXAM_COMPLETED,
+                        "EXAM", String.valueOf(saved.getId()), saved.getCourseId(),
+                        "Completed exam paper " + saved.getPaperCode(),
+                        Map.of("examId", saved.getId(), "paperCode", String.valueOf(saved.getPaperCode())));
+            } else {
+                activityLogger.log(actor,
+                        Boolean.TRUE.equals(request.editedManually)
+                                ? com.nandhatech.nexusobe.model.ActivityAction.EXAM_EDITED_MANUAL
+                                : com.nandhatech.nexusobe.model.ActivityAction.EXAM_DRAFT_SAVED,
+                        "EXAM", String.valueOf(saved.getId()), saved.getCourseId(),
+                        (Boolean.TRUE.equals(request.editedManually) ? "Edited questions in " : "Saved draft ")
+                                + saved.getPaperCode(),
+                        Map.of("examId", saved.getId(), "paperCode", String.valueOf(saved.getPaperCode())));
+            }
+        }
+        if ("COMPLETED".equalsIgnoreCase(saved.getStatus())) {
+            if (eventPublisher != null) {
+                eventPublisher.publishEvent(new ExamCompletedEvent(saved.getId()));
+            } else if (archiveIngestionService != null) {
+                archiveIngestionService.archive(saved);
+            }
+        } else if ("COMPLETED".equalsIgnoreCase(previousStatus) && archiveIngestionService != null) {
+            archiveIngestionService.withdrawForExam(saved.getId());
+        }
         return ResponseEntity.ok(toDto(saved));
     }
 
@@ -234,14 +338,34 @@ public class ExamController {
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<?> getExamById(@PathVariable Long id) {
+    public ResponseEntity<?> getExamById(@PathVariable Long id,
+                                         @RequestParam(value = "reason", required = false) String reason,
+                                         @RequestParam(value = "reasonText", required = false) String reasonText,
+                                         @RequestParam(value = "action", required = false) String actionParam,
+                                         @RequestHeader(value = "X-User-Id", required = false) Long headerUserId,
+                                         @RequestHeader(value = "X-Faculty-Id", required = false) String headerFacultyId,
+                                         HttpServletRequest request) {
         Optional<Exam> opt = examRepository.findById(id);
         if (opt.isEmpty()) {
             return ResponseEntity.notFound().build();
         }
-        return ResponseEntity.ok(toDto(opt.get()));
+        Exam exam = opt.get();
+        if (vaultService != null && exam.getVaultState() == VaultState.SEALED) {
+            VaultAction va = "EXPORT_PDF".equalsIgnoreCase(actionParam) ? VaultAction.EXPORT_PDF : VaultAction.VIEW;
+            VaultService.VaultAccessResult access = vaultService.resolveContentForAccess(
+                    id, va, reason, reasonText, headerUserId, headerFacultyId,
+                    VaultController.extractIp(request), request != null ? request.getHeader("User-Agent") : "");
+            Exam refreshed = examRepository.findById(id).orElse(exam);
+            Map<String, Object> dto = toDto(refreshed);
+            dto.put("htmlContent", access.htmlContent);
+            dto.put("planJson", access.planJson);
+            dto.put("sealedConfidentialHeader", access.sealedConfidentialHeader);
+            return ResponseEntity.ok(dto);
+        }
+        return ResponseEntity.ok(toDto(exam));
     }
 
+    @Transactional
     @DeleteMapping("/{id}")
     public ResponseEntity<?> deleteExam(@PathVariable Long id,
                                         @RequestHeader(value = "X-User-Id", required = false) Long headerUserId,
@@ -252,6 +376,13 @@ public class ExamController {
             return ResponseEntity.notFound().build();
         }
         assertCanEdit(exam, null, headerUserId, headerFacultyId, userRole);
+        if (exam.getApprovalStatus() == com.nandhatech.nexusobe.model.ApprovalStatus.APPROVED) {
+            throw new com.nandhatech.nexusobe.exception.ForbiddenException(
+                    "Paper is approved and frozen. Ask your HOD to reopen before deleting.");
+        }
+        if (archiveIngestionService != null) {
+            archiveIngestionService.withdrawForExam(id);
+        }
         examRepository.deleteById(id);
         return ResponseEntity.ok(Map.of("deleted", true));
     }
@@ -314,6 +445,10 @@ public class ExamController {
         }
         Long callerId = req.userId != null ? req.userId : headerUserId;
         assertCanEdit(exam, callerId, headerUserId, headerFacultyId, userRole);
+        if (exam.getApprovalStatus() == com.nandhatech.nexusobe.model.ApprovalStatus.APPROVED) {
+            throw new com.nandhatech.nexusobe.exception.ForbiddenException(
+                    "Paper is approved and frozen. Ask your HOD to reopen before editing.");
+        }
 
         LocalDateTime now = LocalDateTime.now();
         if (exam.getLockedByUserId() != null
@@ -451,6 +586,68 @@ public class ExamController {
         return ResponseEntity.ok(Map.of("released", true));
     }
 
+    /* ── REPEAT RADAR (REFERENCE ONLY, NEVER BLOCKING) ── */
+
+    public static class RepeatCheckRequest {
+        public String slotText;
+        public String queryText;
+    }
+
+    public static class RepeatScanSlotItem {
+        public String slotId;
+        public String text;
+    }
+
+    public static class RepeatScanRequest {
+        public List<RepeatScanSlotItem> slots;
+    }
+
+    @PostMapping("/{id}/slots/{slotId}/repeat-check")
+    public ResponseEntity<?> repeatCheckSlot(@PathVariable Long id,
+                                             @PathVariable String slotId,
+                                             @RequestBody(required = false) RepeatCheckRequest req,
+                                             @RequestHeader(value = "X-User-Id", required = false) Long headerUserId,
+                                             @RequestHeader(value = "X-Faculty-Id", required = false) String headerFacultyId,
+                                             @RequestHeader(value = "X-User-Role", required = false) String userRole) {
+        Exam exam = examRepository.findById(id).orElse(null);
+        if (exam == null) {
+            return ResponseEntity.notFound().build();
+        }
+        assertCanEdit(exam, null, headerUserId, headerFacultyId, userRole);
+        if (exam.getApprovalStatus() == com.nandhatech.nexusobe.model.ApprovalStatus.APPROVED) {
+            throw new com.nandhatech.nexusobe.exception.ForbiddenException(
+                    "Paper is approved and frozen. Ask your HOD to reopen before deleting.");
+        }
+        String text = req != null ? (req.slotText != null ? req.slotText : req.queryText) : null;
+        return ResponseEntity.ok(repeatRadarService.checkSingleSlot(exam, slotId, text));
+    }
+
+    @PostMapping("/{id}/repeat-scan")
+    public ResponseEntity<?> repeatScanExam(@PathVariable Long id,
+                                            @RequestBody(required = false) RepeatScanRequest req,
+                                            @RequestHeader(value = "X-User-Id", required = false) Long headerUserId,
+                                            @RequestHeader(value = "X-Faculty-Id", required = false) String headerFacultyId,
+                                            @RequestHeader(value = "X-User-Role", required = false) String userRole) {
+        Exam exam = examRepository.findById(id).orElse(null);
+        if (exam == null) {
+            return ResponseEntity.notFound().build();
+        }
+        assertCanEdit(exam, null, headerUserId, headerFacultyId, userRole);
+        if (exam.getApprovalStatus() == com.nandhatech.nexusobe.model.ApprovalStatus.APPROVED) {
+            throw new com.nandhatech.nexusobe.exception.ForbiddenException(
+                    "Paper is approved and frozen. Ask your HOD to reopen before deleting.");
+        }
+        List<RepeatRadarService.SlotInput> inputs = new ArrayList<>();
+        if (req != null && req.slots != null) {
+            for (RepeatScanSlotItem item : req.slots) {
+                if (item != null) {
+                    inputs.add(new RepeatRadarService.SlotInput(item.slotId, item.text));
+                }
+            }
+        }
+        return ResponseEntity.ok(repeatRadarService.scanExam(exam, inputs));
+    }
+
     /* ── CHAT HISTORY PER PAPER ── */
 
     @GetMapping("/{id}/chat")
@@ -577,6 +774,52 @@ public class ExamController {
         return dto;
     }
 
+    @GetMapping("/{id}/versions")
+    public ResponseEntity<?> listExamVersions(
+            @PathVariable Long id,
+            @RequestHeader(value = "X-User-Id", required = false) Long headerUserId,
+            @RequestHeader(value = "X-Faculty-Id", required = false) String headerFacultyId) {
+        if (examSnapshotService == null) {
+            return ResponseEntity.ok(Collections.emptyList());
+        }
+        return ResponseEntity.ok(examSnapshotService.getVersions(id, headerUserId, headerFacultyId));
+    }
+
+    @GetMapping("/{id}/versions/{no}")
+    public ResponseEntity<?> getExamVersion(
+            @PathVariable Long id,
+            @PathVariable("no") int versionNo,
+            @RequestHeader(value = "X-User-Id", required = false) Long headerUserId,
+            @RequestHeader(value = "X-Faculty-Id", required = false) String headerFacultyId) {
+        if (examSnapshotService == null) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.ok(examSnapshotService.getVersion(id, versionNo, headerUserId, headerFacultyId));
+    }
+
+    @PostMapping("/{id}/versions/{no}/restore")
+    public ResponseEntity<?> restoreExamVersion(
+            @PathVariable Long id,
+            @PathVariable("no") int versionNo,
+            @RequestHeader(value = "X-User-Id", required = false) Long headerUserId,
+            @RequestHeader(value = "X-Faculty-Id", required = false) String headerFacultyId) {
+        if (examSnapshotService == null) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Snapshot service unavailable."));
+        }
+        return ResponseEntity.ok(examSnapshotService.restoreVersion(id, versionNo, headerUserId, headerFacultyId));
+    }
+
+    @ExceptionHandler(PaperSealedException.class)
+    public ResponseEntity<Map<String, Object>> handlePaperSealed(PaperSealedException e) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("code", e.getCode());
+        body.put("releaseAt", e.getReleaseAt() != null ? e.getReleaseAt().toString() : null);
+        body.put("releaseAtDisplay", e.getReleaseAtDisplay());
+        body.put("authorizedForReasonUnlock", e.isAuthorizedForReasonUnlock());
+        body.put("error", e.getMessage());
+        return ResponseEntity.status(423).body(body);
+    }
+
     @ExceptionHandler(SecurityException.class)
     public ResponseEntity<Map<String, String>> handleForbidden(SecurityException e) {
         return ResponseEntity.status(403).body(Map.of("error", e.getMessage() != null ? e.getMessage() : "Forbidden"));
@@ -617,8 +860,14 @@ public class ExamController {
         dto.put("date", exam.getUpdatedAt() != null ? exam.getUpdatedAt() : exam.getCreatedAt());
         dto.put("createdAt", exam.getCreatedAt());
         dto.put("updatedAt", exam.getUpdatedAt());
-        dto.put("htmlContent", exam.getHtmlContent());
-        dto.put("planJson", exam.getPlanJson());
+        dto.put("htmlContent", exam.getVaultState() == VaultState.SEALED ? null : exam.getHtmlContent());
+        dto.put("planJson", exam.getVaultState() == VaultState.SEALED ? null : exam.getPlanJson());
+        dto.put("paperLanguage", exam.getPaperLanguage().name());
+        dto.put("vaultState", exam.getVaultState().name());
+        dto.put("releaseAt", exam.getReleaseAt() != null ? exam.getReleaseAt().toString() : null);
+        if (vaultService != null && exam.getReleaseAt() != null) {
+            dto.put("releaseAtDisplay", vaultService.formatDisplayIst(exam.getReleaseAt()));
+        }
         dto.put("generationReportJson", exam.getGenerationReportJson());
         dto.put("needsReview", exam.getNeedsReview());
         dto.put("reviewReason", exam.getReviewReason());
@@ -631,6 +880,30 @@ public class ExamController {
         if (exam.getFaculty() != null) {
             dto.put("teacherId", exam.getFaculty().getId());
             dto.put("facultyName", exam.getFaculty().getFullName());
+        }
+        dto.put("approvalStatus", exam.getApprovalStatus().name());
+        dto.put("approvedById", exam.getApprovedById());
+        dto.put("approvedByName", exam.getApprovedByName());
+        dto.put("approvedByDesignation", exam.getApprovedByDesignation());
+        dto.put("approvedAt", exam.getApprovedAt() != null ? exam.getApprovedAt().toString() : null);
+        dto.put("contentHash", exam.getContentHash());
+        dto.put("approvalFooter", com.nandhatech.nexusobe.service.ApprovalService.formatApprovalFooter(exam));
+        if (paperRequestRepository != null && exam.getId() != null) {
+            paperRequestRepository.findByLinkedExamId(exam.getId()).ifPresent(pr -> {
+                dto.put("paperRequestId", pr.getId());
+                dto.put("requestStatus", pr.getStatus() != null ? pr.getStatus().name() : null);
+                dto.put("dueDate", pr.getDueDate() != null ? pr.getDueDate().toString() : null);
+                dto.put("reviewComment", pr.getReviewComment());
+                dto.put("lockedFields", com.nandhatech.nexusobe.service.PaperRequestService.LOCKED_FIELDS);
+                String reqName = facultyRepository.findByFacultyId(pr.getRequestedBy())
+                        .map(Faculty::getFullName)
+                        .orElse(pr.getRequestedBy());
+                String dueFmt = pr.getDueDate() != null
+                        ? pr.getDueDate().format(java.time.format.DateTimeFormatter.ofPattern("d MMM uuuu", java.util.Locale.ENGLISH))
+                        : "";
+                dto.put("requestedByName", reqName);
+                dto.put("requestBanner", "Requested by " + reqName + ", due " + dueFmt);
+            });
         }
         return dto;
     }

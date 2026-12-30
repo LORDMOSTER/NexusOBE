@@ -169,22 +169,25 @@ public class DashboardFlagsConfirmAllUnitTest {
     @SuppressWarnings("unchecked")
     void testFeatureFlagsDefaultOffAndReturn404() {
         FeatureFlagsProperties flags = new FeatureFlagsProperties();
-        assertFalse(flags.isQuestionBank());
-        assertFalse(flags.isCourseAllocation());
+        assertTrue(flags.isQuestionBank());
+        assertTrue(flags.isCourseAllocation());
 
         ConfigController cfgCtrl = new ConfigController(flags);
         ResponseEntity<?> cfgResp = cfgCtrl.getFeatures("ROLE_FACULTY");
         assertEquals(200, cfgResp.getStatusCode().value());
         Map<String, Boolean> flagMap = (Map<String, Boolean>) cfgResp.getBody();
-        assertEquals(false, flagMap.get("questionBank"));
-        assertEquals(false, flagMap.get("courseAllocation"));
+        assertEquals(true, flagMap.get("questionBank"));
+        assertEquals(true, flagMap.get("courseAllocation"));
 
         FeatureFlaggedController gateCtrl = new FeatureFlaggedController(flags);
-        assertEquals(404, gateCtrl.questionBankGate().getStatusCode().value());
-        assertEquals(404, gateCtrl.courseAllocationGate().getStatusCode().value());
-
-        flags.setQuestionBank(true);
         assertEquals(200, gateCtrl.questionBankGate().getStatusCode().value());
+        assertEquals(200, gateCtrl.courseAllocationGate().getStatusCode().value());
+
+        flags.setQuestionBank(false);
+        assertEquals(404, gateCtrl.questionBankGate().getStatusCode().value());
+
+        flags.setCourseAllocation(false);
+        assertEquals(404, gateCtrl.courseAllocationGate().getStatusCode().value());
     }
 
     @Test

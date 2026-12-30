@@ -7,8 +7,8 @@ import org.springframework.stereotype.Component;
 @ConfigurationProperties(prefix = "nexus.features")
 public class FeatureFlagsProperties {
 
-    private boolean questionBank = false;
-    private boolean courseAllocation = false;
+    private boolean questionBank = true;
+    private boolean courseAllocation = true;
 
     public boolean isQuestionBank() { return questionBank; }
     public void setQuestionBank(boolean questionBank) { this.questionBank = questionBank; }

@@ -4,7 +4,7 @@ import { TableRow } from '@tiptap/extension-table-row';
 import { TableCell } from '@tiptap/extension-table-cell';
 import { TableHeader } from '@tiptap/extension-table-header';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
-import { InlineMathNodeView, SlotDataTableNodeView, SubPartNodeView } from './SlotNodeViews';
+import { InlineMathNodeView, SlotDataTableNodeView, SubPartNodeView, McqBlockNodeView } from './SlotNodeViews';
 import { createPaginationPlugin } from './paperPagination';
 
 /**
@@ -20,19 +20,24 @@ export function inferSlotIdFromQNo(qNoText, lastPairId = null) {
     const ch = partBCMatch[2].toLowerCase();
     return num === 16 ? `C16${ch}` : `B${num}${ch}`;
   }
+  const egMatch = clean.match(/^([1-5])\s*[.)]?\s*\(?\s*([ab])\s*\)?$/i);
+  if (egMatch) {
+    return `M${egMatch[1]}${egMatch[2].toLowerCase()}`;
+  }
   if (/^\(?\s*b\s*\)?$/i.test(clean) && lastPairId) {
     return `${lastPairId}b`;
   }
-  const partAMatch = clean.match(/^([1-9]|10)$/);
+  const partAMatch = clean.match(/^(\d{1,2})\.?$/);
   if (partAMatch) {
-    return `A${partAMatch[1]}`;
+    const n = parseInt(partAMatch[1], 10);
+    if (n >= 1 && n <= 20) return n <= 10 ? `A${n}` : `Q${n}`;
   }
   return null;
 }
 
 function slotIdToGroupId(slotId) {
   if (!slotId) return null;
-  const m = String(slotId).match(/^[ABC](\d+)/i);
+  const m = String(slotId).match(/^[ABCQM](\d+)/i);
   return m ? `Q${m[1]}` : null;
 }
 
@@ -78,8 +83,8 @@ export function prepareExamHtmlForEditor(html) {
           return;
         }
 
-        // PART heading row
-        if (cells.length === 1 && (cells[0].colSpan || 1) >= 4 && /^PART\s+[ABC]/i.test(rowText)) {
+        // PART / QUIZ heading row
+        if (cells.length === 1 && (cells[0].colSpan || 1) >= 4 && /^(?:PART\s+[ABC]|QUIZ\b)/i.test(rowText)) {
           tr.setAttribute('data-row-kind', 'part-heading');
           cells[0].classList.add('nx-part-heading');
           lastPairId = null;
@@ -491,5 +496,97 @@ export const SlotDataTable = Node.create({
 
   addNodeView() {
     return ReactNodeViewRenderer(SlotDataTableNodeView);
+  },
+});
+
+/**
+ * Atomic block node for 1-mark MCQ Quiz questions (stem + 4 options A-D).
+ * Serializes cleanly back to HTML for backend ExamHtmlSlotParser, preview, and examPdf.js.
+ */
+export const McqBlock = Node.create({
+  name: 'mcqBlock',
+  group: 'block',
+  atom: true,
+
+  addAttributes() {
+    return {
+      slot: {
+        default: '',
+        parseHTML: (el) => el.getAttribute('data-slot') || '',
+      },
+      stem: {
+        default: '',
+        parseHTML: (el) => {
+          const s = el.getAttribute('data-stem');
+          if (s) return s;
+          return (el.querySelector('.nx-mcq-stem')?.textContent || '').trim();
+        },
+      },
+      correctLabel: {
+        default: 'A',
+        parseHTML: (el) => el.getAttribute('data-correct-label') || 'A',
+      },
+      explanation: {
+        default: '',
+        parseHTML: (el) => el.getAttribute('data-explanation') || '',
+      },
+      options: {
+        default: [],
+        parseHTML: (el) => {
+          const rawJson = el.getAttribute('data-options-json');
+          if (rawJson) {
+            try {
+              const parsed = JSON.parse(rawJson);
+              if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+            } catch {
+              // Fall back to DOM children
+            }
+          }
+          return Array.from(el.querySelectorAll('.nx-mcq-option')).map((optEl, idx) => ({
+            label: optEl.getAttribute('data-label') || ['A', 'B', 'C', 'D'][idx] || String(idx + 1),
+            text: (optEl.querySelector('.nx-mcq-opt-text')?.textContent || optEl.textContent || '')
+              .replace(/^\([A-D]\)\s*/i, '')
+              .trim(),
+          }));
+        },
+      },
+    };
+  },
+
+  parseHTML() {
+    return [{ tag: 'div[data-type="mcq-block"]' }];
+  },
+
+  renderHTML({ node }) {
+    const opts = Array.isArray(node.attrs.options) ? node.attrs.options : [];
+    const optElements = opts.map((o, idx) => {
+      const lbl = o?.label || ['A', 'B', 'C', 'D'][idx] || String(idx + 1);
+      return [
+        'div',
+        { class: 'nx-mcq-option', 'data-label': lbl },
+        ['span', { class: 'nx-mcq-opt-label' }, `(${lbl})`],
+        ' ',
+        ['span', { class: 'nx-mcq-opt-text' }, String(o?.text ?? '')],
+      ];
+    });
+
+    return [
+      'div',
+      {
+        class: 'nx-mcq-block',
+        'data-type': 'mcq-block',
+        'data-slot': String(node.attrs.slot || ''),
+        'data-stem': String(node.attrs.stem || ''),
+        'data-correct-label': String(node.attrs.correctLabel || 'A'),
+        'data-explanation': String(node.attrs.explanation || ''),
+        'data-options-json': JSON.stringify(opts),
+      },
+      ['div', { class: 'nx-mcq-stem' }, String(node.attrs.stem || '')],
+      ['div', { class: 'nx-mcq-options' }, ...optElements],
+    ];
+  },
+
+  addNodeView() {
+    return ReactNodeViewRenderer(McqBlockNodeView);
   },
 });

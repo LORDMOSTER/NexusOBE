@@ -94,6 +94,25 @@ const ExamCompliancePanel = ({ compliance, selectedSlotId, onSelectSlot }) => {
         )}
       </div>
 
+      {compliance.isEgPattern && (
+        <div style={{ background: '#FFFFFF', border: '1px solid var(--border)', borderRadius: '12px', padding: '10px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+          <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text)' }}>Engineering Graphics 5×20 Checks</div>
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+            <span className={compliance.egUnitsComplete ? 'badge badge-green' : 'badge badge-red'} style={{ fontSize: '10.5px' }}>
+              {compliance.egUnitsComplete ? '5/5 Units Covered' : 'Units Incomplete'}
+            </span>
+            <span className={compliance.egParityValid ? 'badge badge-green' : 'badge badge-red'} style={{ fontSize: '10.5px' }}>
+              {compliance.egParityValid ? '(a)/(b) Parity Valid' : '(a)/(b) Parity Mismatch'}
+            </span>
+          </div>
+          {Array.isArray(compliance.egWarnings) && compliance.egWarnings.length > 0 && (
+            <div style={{ fontSize: '11px', color: 'var(--warning-text)', background: 'var(--warning-bg)', borderRadius: '8px', padding: '6px 8px' }}>
+              {compliance.egWarnings.join(' · ')}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Marks per CO & Units Covered */}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
         <div style={{ background: '#FFFFFF', border: '1px solid var(--border)', borderRadius: '12px', padding: '10px' }}>

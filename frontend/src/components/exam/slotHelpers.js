@@ -6,10 +6,12 @@ import { inferSlotIdFromQNo, prepareExamHtmlForEditor } from './tiptapSlotExtens
  */
 export function formatSlotChipLabel(slotId) {
   if (!slotId) return '';
-  const mBC = String(slotId).match(/^[BC](\d+)([ab])$/i);
+  const mBC = String(slotId).match(/^[BCM](\d+)([ab])$/i);
   if (mBC) return `Q${mBC[1]}(${mBC[2].toLowerCase()})`;
-  const mA = String(slotId).match(/^A(\d+)$/i);
-  if (mA) return `Q${mA[1]}`;
+  if (/^[ABQ](\d+)$/i.test(slotId)) {
+    const num = slotId.replace(/[^0-9]/g, '');
+    return `Q${num}`;
+  }
   return slotId;
 }
 
@@ -37,6 +39,36 @@ function parseQuestionsCellToSlotContent(qCellNode, schema) {
   qCellNode.content.forEach((child) => {
     domWrap.appendChild(serializer.serializeNode(child));
   });
+  domWrap.querySelectorAll('.nx-editor-only, [data-editor-only="true"], .nx-eg-choice-marks').forEach((el) => el.remove());
+
+  // Check for atomic McqBlock inside question cell
+  const mcqHolder = domWrap.querySelector('div[data-type="mcq-block"]');
+  if (mcqHolder) {
+    let options = [];
+    try {
+      options = JSON.parse(mcqHolder.getAttribute('data-options-json') || '[]');
+    } catch {
+      options = [];
+    }
+    if (!Array.isArray(options) || options.length === 0) {
+      options = Array.from(mcqHolder.querySelectorAll('.nx-mcq-option')).map((el, idx) => ({
+        label: el.getAttribute('data-label') || ['A', 'B', 'C', 'D'][idx] || String(idx + 1),
+        text: (el.querySelector('.nx-mcq-opt-text')?.textContent || el.textContent || '')
+          .replace(/^\([A-D]\)\s*/i, '')
+          .trim(),
+      }));
+    }
+    const stem = mcqHolder.getAttribute('data-stem')
+      || (mcqHolder.querySelector('.nx-mcq-stem')?.textContent || '').trim();
+    return {
+      stem,
+      subparts: [],
+      table: null,
+      options,
+      correctLabel: mcqHolder.getAttribute('data-correct-label') || 'A',
+      explanation: mcqHolder.getAttribute('data-explanation') || '',
+    };
+  }
 
   // Extract embedded SlotDataTable if present
   let table = null;
@@ -126,7 +158,7 @@ export function extractSlotFromEditor(editor, targetSlotId, examPlan = null) {
     co = targetRow.child(2).textContent.trim();
     bloomLevel = targetRow.child(3).textContent.trim();
     marks = parseInt(targetRow.child(4).textContent.trim(), 10) || 0;
-  } else if (/^[BC]\d+b$/i.test(targetSlotId)) {
+  } else if (/^[BCM]\d+b$/i.test(targetSlotId)) {
     const pairAId = `${targetSlotId.slice(0, -1)}a`;
     const pairARow = rowsInfo.find((r) => r.slotId === pairAId);
     if (pairARow && pairARow.node.childCount >= 5) {
@@ -169,10 +201,32 @@ export function extractSlotFromEditor(editor, targetSlotId, examPlan = null) {
 }
 
 /**
+ * Extracts all non-OR question slots (up to maxSlots) for paper-wide Repeat Radar scan.
+ */
+export function extractAllSlotsForScan(editor, maxSlots = 40) {
+  if (!editor) return [];
+  const { doc } = editor.state;
+  const list = [];
+  doc.descendants((node) => {
+    if (list.length >= maxSlots) return false;
+    if (node.type.name === 'tableRow') {
+      const sid = resolveRowSlotId(node);
+      if (sid && !sid.endsWith('-or') && node.childCount >= 2) {
+        const txt = node.child(1).textContent.replace(/\s+/g, ' ').trim();
+        if (txt) list.push({ slotId: sid, text: txt });
+      }
+      return false;
+    }
+    return true;
+  });
+  return list;
+}
+
+/**
  * Replaces ONLY the targeted slot row's Questions cell (and K-level / Marks cells if changed)
  * inside a single undoable ProseMirror transaction.
  */
-export function replaceSlotInEditor(editor, targetSlotId, renderedInnerHtml, nextBloom = null, nextMarks = null) {
+export function replaceSlotInEditor(editor, targetSlotId, renderedInnerHtml, nextBloom = null, nextMarks = null, nextCo = null) {
   if (!editor || !targetSlotId) return false;
   const { state, view } = editor;
   const { doc, schema } = state;
@@ -210,9 +264,23 @@ export function replaceSlotInEditor(editor, targetSlotId, renderedInnerHtml, nex
 
   const metaRow = targetRowInfo.node.childCount >= 5
     ? targetRowInfo
-    : (/^[BC]\d+b$/i.test(targetSlotId) ? rowsInfo.find((r) => r.slotId === `${targetSlotId.slice(0, -1)}a`) : null);
+    : (/^[BCM]\d+b$/i.test(targetSlotId) ? rowsInfo.find((r) => r.slotId === `${targetSlotId.slice(0, -1)}a`) : null);
 
   if (metaRow && metaRow.node.childCount >= 5) {
+    // Update CO cell (col 2) if explicitly overridden
+    if (nextCo) {
+      let cCellStart = tr.mapping.map(metaRow.pos + 1);
+      for (let i = 0; i < 2; i++) {
+        cCellStart += tr.doc.nodeAt(cCellStart)?.nodeSize || metaRow.node.child(i).nodeSize;
+      }
+      const mappedCNode = tr.doc.nodeAt(cCellStart);
+      if (mappedCNode) {
+        const innerFrom = cCellStart + 1;
+        const innerTo = cCellStart + mappedCNode.nodeSize - 1;
+        const pNode = schema.nodes.paragraph.create(null, schema.text(nextCo));
+        tr = tr.replaceWith(innerFrom, innerTo, pNode);
+      }
+    }
     // Update K-level cell (col 3) if changed
     if (nextBloom) {
       let kCellStart = tr.mapping.map(metaRow.pos + 1);

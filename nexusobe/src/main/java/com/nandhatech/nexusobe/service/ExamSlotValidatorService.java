@@ -332,20 +332,21 @@ public class ExamSlotValidatorService {
                     res.violations.add("Part C total words (" + res.wordCount + ") exceed max " + rules.partCCaseMaxWords + ".");
                 }
             } else {
-                // Single-question Part B or Part C
+                // Single-question Part B, Part C, or EG MAIN
                 if (hasSubparts) {
                     res.violations.add("Single-question slot expects stem with subparts=[].");
                 }
                 String sText = content.stem != null ? content.stem.trim() : "";
                 int sentences = countSentences(sText);
-                if (sentences > rules.partBCSingleMaxSentences) {
+                int maxSent = "MAIN".equals(part) ? Math.max(4, rules.partBCSingleMaxSentences) : rules.partBCSingleMaxSentences;
+                if (sentences > maxSent) {
                     res.violations.add("Single Part " + part + " question must be at most "
-                            + rules.partBCSingleMaxSentences + " sentences (found " + sentences + ").");
+                            + maxSent + " sentences (found " + sentences + ").");
                 }
                 int words = countWords(sText);
-                if (slot.marks >= 13 && words < rules.partBLongAnswerMinWords) {
+                if (slot.marks >= 13 && words < ("MAIN".equals(part) ? 8 : rules.partBLongAnswerMinWords)) {
                     res.violations.add(slot.marks + "-mark single question is too short (" + words
-                            + " < " + rules.partBLongAnswerMinWords + " words). Expand with expected analysis or illustration.");
+                            + " < " + ("MAIN".equals(part) ? 8 : rules.partBLongAnswerMinWords) + " words). Expand with expected analysis or illustration.");
                 }
                 if (!allowLongerOverride) {
                     if ("B".equals(part) && words > rules.partBSingleMaxWords) {
@@ -356,6 +357,8 @@ public class ExamSlotValidatorService {
                         if (words > limit) {
                             res.violations.add("Part C question exceeds word limit (" + words + " > " + limit + " words).");
                         }
+                    } else if ("MAIN".equals(part) && words > 75) {
+                        res.violations.add("EG question exceeds word limit (" + words + " > 75 words).");
                     }
                 }
                 if (slot.marks >= 13) {
@@ -371,8 +374,10 @@ public class ExamSlotValidatorService {
             validateNoPastedHeading(content.stem.trim(), slot, rules, res.violations);
         }
 
-        // 2c. No phantom data references & numerical K3 >= 3 row table requirement
-        validateDataAndTableRules(combinedText, content, slot, rules, res.violations);
+        // 2c. No phantom data references & numerical K3 >= 3 row table requirement (skip for graphical MAIN drawings)
+        if (!"MAIN".equals(part)) {
+            validateDataAndTableRules(combinedText, content, slot, rules, res.violations);
+        }
 
         // 3. First action verb belongs to slot's K level and not a higher tier
         String primaryActionText = extractPrimaryPromptText(content);
@@ -390,6 +395,32 @@ public class ExamSlotValidatorService {
         }
 
         // 5. Duplicate check against last 3 years archive & accepted slots in current paper
+        checkExternalDuplicates(combinedText, slot, archiveQuestions, acceptedPaperTexts, threshold, res);
+
+        res.valid = res.violations.isEmpty();
+        return res;
+    }
+
+    /**
+     * Checks similarity against accepted questions in the current paper and past historical archive questions.
+     */
+    public ValidationResult checkExternalDuplicates(String combinedText,
+                                                    PlannedSlot slot,
+                                                    List<HistoricalQuestion> archiveQuestions,
+                                                    List<String> acceptedPaperTexts,
+                                                    double threshold) {
+        ValidationResult res = new ValidationResult();
+        checkExternalDuplicates(combinedText, slot, archiveQuestions, acceptedPaperTexts, threshold, res);
+        res.valid = res.violations.isEmpty();
+        return res;
+    }
+
+    private void checkExternalDuplicates(String combinedText,
+                                         PlannedSlot slot,
+                                         List<HistoricalQuestion> archiveQuestions,
+                                         List<String> acceptedPaperTexts,
+                                         double threshold,
+                                         ValidationResult res) {
         double maxSim = 0.0;
         String matchedText = null;
 
@@ -405,8 +436,8 @@ public class ExamSlotValidatorService {
         }
 
         if (chromaService != null) {
-            List<ChromaService.ChromaMatch> archiveMatches = chromaService.querySimilarWithScores(
-                    null, combinedText, null, 3, archiveQuestions);
+            List<ChromaService.ChromaMatch> archiveMatches = chromaService.querySimilarScored(
+                    null, combinedText, null, 3, archiveQuestions, false, 0L).matches;
             for (ChromaService.ChromaMatch m : archiveMatches) {
                 if (m.similarity > maxSim) {
                     maxSim = m.similarity;
@@ -422,9 +453,6 @@ public class ExamSlotValidatorService {
                     "Duplicate detected (similarity=%.3f >= %.2f) against %s.",
                     maxSim, threshold, matchedText != null ? matchedText : "existing question"));
         }
-
-        res.valid = res.violations.isEmpty();
-        return res;
     }
 
     private void validateSentenceTasksAndAnswerLeak(String text,

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<web-app xmlns="http://xmlns.jcp.org/xml/ns/javaee"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://xmlns.jcp.org/xml/ns/javaee http://xmlns.jcp.org/xml/ns/javaee/web-app_3_1.xsd"
+         version="3.1">
+  <welcome-file-list>
+    <welcome-file>index.html</welcome-file>
+  </welcome-file-list>
+  <!-- No servlets since plan phase 5 of the Java back-end retirement (Dec
+       2026): App Engine serves the static files, and Cloudflare workers
+       answer the old servlets' paths (/embed.js and /i/* embed2,
+       /.well-known/* the well-known worker, /log the log worker; /oldproxy
+       is gone), checked by test/servlet-workers. Only on the draw.io and
+       diagrams.net hosts: Cloudflare routes no worker for *.appspot.com, so
+       drawdotio.appspot.com and the version hosts X-Y-Z-dot-drawdotio
+       answer these paths with 404, on purpose (nothing of ours calls them
+       there; old embeds that load drawdotio.appspot.com/embed.js stop
+       working). draw.io has no Java back-end since December 2026, and the
+       public repository gets this file as it is. -->
+  <mime-mapping>
+    <extension>css</extension>
+    <mime-type>text/css</mime-type>
+  </mime-mapping>
+  <mime-mapping>
+    <extension>manifest</extension>
+    <mime-type>text/cache-manifest</mime-type>
+  </mime-mapping>
+  <mime-mapping>
+    <extension>mjs</extension>
+    <mime-type>text/javascript</mime-type>
+  </mime-mapping>
+</web-app>

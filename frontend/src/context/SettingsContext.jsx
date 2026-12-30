@@ -6,8 +6,8 @@ export const SettingsProvider = ({ children }) => {
   const [headerText, setHeaderText] = useState('Nandha College of Technology');
   const [reviewFocusMode, setReviewFocusMode] = useState(false);
   const [featureFlags, setFeatureFlags] = useState({
-    questionBank: false,
-    courseAllocation: false,
+    questionBank: true,
+    courseAllocation: true,
   });
 
   useEffect(() => {

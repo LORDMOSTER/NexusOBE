@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.persistence.*;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 
 @Entity
 @Table(
@@ -85,6 +86,57 @@ public class Exam {
     @Column(name = "created_by", length = 80)
     private String createdBy;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "approval_status", length = 30)
+    private ApprovalStatus approvalStatus = ApprovalStatus.NOT_SUBMITTED;
+
+    @Column(name = "approved_by_id", length = 40)
+    private String approvedById;
+
+    @Column(name = "approved_by_name", length = 120)
+    private String approvedByName;
+
+    @Column(name = "approved_by_designation", length = 80)
+    private String approvedByDesignation;
+
+    @Column(name = "approved_at")
+    private OffsetDateTime approvedAt;
+
+    @Column(name = "content_hash", length = 64)
+    private String contentHash;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "paper_language", length = 16)
+    private PaperLanguage paperLanguage = PaperLanguage.EN;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "vault_state", length = 16)
+    private VaultState vaultState = VaultState.OPEN;
+
+    @Column(name = "release_at")
+    private OffsetDateTime releaseAt;
+
+    @Column(name = "encrypted_html_content", columnDefinition = "TEXT")
+    private String encryptedHtmlContent;
+
+    @Column(name = "encrypted_plan_json", columnDefinition = "TEXT")
+    private String encryptedPlanJson;
+
+    @Column(name = "encryption_iv", length = 64)
+    private String encryptionIv;
+
+    @Column(name = "key_version", length = 32)
+    private String keyVersion;
+
+    @Column(name = "content_sha256", length = 64)
+    private String contentSha256;
+
+    @Column(name = "sealed_by", length = 80)
+    private String sealedBy;
+
+    @Column(name = "sealed_at")
+    private OffsetDateTime sealedAt;
+
     public Exam() {}
 
     public Exam(String title, String status, Faculty faculty) {
@@ -165,4 +217,64 @@ public class Exam {
     }
     public String getCreatedBy() { return createdBy; }
     public void setCreatedBy(String createdBy) { this.createdBy = createdBy; }
+
+    public ApprovalStatus getApprovalStatus() {
+        return approvalStatus != null ? approvalStatus : ApprovalStatus.NOT_SUBMITTED;
+    }
+    public void setApprovalStatus(ApprovalStatus approvalStatus) {
+        this.approvalStatus = approvalStatus != null ? approvalStatus : ApprovalStatus.NOT_SUBMITTED;
+    }
+
+    public String getApprovedById() { return approvedById; }
+    public void setApprovedById(String approvedById) { this.approvedById = approvedById; }
+
+    public String getApprovedByName() { return approvedByName; }
+    public void setApprovedByName(String approvedByName) { this.approvedByName = approvedByName; }
+
+    public String getApprovedByDesignation() { return approvedByDesignation; }
+    public void setApprovedByDesignation(String approvedByDesignation) { this.approvedByDesignation = approvedByDesignation; }
+
+    public OffsetDateTime getApprovedAt() { return approvedAt; }
+    public void setApprovedAt(OffsetDateTime approvedAt) { this.approvedAt = approvedAt; }
+
+    public String getContentHash() { return contentHash; }
+    public void setContentHash(String contentHash) { this.contentHash = contentHash; }
+
+    public PaperLanguage getPaperLanguage() {
+        return paperLanguage != null ? paperLanguage : PaperLanguage.EN;
+    }
+    public void setPaperLanguage(PaperLanguage paperLanguage) {
+        this.paperLanguage = paperLanguage != null ? paperLanguage : PaperLanguage.EN;
+    }
+
+    public VaultState getVaultState() {
+        return vaultState != null ? vaultState : VaultState.OPEN;
+    }
+    public void setVaultState(VaultState vaultState) {
+        this.vaultState = vaultState != null ? vaultState : VaultState.OPEN;
+    }
+
+    public OffsetDateTime getReleaseAt() { return releaseAt; }
+    public void setReleaseAt(OffsetDateTime releaseAt) { this.releaseAt = releaseAt; }
+
+    public String getEncryptedHtmlContent() { return encryptedHtmlContent; }
+    public void setEncryptedHtmlContent(String encryptedHtmlContent) { this.encryptedHtmlContent = encryptedHtmlContent; }
+
+    public String getEncryptedPlanJson() { return encryptedPlanJson; }
+    public void setEncryptedPlanJson(String encryptedPlanJson) { this.encryptedPlanJson = encryptedPlanJson; }
+
+    public String getEncryptionIv() { return encryptionIv; }
+    public void setEncryptionIv(String encryptionIv) { this.encryptionIv = encryptionIv; }
+
+    public String getKeyVersion() { return keyVersion; }
+    public void setKeyVersion(String keyVersion) { this.keyVersion = keyVersion; }
+
+    public String getContentSha256() { return contentSha256; }
+    public void setContentSha256(String contentSha256) { this.contentSha256 = contentSha256; }
+
+    public String getSealedBy() { return sealedBy; }
+    public void setSealedBy(String sealedBy) { this.sealedBy = sealedBy; }
+
+    public OffsetDateTime getSealedAt() { return sealedAt; }
+    public void setSealedAt(OffsetDateTime sealedAt) { this.sealedAt = sealedAt; }
 }

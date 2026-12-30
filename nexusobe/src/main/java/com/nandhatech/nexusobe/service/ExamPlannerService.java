@@ -19,6 +19,17 @@ public class ExamPlannerService {
     private final ChromaService chromaService;
     private final HistoricalQuestionRepository historicalQuestionRepository;
 
+    @Autowired(required = false)
+    private EngineeringGraphicsTemplateService engineeringGraphicsTemplateService;
+
+    private EngineeringGraphicsTemplateService getOrCreateEgService() {
+        if (engineeringGraphicsTemplateService == null) {
+            engineeringGraphicsTemplateService = new EngineeringGraphicsTemplateService(
+                    new NemotronService(), null, historicalQuestionRepository);
+        }
+        return engineeringGraphicsTemplateService;
+    }
+
     @Autowired
     public ExamPlannerService(BlueprintConfigService blueprintConfigService,
                               ChromaService chromaService,
@@ -40,7 +51,7 @@ public class ExamPlannerService {
     public ExamPlan buildPlan(Course course, String examType, int pattern) {
         List<HistoricalQuestion> archive = Collections.emptyList();
         if (historicalQuestionRepository != null && course != null && course.getCourseId() != null) {
-            archive = historicalQuestionRepository.findByHistoricalExam_Course_CourseId(course.getCourseId());
+            archive = historicalQuestionRepository.findForEngine(course.getCourseId());
         }
         return buildPlan(course, examType, pattern, archive, Year.now().getValue());
     }
@@ -81,7 +92,7 @@ public class ExamPlannerService {
                 : rules.partADefaultAllowedLevels;
         plan.partAAllowedLevels = String.join(",", partALevels);
 
-        // Filter historical archive: only last 3 years & CONFIRMED for topic coverage statistics
+        // Filter historical archive: only last 3 years & ACTIVE & CONFIRMED for topic coverage statistics (Engine view ignores visibleFrom)
         int minYear = referenceYear - rules.historicalLookbackYears;
         List<HistoricalQuestion> confirmedRecent = new ArrayList<>();
         int ignoredSuggested = 0;
@@ -89,6 +100,8 @@ public class ExamPlannerService {
         if (allArchiveQuestions != null) {
             for (HistoricalQuestion q : allArchiveQuestions) {
                 if (q == null || q.getText() == null || q.getText().isBlank()) continue;
+                if (q.getArchiveStatus() == com.nandhatech.nexusobe.model.HistoricalExam.ArchiveStatus.WITHDRAWN) continue;
+                if (q.getHistoricalExam() != null && q.getHistoricalExam().getArchiveStatus() == com.nandhatech.nexusobe.model.HistoricalExam.ArchiveStatus.WITHDRAWN) continue;
                 Integer yr = (q.getHistoricalExam() != null) ? q.getHistoricalExam().getExamYear() : null;
                 boolean withinLookback = (yr == null || yr >= minYear);
                 if (!withinLookback) continue;
@@ -111,6 +124,40 @@ public class ExamPlannerService {
                     unitMap.put(u.getUnitNumber(), u);
                 }
             }
+        }
+
+        boolean isEgBlueprint = bp.pattern == 3
+                || "EG_5x20_EITHER_OR".equalsIgnoreCase(bp.patternCode)
+                || (bp.slots != null && !bp.slots.isEmpty() && bp.slots.stream().allMatch(s -> "MAIN".equalsIgnoreCase(s.part)));
+
+        if (isEgBlueprint) {
+            List<PlannedSlot> egSlots = new ArrayList<>();
+            for (BlueprintSlot bs : bp.slots) {
+                PlannedSlot ps = new PlannedSlot();
+                ps.id = bs.id;
+                ps.part = bs.part != null ? bs.part : "MAIN";
+                ps.qNo = bs.qNo;
+                ps.marks = bs.marks > 0 ? bs.marks : 20;
+                ps.pairId = bs.pairId;
+                ps.choice = bs.choice;
+                ps.unitHalf = "FULL";
+                ps.unit = bs.unit;
+                SyllabusUnit su = unitMap.get(bs.unit);
+                ps.unitTitle = (su != null && su.getUnitTitle() != null) ? su.getUnitTitle() : ("Unit " + bs.unit);
+                ps.co = (bs.co != null && !bs.co.isBlank()) ? bs.co : ("CO" + bs.unit);
+                ps.allowedKLevels = (bs.allowedKLevels != null && !bs.allowedKLevels.isEmpty())
+                        ? new ArrayList<>(bs.allowedKLevels) : List.of("K3");
+                ps.bloomLevel = ps.allowedKLevels.get(0);
+                ps.subMarks = List.of(ps.marks);
+                ps.topic = ps.unitTitle;
+                if (bs.choice == null || "a".equalsIgnoreCase(bs.choice)) {
+                    plan.unitSlotCounts.merge(ps.unit, 1, Integer::sum);
+                }
+                egSlots.add(ps);
+            }
+            plan.slots = egSlots;
+            getOrCreateEgService().planEgSlots(course, plan, allArchiveQuestions);
+            return plan;
         }
 
         // Pre-split & rank topic phrases per unit+half by ascending confirmed historical coverage
@@ -161,6 +208,7 @@ public class ExamPlannerService {
             // Pick least-covered unused topic phrase from unit (or half)
             RankedTopic picked = pickNextTopic(chosenUnit, ps.unitHalf, su, confirmedRecent, topicPoolCache, usedTopicKeys);
             ps.topic = picked.phrase;
+            ps.subTopic = picked.phrase;
             ps.historicalCoverageCount = picked.confirmedCount;
             usedTopicKeys.add(normalizeTopicKey(picked.phrase));
 
@@ -567,8 +615,8 @@ public class ExamPlannerService {
                     ? archive.stream().filter(q -> "CONFIRMED".equalsIgnoreCase(q.getTagStatus())).toList()
                     : Collections.emptyList();
 
-            List<ChromaMatch> styleMatches = chromaService.querySimilarWithScores(
-                    courseId, ps.topic, styleFilter, 8, confirmedArchive);
+            List<ChromaMatch> styleMatches = chromaService.querySimilarScored(
+                    courseId, ps.topic, styleFilter, 8, confirmedArchive, false, 0L).matches;
             for (ChromaMatch m : styleMatches) {
                 if (m.text == null || m.text.isBlank()) continue;
                 Object ts = m.metadata != null ? m.metadata.get("tagStatus") : null;
@@ -597,10 +645,10 @@ public class ExamPlannerService {
         }
         ps.styleExamples.addAll(selectedStyles);
 
-        // 2. Nearest 5 archive questions to avoid (prevent repetition)
+        // 2. Nearest 5 archive questions to avoid (prevent repetition, Engine view across all ACTIVE including upcoming locked papers)
         if (chromaService != null) {
-            List<ChromaMatch> nearestMatches = chromaService.querySimilarWithScores(
-                    courseId, ps.topic, null, 5, archive);
+            List<ChromaMatch> nearestMatches = chromaService.querySimilarScored(
+                    courseId, ps.topic, null, 5, archive, false, 0L).matches;
             for (ChromaMatch m : nearestMatches) {
                 if (m.text != null && !m.text.isBlank()) {
                     ps.avoidQuestions.add(compactSnippet(m.text, 220));

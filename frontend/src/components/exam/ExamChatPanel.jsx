@@ -23,10 +23,13 @@ const ExamChatPanel = ({
   onClearChat,
   messages,
   sending,
+  attemptStatusText = '',
   onSendPrompt,
   onAcceptProposal,
   onRejectProposal,
   onRetryProposal,
+  onTryDifferentTopic,
+  onEditManually,
   inputRef,
 }) => {
   const [input, setInput] = useState('');
@@ -42,7 +45,7 @@ const ExamChatPanel = ({
   const handleSubmit = (e) => {
     e.preventDefault();
     const trimmed = input.trim();
-    if (!trimmed || sending || !selectedSlotInfo || readOnly) return;
+    if (!trimmed || sending || readOnly) return;
     setInput('');
     onSendPrompt({ instruction: trimmed });
   };
@@ -273,10 +276,14 @@ const ExamChatPanel = ({
               const hasInstructionIssue = violations.some((v) => /instruction|self-check|single|split/i.test(v));
               const simNum = typeof prop.similarity === 'number' ? prop.similarity.toFixed(3) : '0.000';
               const propKey = `${m.id}_${idx}`;
-              const isPairedSlot = /^[BC]\d+[ab]$/i.test(prop.slotId || '');
+              const isPairedSlot = /^[BCM]\d+[ab]$/i.test(prop.slotId || '');
               const siblingSide = isPairedSlot && prop.slotId.toLowerCase().endsWith('a') ? 'b' : 'a';
-              const showPairSyncOption = isPairedSlot && Boolean(prop.shapeChanged) && !m.isPair && !prop.isCheckOnly;
+              const showPairSyncOption = isPairedSlot && Boolean(prop.shapeChanged) && !m.isPair && !prop.isCheckOnly && prop.status !== 'FAILED';
               const applyToSibling = pairSyncMap[propKey] ?? true;
+              const isFailed = prop.status === 'FAILED';
+              const checks = Array.isArray(prop.checks) ? prop.checks : [];
+              const changedChips = Array.isArray(prop.changedChips) ? prop.changedChips : [];
+              const impact = prop.coverageImpact || null;
 
               return (
                 <div
@@ -284,7 +291,7 @@ const ExamChatPanel = ({
                   style={{
                     marginTop: '8px',
                     background: '#FFFFFF',
-                    border: '1px solid var(--border-strong)',
+                    border: `1px solid ${isFailed ? '#F5C2BE' : 'var(--border-strong)'}`,
                     borderRadius: '12px',
                     padding: '10px',
                     display: 'flex',
@@ -292,52 +299,107 @@ const ExamChatPanel = ({
                     gap: '8px',
                   }}
                 >
-                  <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--primary)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
-                    <span>{formatSlotChipLabel(prop.slotId)} Proposal</span>
-                    <span className={prop.valid ? 'badge badge-green' : 'badge badge-amber'}>
-                      {prop.valid ? 'Valid' : 'Rule Warning'}
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: isFailed ? '#B42318' : 'var(--primary)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                    <span>
+                      {formatSlotChipLabel(prop.slotId)} {isFailed ? 'Failed' : 'Proposal'}
+                      {prop.attemptCount ? ` · ${prop.attemptCount} try` : ''}
+                    </span>
+                    <span className={isFailed ? 'badge badge-red' : (prop.valid ? 'badge badge-green' : 'badge badge-amber')}>
+                      {isFailed ? 'Failed' : (prop.valid ? 'Valid' : 'Rule Warning')}
                     </span>
                   </div>
 
-                  {/* Before */}
-                  <div style={{ background: '#F8FAFC', borderRadius: '8px', padding: '8px', border: '1px dashed var(--border)' }}>
-                    <div style={{ fontSize: '10px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: '3px' }}>
-                      Before
+                  {/* What changed chips */}
+                  {changedChips.length > 0 && !isFailed && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                      {changedChips.map((chip, ci) => (
+                        <span key={ci} className="badge badge-blue" style={{ fontSize: '10px' }}>
+                          {chip}
+                        </span>
+                      ))}
                     </div>
-                    {renderSlotPreviewBox(prop.beforeSlot)}
-                  </div>
+                  )}
 
-                  {/* After */}
-                  <div style={{ background: '#F0F7FF', borderRadius: '8px', padding: '8px', border: '1px solid #C2D3FA' }}>
-                    <div style={{ fontSize: '10px', fontWeight: 700, textTransform: 'uppercase', color: '#1D4ED8', marginBottom: '3px' }}>
-                      After
+                  {isFailed ? (
+                    <div style={{ background: '#FDECEB', borderRadius: '8px', padding: '8px 10px', fontSize: '11.5px', color: '#B42318' }}>
+                      <div style={{ fontWeight: 700 }}>{prop.honestMessage || prop.reviewReason || 'Could not change this question while keeping slot locks.'}</div>
                     </div>
-                    {renderSlotPreviewBox(prop.proposal, prop.renderedHtml)}
-                  </div>
+                  ) : (
+                    /* Before and After side by side (same paper renderer) */
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '8px' }}>
+                      <div style={{ background: '#F8FAFC', borderRadius: '8px', padding: '8px', border: '1px dashed var(--border)' }}>
+                        <div style={{ fontSize: '10px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: '3px' }}>
+                          Before
+                        </div>
+                        {renderSlotPreviewBox(prop.beforeSlot)}
+                      </div>
 
-                  {/* Validation Badges */}
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
-                    {prop.instructionSummary && (
-                      <span
-                        className={hasInstructionIssue ? 'badge badge-red' : 'badge badge-blue'}
-                        style={{ fontSize: '10px' }}
-                      >
-                        Instruction: {prop.instructionSummary}
+                      <div style={{ background: '#F0F7FF', borderRadius: '8px', padding: '8px', border: '1px solid #C2D3FA' }}>
+                        <div style={{ fontSize: '10px', fontWeight: 700, textTransform: 'uppercase', color: '#1D4ED8', marginBottom: '3px' }}>
+                          After
+                        </div>
+                        {renderSlotPreviewBox(prop.proposal, prop.renderedHtml)}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Checklist with ticks and crosses */}
+                  {checks.length > 0 ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', background: '#F8FAFC', borderRadius: '8px', padding: '6px 8px', border: '1px solid var(--border)' }}>
+                      {checks.map((chk, cIdx) => (
+                        <div key={cIdx} style={{ display: 'flex', alignItems: 'flex-start', gap: '6px', fontSize: '10.5px', color: chk.passed ? '#2F6B35' : '#B42318' }}>
+                          <span style={{ fontWeight: 800, flexShrink: 0 }}>{chk.passed ? '✓' : '✕'}</span>
+                          <span>
+                            <strong>{chk.label || chk.code}</strong>
+                            {!chk.passed && chk.reason ? `: ${chk.reason}` : ''}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                      {prop.instructionSummary && (
+                        <span className={hasInstructionIssue ? 'badge badge-red' : 'badge badge-blue'} style={{ fontSize: '10px' }}>
+                          Instruction: {prop.instructionSummary}
+                        </span>
+                      )}
+                      <span className={hasVerbIssue ? 'badge badge-red' : 'badge badge-green'} style={{ fontSize: '10px' }}>
+                        Verb: {hasVerbIssue ? 'Mismatch' : 'OK'}
                       </span>
-                    )}
-                    <span className={hasVerbIssue ? 'badge badge-red' : 'badge badge-green'} style={{ fontSize: '10px' }}>
-                      Verb: {hasVerbIssue ? 'Mismatch' : 'OK'}
-                    </span>
-                    <span className={hasMarksIssue ? 'badge badge-red' : 'badge badge-green'} style={{ fontSize: '10px' }}>
-                      Marks: {hasMarksIssue ? 'Mismatch' : 'OK'}
-                    </span>
-                    <span className={hasDupIssue ? 'badge badge-red' : 'badge badge-green'} style={{ fontSize: '10px' }}>
-                      Unique: sim {simNum}
-                    </span>
-                    <span className={hasTopicIssue ? 'badge badge-red' : 'badge badge-green'} style={{ fontSize: '10px' }}>
-                      Topic: {hasTopicIssue ? 'Drift' : 'OK'}
-                    </span>
-                  </div>
+                      <span className={hasMarksIssue ? 'badge badge-red' : 'badge badge-green'} style={{ fontSize: '10px' }}>
+                        Marks: {hasMarksIssue ? 'Mismatch' : 'OK'}
+                      </span>
+                      <span className={hasDupIssue ? 'badge badge-red' : 'badge badge-green'} style={{ fontSize: '10px' }}>
+                        Unique: sim {simNum}
+                      </span>
+                      <span className={hasTopicIssue ? 'badge badge-red' : 'badge badge-green'} style={{ fontSize: '10px' }}>
+                        Topic: {hasTopicIssue ? 'Drift' : 'OK'}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Coverage Impact preview BEFORE Apply */}
+                  {impact && !isFailed && (
+                    <div style={{
+                      background: impact.breaksCoverage ? '#FFF0C2' : '#F4F6FA',
+                      border: `1px solid ${impact.breaksCoverage ? '#E5CE85' : 'var(--border)'}`,
+                      borderRadius: '8px',
+                      padding: '6px 8px',
+                      fontSize: '10.5px',
+                      color: impact.breaksCoverage ? '#6A4600' : 'var(--text-muted)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '3px',
+                    }}>
+                      <div>
+                        <strong>Impact:</strong> K1-2 {impact.k1k2Percent}% · K3+ {impact.k3PlusPercent}% · Dup {impact.duplicateCount}
+                        {Object.keys(impact.marksPerCo || {}).length > 0 && (
+                          <> · {Object.entries(impact.marksPerCo).map(([co, mk]) => `${co}:${mk}m`).join(' ')}</>
+                        )}
+                      </div>
+                      {impact.warning && <div style={{ fontWeight: 700 }}>⚠ {impact.warning}</div>}
+                    </div>
+                  )}
 
                   {/* Symmetry checkbox for shape changes on paired (a)/(b) slots */}
                   {showPairSyncOption && prop.status === 'PENDING' && (
@@ -358,16 +420,28 @@ const ExamChatPanel = ({
                     </div>
                   )}
 
-                  {!prop.valid && violations.length > 0 && (
-                    <div style={{ background: 'var(--warning-bg)', color: 'var(--warning-text)', borderRadius: '8px', padding: '7px 9px', fontSize: '11px' }}>
-                      <div style={{ fontWeight: 700, marginBottom: '2px' }}>Validation notices:</div>
-                      {violations.map((v, vi) => (
-                        <div key={vi}>• {v}</div>
-                      ))}
+                  {isFailed ? (
+                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', paddingTop: '2px' }}>
+                      <button
+                        type="button"
+                        disabled={sending || readOnly}
+                        onClick={() => onTryDifferentTopic?.(m.id, prop)}
+                        className="btn btn-primary btn-sm"
+                        style={{ fontSize: '11px', padding: '5px 10px' }}
+                      >
+                        Try a different topic
+                      </button>
+                      <button
+                        type="button"
+                        disabled={readOnly}
+                        onClick={() => onEditManually?.(prop.slotId)}
+                        className="btn btn-secondary btn-sm"
+                        style={{ fontSize: '11px', padding: '5px 10px' }}
+                      >
+                        Edit manually
+                      </button>
                     </div>
-                  )}
-
-                  {prop.status === 'ACCEPTED' ? (
+                  ) : prop.status === 'ACCEPTED' ? (
                     <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--success)' }}>
                       ✓ Applied to paper (Ctrl+Z to undo)
                     </div>
@@ -388,7 +462,16 @@ const ExamChatPanel = ({
                           ...(prop.valid ? {} : { background: 'var(--warning-bg)', color: 'var(--warning-text)', borderColor: '#E5CE85' }),
                         }}
                       >
-                        {prop.valid ? 'Accept' : 'Accept (overrides rule)'}
+                        {prop.valid ? 'Apply' : 'Apply (override rule)'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={sending || readOnly}
+                        onClick={() => onRetryProposal(m.id, idx)}
+                        className="btn btn-secondary btn-sm"
+                        style={{ fontSize: '11px', padding: '5px 10px' }}
+                      >
+                        Try again
                       </button>
                       <button
                         type="button"
@@ -397,16 +480,7 @@ const ExamChatPanel = ({
                         className="btn btn-secondary btn-sm"
                         style={{ fontSize: '11px', padding: '5px 10px' }}
                       >
-                        Reject
-                      </button>
-                      <button
-                        type="button"
-                        disabled={sending || readOnly}
-                        onClick={() => onRetryProposal(m.id)}
-                        className="btn btn-secondary btn-sm"
-                        style={{ fontSize: '11px', padding: '5px 10px' }}
-                      >
-                        Try again
+                        Discard
                       </button>
                     </div>
                   ) : null}
@@ -426,7 +500,7 @@ const ExamChatPanel = ({
             color: 'var(--primary)',
             fontWeight: 600,
           }}>
-            Generating &amp; validating {formatSlotChipLabel(selectedSlotInfo?.slotId)} with Ollama…
+            {attemptStatusText || `Generating & validating ${formatSlotChipLabel(selectedSlotInfo?.slotId)}…`}
           </div>
         )}
       </div>
@@ -437,11 +511,11 @@ const ExamChatPanel = ({
           ref={inputRef}
           type="text"
           value={input}
-          disabled={!selectedSlotInfo || sending || readOnly}
+          disabled={sending || readOnly}
           onChange={(e) => setInput(e.target.value)}
           placeholder={readOnly
             ? 'Read-only: draft is locked by another user'
-            : (selectedSlotInfo ? `Edit ${formatSlotChipLabel(selectedSlotInfo.slotId)} (e.g. "make this K4 with a table")…` : 'Select a question row first…')}
+            : (selectedSlotInfo ? `Edit ${formatSlotChipLabel(selectedSlotInfo.slotId)} or e.g. "change Q11a and Q12b"…` : 'Name slot(s) (e.g. "change Q11a") or click a row…')}
           style={{
             flex: 1,
             height: '38px',
@@ -455,7 +529,7 @@ const ExamChatPanel = ({
         />
         <button
           type="submit"
-          disabled={!selectedSlotInfo || sending || readOnly || !input.trim()}
+          disabled={sending || readOnly || !input.trim()}
           className="btn btn-primary btn-sm"
           style={{ height: '38px', padding: '0 14px' }}
         >

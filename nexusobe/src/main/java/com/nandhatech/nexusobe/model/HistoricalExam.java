@@ -4,12 +4,29 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonManagedReference;
 import jakarta.persistence.*;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
 @Entity
-@Table(name = "historical_exams")
+@Table(
+    name = "historical_exams",
+    indexes = {
+        @Index(name = "idx_hist_exam_course_vis", columnList = "course_id, archive_status, visible_from"),
+        @Index(name = "idx_hist_exam_source_exam", columnList = "source_exam_id", unique = true)
+    }
+)
 public class HistoricalExam {
+
+    public enum ArchiveSource {
+        UPLOADED,
+        GENERATED
+    }
+
+    public enum ArchiveStatus {
+        ACTIVE,
+        WITHDRAWN
+    }
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -50,6 +67,35 @@ public class HistoricalExam {
 
     @Column(name = "review_reason", columnDefinition = "TEXT")
     private String reviewReason;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "source", length = 20)
+    private ArchiveSource source = ArchiveSource.UPLOADED;
+
+    @Column(name = "source_exam_id", unique = true)
+    private Long sourceExamId;
+
+    @Column(name = "visible_from")
+    private OffsetDateTime visibleFrom;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "archive_status", length = 20)
+    private ArchiveStatus archiveStatus = ArchiveStatus.ACTIVE;
+
+    @Column(name = "author_user_id")
+    private Long authorUserId;
+
+    @Column(name = "author_faculty_id", length = 40)
+    private String authorFacultyId;
+
+    @Column(name = "department_code", length = 30)
+    private String departmentCode;
+
+    @Column(name = "exam_type", length = 20)
+    private String examType;
+
+    @Column(name = "exam_session", length = 8)
+    private String examSession;
 
     @ManyToOne(fetch = FetchType.EAGER)
     @JoinColumn(name = "course_id", nullable = false)
@@ -121,6 +167,33 @@ public class HistoricalExam {
 
     public String getReviewReason() { return reviewReason; }
     public void setReviewReason(String reviewReason) { this.reviewReason = reviewReason; }
+
+    public ArchiveSource getSource() { return source != null ? source : ArchiveSource.UPLOADED; }
+    public void setSource(ArchiveSource source) { this.source = source; }
+
+    public Long getSourceExamId() { return sourceExamId; }
+    public void setSourceExamId(Long sourceExamId) { this.sourceExamId = sourceExamId; }
+
+    public OffsetDateTime getVisibleFrom() { return visibleFrom; }
+    public void setVisibleFrom(OffsetDateTime visibleFrom) { this.visibleFrom = visibleFrom; }
+
+    public ArchiveStatus getArchiveStatus() { return archiveStatus != null ? archiveStatus : ArchiveStatus.ACTIVE; }
+    public void setArchiveStatus(ArchiveStatus archiveStatus) { this.archiveStatus = archiveStatus; }
+
+    public Long getAuthorUserId() { return authorUserId; }
+    public void setAuthorUserId(Long authorUserId) { this.authorUserId = authorUserId; }
+
+    public String getAuthorFacultyId() { return authorFacultyId; }
+    public void setAuthorFacultyId(String authorFacultyId) { this.authorFacultyId = authorFacultyId; }
+
+    public String getDepartmentCode() { return departmentCode; }
+    public void setDepartmentCode(String departmentCode) { this.departmentCode = departmentCode; }
+
+    public String getExamType() { return examType; }
+    public void setExamType(String examType) { this.examType = examType; }
+
+    public String getExamSession() { return examSession; }
+    public void setExamSession(String examSession) { this.examSession = examSession; }
 
     public Course getCourse() { return course; }
     public void setCourse(Course course) { this.course = course; }

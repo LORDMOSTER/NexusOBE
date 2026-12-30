@@ -142,13 +142,13 @@ export function buildPaginatedCardsFromRawHtml(fullHtml, { qpCode = '', includeG
             slotId = `${lastPairId}-or`;
             tr.setAttribute('data-slot', slotId);
           }
-        } else if (slotId && /^[BC]\d+[ab]$/i.test(slotId)) {
+        } else if (slotId && /^[BCM]\d+[ab]$/i.test(slotId)) {
           const ch = slotId.slice(-1).toLowerCase();
           lastPairId = slotId.slice(0, -1);
           tr.setAttribute('data-slot-role', ch);
         }
         if (!tr.getAttribute('data-slot-group') && slotId) {
-          const m = slotId.match(/^[ABC](\d+)/i);
+          const m = slotId.match(/^[ABCQM](\d+)/i);
           if (m) tr.setAttribute('data-slot-group', `Q${m[1]}`);
         }
       });
@@ -190,13 +190,42 @@ export function getPaginatedPageCardsFromEditorStage(stageEl, { qpCode = '', inc
  * using the single `paper.css` stylesheet. Every card prints on its own A4 page
  * with selectable text.
  */
-export function buildExamPdfDocumentHtmlFromPages(pagesHtml, title = 'Question Paper', { autoPrint = false } = {}) {
+export function buildExamPdfDocumentHtmlFromPages(pagesHtml, title = 'Question Paper', { autoPrint = false, approvalFooter = '', confidentialHeader = '' } = {}) {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const safeTitle = String(title || 'Question Paper')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
-  const joinedCards = (Array.isArray(pagesHtml) ? pagesHtml : [pagesHtml]).filter(Boolean).join('\n');
+  const rawCards = (Array.isArray(pagesHtml) ? pagesHtml : [pagesHtml]).filter(Boolean);
+  const cardsWithHeaderAndFooter = rawCards.map((card, idx) => {
+    let updated = card;
+    if (confidentialHeader) {
+      const safeConf = String(confidentialHeader)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+      const bannerHtml = `<div class="nx-sealed-watermark">${safeConf}</div>`;
+      if (updated.includes('<div class="nx-paper-page-inner">')) {
+        updated = updated.replace('<div class="nx-paper-page-inner">', `<div class="nx-paper-page-inner">${bannerHtml}`);
+      } else {
+        updated = bannerHtml + updated;
+      }
+    }
+    if (approvalFooter && idx === rawCards.length - 1) {
+      const safeFoot = String(approvalFooter)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+      const stampHtml = `<div style="margin-top:14px;padding-top:6px;border-top:1px solid #333;font-size:10.5pt;font-style:italic;text-align:right;color:#000;">${safeFoot}</div>`;
+      if (updated.includes('</div></div>')) {
+        updated = updated.replace(/<\/div><\/div>\s*$/, `${stampHtml}</div></div>`);
+      } else {
+        updated = updated + stampHtml;
+      }
+    }
+    return updated;
+  });
+  const joinedCards = cardsWithHeaderAndFooter.join('\n');
 
   const printScript = autoPrint
     ? `<script>
@@ -250,12 +279,16 @@ export function buildExamPdfDocumentHtmlFromPages(pagesHtml, title = 'Question P
  * (cloned from Editor/Preview or paginated offscreen from saved HTML) and opens
  * the A4 print-to-PDF window with selectable text and exact 1:1 pagination.
  */
-export function exportPaginatedPagesToPdf(pagesHtml, title = 'Question Paper') {
+export function exportPaginatedPagesToPdf(pagesHtml, title = 'Question Paper', opts = {}) {
   if (!pagesHtml || (Array.isArray(pagesHtml) && pagesHtml.length === 0)) return false;
   const printWin = window.open('', '_blank', 'width=960,height=840');
   if (!printWin) return false;
 
-  const docHtml = buildExamPdfDocumentHtmlFromPages(pagesHtml, title, { autoPrint: true });
+  const docHtml = buildExamPdfDocumentHtmlFromPages(pagesHtml, title, {
+    autoPrint: true,
+    approvalFooter: opts.approvalFooter || '',
+    confidentialHeader: opts.confidentialHeader || '',
+  });
   printWin.document.open();
   printWin.document.write(docHtml);
   printWin.document.close();
@@ -265,28 +298,126 @@ export function exportPaginatedPagesToPdf(pagesHtml, title = 'Question Paper') {
 /**
  * Unified export from a live Step 3 Editor DOM stage (used by Download PDF & Complete & Save).
  */
-export function downloadExamPdfFromStage(stageEl, title = 'Question Paper', { qpCode = '' } = {}) {
+export function downloadExamPdfFromStage(stageEl, title = 'Question Paper', { qpCode = '', approvalFooter = '', confidentialHeader = '' } = {}) {
   if (!stageEl) return false;
   const { pagesHtml } = getPaginatedPageCardsFromEditorStage(stageEl, { qpCode, includeGapPill: false });
-  return exportPaginatedPagesToPdf(pagesHtml, title);
+  return exportPaginatedPagesToPdf(pagesHtml, title, { approvalFooter, confidentialHeader });
 }
 
 /**
  * Unified export from saved HTML (e.g., FacultyDashboard timeline cards).
  */
-export function downloadExamPdf(fullHtml, title = 'Question Paper', { qpCode = '' } = {}) {
+export function downloadExamPdf(fullHtml, title = 'Question Paper', { qpCode = '', approvalFooter = '', confidentialHeader = '' } = {}) {
   if (!fullHtml) return false;
   const { pagesHtml } = buildPaginatedCardsFromRawHtml(fullHtml, { qpCode, includeGapPill: false });
   if (pagesHtml.length > 0) {
-    return exportPaginatedPagesToPdf(pagesHtml, title);
+    return exportPaginatedPagesToPdf(pagesHtml, title, { approvalFooter, confidentialHeader });
   }
   return exportPaginatedPagesToPdf(
     [`<div class="nx-paper-page"><div class="nx-paper-page-inner">${renderLatexInHtml(fullHtml)}</div></div>`],
-    title
+    title,
+    { approvalFooter, confidentialHeader }
   );
 }
 
-export function buildExamPdfDocumentHtml(fullHtml, title = 'Question Paper', { autoPrint = false, qpCode = '' } = {}) {
+export function buildExamPdfDocumentHtml(fullHtml, title = 'Question Paper', { autoPrint = false, qpCode = '', approvalFooter = '' } = {}) {
   const { pagesHtml } = buildPaginatedCardsFromRawHtml(fullHtml, { qpCode, includeGapPill: !autoPrint });
-  return buildExamPdfDocumentHtmlFromPages(pagesHtml, title, { autoPrint });
+  return buildExamPdfDocumentHtmlFromPages(pagesHtml, title, { autoPrint, approvalFooter });
+}
+
+/**
+ * Standalone printable Answer Key & Marking Scheme PDF — completely separate from the Question Paper PDF.
+ */
+export function downloadAnswerKeyPdf(exportData) {
+  if (!exportData || typeof window === 'undefined') return false;
+  const win = window.open('', '_blank', 'width=960,height=840');
+  if (!win) return false;
+
+  const esc = (v) => String(v == null ? '' : v)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+
+  const itemsHtml = (Array.isArray(exportData.items) ? exportData.items : []).map((item) => {
+    const schemeRows = (Array.isArray(item.scheme) ? item.scheme : []).map((sp) => `
+      <tr>
+        <td>${esc(sp.point)}</td>
+        <td style="width:72px;text-align:center;font-weight:700;">${esc(sp.marks)}</td>
+      </tr>
+    `).join('');
+
+    return `
+      <div style="margin-bottom:14px;border:1px solid #000;padding:10px 12px;break-inside:avoid;page-break-inside:avoid;">
+        <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #000;padding-bottom:4px;margin-bottom:8px;font-weight:700;">
+          <span>Slot ${esc(item.slotId)} (${esc(item.part ? `Part ${item.part}` : '')})</span>
+          <span>Max Marks: ${esc(item.marks)} ${item.verified ? '· Verified' : '· Unverified Draft'}</span>
+        </div>
+        ${item.questionText ? `<div style="font-size:10.5pt;color:#333;margin-bottom:6px;"><strong>Q:</strong> ${esc(item.questionText)}</div>` : ''}
+        <div style="font-size:11pt;margin-bottom:8px;white-space:pre-wrap;"><strong>Answer:</strong> ${renderLatexInHtml(esc(item.answerText || 'Manual entry required'))}</div>
+        ${schemeRows ? `
+          <table style="width:100%;border-collapse:collapse;font-size:10.5pt;">
+            <thead>
+              <tr style="background:#F3F4F6;">
+                <th style="border:1px solid #000;padding:4px 8px;text-align:left;">Marking Scheme Point</th>
+                <th style="border:1px solid #000;padding:4px 8px;text-align:center;width:72px;">Marks</th>
+              </tr>
+            </thead>
+            <tbody>${schemeRows}</tbody>
+          </table>
+        ` : ''}
+      </div>
+    `;
+  }).join('\n');
+
+  const isQuiz = Boolean(exportData.isQuiz || exportData.compactKeySummary);
+  const compactPairs = (exportData.compactKeySummary || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const compactGridHtml = isQuiz && compactPairs.length > 0 ? `
+    <div style="border:1.5px solid #000;padding:12px 14px;margin-bottom:16px;">
+      <div style="font-weight:700;font-size:11.5pt;margin-bottom:10px;text-transform:uppercase;letter-spacing:0.04em;">
+        Quick MCQ Answer Key
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(5, minmax(0, 1fr));gap:8px;font-family:'JetBrains Mono',monospace;font-size:11pt;font-weight:700;">
+        ${compactPairs.map((pair) => `<div style="border:1px solid #000;padding:5px 8px;text-align:center;">${esc(pair)}</div>`).join('')}
+      </div>
+    </div>
+  ` : '';
+
+  const explanationsWrapperStart = isQuiz
+    ? '<div style="page-break-before:always;break-before:page;"><h2 style="font-size:12.5pt;border-bottom:1px solid #000;padding-bottom:6px;margin-bottom:12px;">Detailed Explanations &amp; Rationales</h2>'
+    : '';
+  const explanationsWrapperEnd = isQuiz ? '</div>' : '';
+
+  const docTitle = `${exportData.paperCode || exportData.courseId || 'Exam'}-ANSWER-KEY`;
+  win.document.open();
+  win.document.write(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>${esc(docTitle)}</title>
+  <style>
+    @page { size: A4 portrait; margin: 16mm; }
+    body { font-family: 'Times New Roman', serif; color: #000; background: #fff; font-size: 11.5pt; line-height: 1.4; margin: 0; padding: 16px; }
+    td { border: 1px solid #000; padding: 4px 8px; }
+  </style>
+</head>
+<body>
+  <div style="border:2px solid #000;padding:8px 12px;text-align:center;font-weight:700;letter-spacing:0.08em;font-size:12pt;margin-bottom:12px;">
+    ${esc(exportData.headerLine || 'CONFIDENTIAL - FOR EVALUATORS ONLY')}
+  </div>
+  <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:14px;border-bottom:1px solid #000;padding-bottom:8px;">
+    <div><strong>${esc(exportData.title || 'Answer Key & Marking Scheme')}</strong></div>
+    <div><strong>Code:</strong> ${esc(exportData.paperCode || '—')} | <strong>Course:</strong> ${esc(exportData.courseId || '—')} | <strong>Date:</strong> ${esc(exportData.examDate || '—')}</div>
+  </div>
+  ${compactGridHtml}
+  ${explanationsWrapperStart}${itemsHtml}${explanationsWrapperEnd}
+  ${exportData.approvalFooter ? `<div style="margin-top:16px;text-align:right;font-style:italic;border-top:1px solid #000;padding-top:6px;">${esc(exportData.approvalFooter)}</div>` : ''}
+  <script>setTimeout(function(){ window.focus(); window.print(); }, 200);</script>
+</body>
+</html>`);
+  win.document.close();
+  return true;
 }

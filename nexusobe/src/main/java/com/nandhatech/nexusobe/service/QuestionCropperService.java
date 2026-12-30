@@ -28,6 +28,7 @@ public class QuestionCropperService {
     private static final int MAX_DARK_PIXELS_BLANK_ROW = 3;
     private static final int MIN_CROP_HEIGHT_PX = 24;
     private static final double MAX_CROP_HEIGHT_RATIO = 0.55;
+    private static final double MAX_CROP_HEIGHT_RATIO_EG = 0.94;
     private static final int MIN_CROP_INK_PIXELS = 40;
     private static final int CROP_PAD_Y = 8;
     private static final int CROP_PAD_X = 16;
@@ -103,11 +104,13 @@ public class QuestionCropperService {
     public static class CroppedQuestion {
         public String questionNumber;
         public Integer ocrDigit;
+        public Integer groupNumber;
         public String part;
         public String subChoice; // "a", "b", or null
         public Integer marks;    // Resolved from heading or global total line, null for inline/missing lookup
         public MarksSource marksSource = MarksSource.MISSING;
         public List<CropBox> crops = new ArrayList<>();
+        public List<CropBox> groupCrops = new ArrayList<>();
         public boolean needsReview;
         public List<String> reviewReasonCodes = new ArrayList<>();
         public List<String> reviewReasons = new ArrayList<>();
@@ -380,10 +383,11 @@ public class QuestionCropperService {
                         && hasValidPendingOr
                         && activeMainAnchor != null
                         && activeMainAnchor.sectionName.equals(activeSection)) {
-                    boolean isPartBOrC = "B".equalsIgnoreCase(activeSection) || "C".equalsIgnoreCase(activeSection);
+                    boolean isEgSection = "MAIN".equalsIgnoreCase(activeSection) && (activeSpec == null || activeSpec.hasAlternatives);
+                    boolean isPartBOrC = "B".equalsIgnoreCase(activeSection) || "C".equalsIgnoreCase(activeSection) || isEgSection;
                     boolean explicitOrTolerantB = (box.x < w * SUB_B_MAX_X_RATIO)
                             && (SUB_B_PATTERN.matcher(txt).find() || SUB_B_AFTER_OR_PATTERN.matcher(txt).matches());
-                    // Fallback: in Part B/C right after a centered OR divider, the first body line below OR
+                    // Fallback: in Part B/C or EG MAIN right after a centered OR divider, the first body line below OR
                     // belongs to alternative (b) even if OCR missed/garbled the "(b)" marker
                     boolean fallbackFirstLineAfterOr = isPartBOrC
                             && box.x < w * OR_FALLBACK_MAX_X_RATIO
@@ -434,9 +438,15 @@ public class QuestionCropperService {
         relinkSubChoices(pageAnchors);
 
         // 4. Slice trimmed PNG crop boxes across pages
+        boolean isEgGroupPaper = structure.sections.size() == 1
+                && "MAIN".equalsIgnoreCase(structure.sections.get(0).name)
+                && structure.sections.get(0).hasAlternatives
+                && structure.sections.get(0).expectedCount != null
+                && structure.sections.get(0).expectedCount == 5;
         String currentSection = isImplicitMainOnly ? "MAIN" : null;
         int lastMainNum = 0;
         CroppedQuestion lastQuestion = null;
+        List<CropBox> activeGroupCrops = null;
         Map<String, Integer> sectionMainCounts = new LinkedHashMap<>();
 
         for (int p = 0; p < pages.size(); p++) {
@@ -472,6 +482,23 @@ public class QuestionCropperService {
                         lastQuestion.crops.add(contBox);
                     }
                 }
+                // For EG groups spanning onto page p, also capture continuation up to the next MAIN_NUMBER into groupCrops
+                if (activeGroupCrops != null && (contentAnchors.isEmpty() || contentAnchors.get(0).type != AnchorType.MAIN_NUMBER)) {
+                    int nextMainY = footerY;
+                    for (Anchor ca : contentAnchors) {
+                        if (ca.type == AnchorType.MAIN_NUMBER || ca.type == AnchorType.PART_HEADING) {
+                            nextMainY = findGapAbove(rowInk, ca.topY, 0);
+                            break;
+                        }
+                    }
+                    int groupContStart = Math.max(0, findFirstInkRow(rowInk, 0, nextMainY));
+                    if (groupContStart < nextMainY && hasSubstantialInk(pageImg, 0, groupContStart, w, nextMainY - groupContStart, 120)) {
+                        CropBox groupContBox = buildTrimmedCropBox(pageImg, p + 1, groupContStart, nextMainY);
+                        if (groupContBox != null) {
+                            activeGroupCrops.add(groupContBox);
+                        }
+                    }
+                }
             }
 
             for (int i = 0; i < contentAnchors.size(); i++) {
@@ -479,6 +506,7 @@ public class QuestionCropperService {
 
                 if (a.type == AnchorType.PART_HEADING) {
                     currentSection = a.sectionName;
+                    activeGroupCrops = null;
                     continue;
                 }
                 if (a.type == AnchorType.OR_DIVIDER) {
@@ -503,6 +531,7 @@ public class QuestionCropperService {
 
                 // Resolve section-level marks precedence: HEADING -> TOTAL_LINE -> null (later INLINE/MISSING)
                 SectionSpec secSpec = structure.findSection(secName);
+                boolean isEgGroupSec = isEgGroupPaper || ("MAIN".equalsIgnoreCase(secName) && secSpec != null && secSpec.hasAlternatives);
                 if (secSpec != null && secSpec.marksEach != null) {
                     q.marks = secSpec.marksEach;
                     q.marksSource = secSpec.marksSource != null ? secSpec.marksSource : MarksSource.HEADING;
@@ -517,11 +546,34 @@ public class QuestionCropperService {
                 if (a.type == AnchorType.MAIN_NUMBER) {
                     lastMainNum = a.digit != null ? a.digit : (lastMainNum + 1);
                     q.ocrDigit = a.digit;
+                    q.groupNumber = lastMainNum;
                     int secIdx = sectionMainCounts.merge(secName, 1, Integer::sum);
+
+                    if (isEgGroupSec) {
+                        int groupEndY = footerY;
+                        for (int j = i + 1; j < contentAnchors.size(); j++) {
+                            Anchor nextA = contentAnchors.get(j);
+                            if (nextA.type == AnchorType.MAIN_NUMBER || nextA.type == AnchorType.PART_HEADING) {
+                                groupEndY = findGapAbove(rowInk, nextA.topY, a.bottomY);
+                                break;
+                            }
+                        }
+                        if (groupEndY <= startY) {
+                            groupEndY = Math.min(footerY, a.bottomY + 12);
+                        }
+                        CropBox groupBox = buildTrimmedCropBox(pageImg, p + 1, startY, groupEndY);
+                        activeGroupCrops = new ArrayList<>();
+                        if (groupBox != null) {
+                            activeGroupCrops.add(groupBox);
+                        }
+                        q.groupCrops = activeGroupCrops;
+                    } else {
+                        activeGroupCrops = null;
+                    }
 
                     if (a.matchesAlternativeB) {
                         q.subChoice = "a"; // Has paired (b) alternative after Or
-                        q.questionNumber = lastMainNum + "(a)";
+                        q.questionNumber = isEgGroupSec ? (lastMainNum + " (a)") : (lastMainNum + "(a)");
                     } else {
                         q.subChoice = null;
                         q.questionNumber = String.valueOf(lastMainNum);
@@ -545,7 +597,12 @@ public class QuestionCropperService {
                 } else if (a.type == AnchorType.SUB_B) {
                     q.subChoice = "b";
                     q.ocrDigit = null;
-                    q.questionNumber = (lastMainNum > 0 ? lastMainNum : 1) + "(b)";
+                    int grp = lastMainNum > 0 ? lastMainNum : 1;
+                    q.groupNumber = grp;
+                    q.questionNumber = isEgGroupSec ? (grp + " (b)") : (grp + "(b)");
+                    if (isEgGroupSec && activeGroupCrops != null) {
+                        q.groupCrops = activeGroupCrops;
+                    }
                 }
 
                 if (crop != null) {
@@ -856,7 +913,8 @@ public class QuestionCropperService {
             q.needsReview = true;
             q.reviewReasons.add("Crop height unusually small (" + crop.h + "px).");
         }
-        if (crop.h > pageHeight * MAX_CROP_HEIGHT_RATIO) {
+        double maxRatio = "MAIN".equalsIgnoreCase(q.part) ? MAX_CROP_HEIGHT_RATIO_EG : MAX_CROP_HEIGHT_RATIO;
+        if (crop.h > pageHeight * maxRatio) {
             q.needsReview = true;
             q.reviewReasons.add("Crop height unusually large (" + crop.h + "px).");
         }

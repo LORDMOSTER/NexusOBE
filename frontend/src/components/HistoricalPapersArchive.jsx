@@ -6,12 +6,17 @@ import {
   setUploadStoreUser,
   setUploadAreaCourseId,
   getUploadState,
+  getCourseQueueJobs,
   getDraftState,
   setDraftState,
   queueHistoricalUploads,
+  abortActiveUploadTransfer,
   openStructureCheckModal,
   skipJobConfirmation,
+  cancelArchiveJob,
+  cancelCourseJobs,
   retryArchiveJob,
+  dismissArchiveJob,
   notifyExamDeletedFromStore,
 } from '../utils/historicalUploadStore';
 
@@ -80,11 +85,32 @@ const REPLICA_PAPER_CSS = `
 }
 `;
 
-const HistoricalPapersArchive = ({ course, currentUser }) => {
+const formatAvailableAfter = (val) => {
+  if (!val) return 'after exam session';
+  const dt = new Date(val);
+  if (Number.isNaN(dt.getTime())) return String(val);
+  return dt.toLocaleString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+    timeZone: 'Asia/Kolkata',
+  }).replace(',', '');
+};
+
+const safeJsonParse = (raw) => {
+  if (!raw) return null;
+  try { return JSON.parse(raw); } catch { return null; }
+};
+
+const HistoricalPapersArchive = ({ course, currentUser, onReadinessChanged }) => {
   const toast = useToast();
   const confirm = useConfirm();
 
   const [papers, setPapers] = useState([]);
+  const [readiness, setReadiness] = useState(null);
   const [loading, setLoading] = useState(true);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -102,17 +128,16 @@ const HistoricalPapersArchive = ({ course, currentUser }) => {
     return () => setUploadAreaCourseId(null);
   }, [courseId]);
   const uploadState = getUploadState(courseId);
+  const courseQueueJobs = getCourseQueueJobs(courseId);
+  const liveQueueJobs = courseQueueJobs.filter(j => ['QUEUED', 'ANALYZING', 'AWAITING_CONFIRMATION', 'PROCESSING'].includes(j.status));
   const draftState = getDraftState(courseId);
   const selectedFiles = Array.isArray(draftState.selectedFiles) ? draftState.selectedFiles : [];
   const examYear = draftState.examYear;
   const examMonth = draftState.examMonth;
   const qpCode = draftState.qpCode;
   const isProcessing = uploadState.isProcessing;
-  const processStep = uploadState.processStep;
-  const uploadPercent = Math.max(0, Math.min(100, Number(uploadState.percent) || 0));
-  const uploadStage = uploadState.stage || 'Processing';
-  const completedQuestions = uploadState.completedQuestions || 0;
-  const totalQuestions = uploadState.totalQuestions || 0;
+  const activeJobCount = uploadState.activeJobs?.length || 0;
+  const awaitingJobCount = uploadState.awaitingJobs?.length || 0;
 
   const [fileValidationError, setFileValidationError] = useState('');
   const setSelectedFiles = (files) => setDraftState(courseId, { selectedFiles: files });
@@ -159,12 +184,12 @@ const HistoricalPapersArchive = ({ course, currentUser }) => {
   };
 
   const coursePendingSummary = summarizeQuestionsConfirmEligibility(
-    papers.flatMap((p) => p.questions || [])
+    papers.filter((p) => !p.locked).flatMap((p) => p.questions || [])
   );
 
   const handleConfirmAllCourse = async () => {
     const examsWithSuggested = papers.filter((p) =>
-      (p.questions || []).some((q) => (q.tagStatus || 'SUGGESTED').toUpperCase() !== 'CONFIRMED')
+      !p.locked && (p.questions || []).some((q) => (q.tagStatus || 'SUGGESTED').toUpperCase() !== 'CONFIRMED')
     );
     if (examsWithSuggested.length === 0) return;
 
@@ -222,23 +247,62 @@ const HistoricalPapersArchive = ({ course, currentUser }) => {
     }
   };
 
-  /* ─ Fetch papers for current course ─ */
+  const handlePromoteAllFromPaper = async (paper) => {
+    if (!paper?.id) return;
+    try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (currentUser?.id) headers['X-User-Id'] = String(currentUser.id);
+      if (currentUser?.facultyId) headers['X-Faculty-Id'] = currentUser.facultyId;
+      if (currentUser?.role) headers['X-User-Role'] = currentUser.role;
+      const res = await fetch('http://localhost:8080/api/question-bank/promote', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ historicalExamId: paper.id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not promote paper questions.');
+      toast(
+        `Added ${data.added || 0} question(s) to Question Bank${data.skippedDuplicates ? ` (${data.skippedDuplicates} duplicates skipped)` : ''}${data.skippedNotEligible ? ` (${data.skippedNotEligible} unconfirmed/hidden skipped)` : ''}.`,
+        (data.added || 0) > 0 ? 'success' : 'info'
+      );
+    } catch (err) {
+      toast(err.message || 'Could not promote archive questions.', 'error');
+    }
+  };
+
+  /* ─ Fetch papers & readiness for current course ─ */
   const fetchPapers = async () => {
     if (!course?.courseId) return;
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/course/${encodeURIComponent(course.courseId)}`);
+      const headers = {};
+      if (currentUser?.id) headers['X-User-Id'] = String(currentUser.id);
+      if (currentUser?.facultyId) headers['X-Faculty-Id'] = currentUser.facultyId;
+      if (currentUser?.role) headers['X-User-Role'] = currentUser.role;
+      if (currentUser?.department?.departmentCode) {
+        headers['X-Department-Code'] = currentUser.department.departmentCode;
+      }
+
+      const [res, rRes] = await Promise.all([
+        fetch(`${API_BASE}/course/${encodeURIComponent(course.courseId)}`, { headers }),
+        fetch(`http://localhost:8080/api/courses/${encodeURIComponent(course.courseId)}/archive/readiness`, { headers }).catch(() => null),
+      ]);
+      if (rRes && rRes.ok) {
+        const rd = await rRes.json();
+        setReadiness(rd);
+      }
       if (res.ok) {
         const data = await res.json();
         setPapers(data);
         setImgBust(Date.now());
+        onReadinessChanged?.();
         // Keep open modals synced with latest persisted state
         if (activeExam) {
-          const updated = data.find(p => p.id === activeExam.id);
+          const updated = data.find(p => p.id === activeExam.id && !p.locked);
           if (updated) setActiveExam(updated);
         }
         if (reviewExam) {
-          const updated = data.find(p => p.id === reviewExam.id);
+          const updated = data.find(p => p.id === reviewExam.id && !p.locked);
           if (updated) setReviewExam(updated);
         }
       }
@@ -495,24 +559,98 @@ const HistoricalPapersArchive = ({ course, currentUser }) => {
     <div style={{ marginTop: '24px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <style>{REPLICA_PAPER_CSS}</style>
 
-      {/* ── SECTION HEADER ── */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <div>
-          <h3 style={{ fontSize: '15px', fontWeight: '700', color: '#0B1324', margin: 0, fontFamily: "'Space Grotesk', sans-serif", display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1D4ED8" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1-2.5-2.5Z"/>
-              <path d="M6 6h10"/>
-              <path d="M6 10h10"/>
-            </svg>
-            Historical Papers Archive
-          </h3>
-          <p style={{ fontSize: '12px', color: '#526079', margin: '3px 0 0 0', fontFamily: "'Inter', sans-serif" }}>
-            Upload past exam papers (PDF/scanned). The AI pipeline eradicates watermarks, parses questions into OBE units, and indexes into ChromaDB.
-          </p>
+      {/* ── SECTION HEADER + ARCHIVE READINESS METER ── */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+          <div>
+            <h3 style={{ fontSize: '15px', fontWeight: '700', color: '#0B1324', margin: 0, fontFamily: "'Space Grotesk', sans-serif", display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1D4ED8" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1-2.5-2.5Z"/>
+                <path d="M6 6h10"/>
+                <path d="M6 10h10"/>
+              </svg>
+              Historical Papers Archive
+            </h3>
+            <p style={{ fontSize: '12px', color: '#526079', margin: '3px 0 0 0', fontFamily: "'Inter', sans-serif" }}>
+              Past university papers and Nexus-completed papers (auto-archived after their exam session).
+            </p>
+          </div>
+          <span style={{ fontSize: '12px', fontWeight: 600, color: '#1D4ED8', background: '#E3ECFD', border: '1px solid #C2D3FA', padding: '4px 12px', borderRadius: '999px', whiteSpace: 'nowrap', flexShrink: 0 }}>
+            {papers.length} {papers.length === 1 ? 'Paper' : 'Papers'} Archived
+          </span>
         </div>
-        <span style={{ fontSize: '12px', fontWeight: 600, color: '#1D4ED8', background: '#E3ECFD', border: '1px solid #C2D3FA', padding: '4px 12px', borderRadius: '999px', whiteSpace: 'nowrap', flexShrink: 0 }}>
-          {papers.length} {papers.length === 1 ? 'Paper' : 'Papers'} Archived
-        </span>
+
+        {readiness && (
+          <div style={{
+            ...neoCard,
+            padding: '12px 16px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '8px',
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <span style={{
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  padding: '2px 8px',
+                  borderRadius: '9999px',
+                  background: readiness.level === 'READY' ? '#EDF5EE'
+                    : readiness.level === 'GOOD' ? '#E3ECFD'
+                    : readiness.level === 'LOW' ? '#FFF0C2' : '#F4F6FA',
+                  color: readiness.level === 'READY' ? '#2F6B35'
+                    : readiness.level === 'GOOD' ? '#1D4ED8'
+                    : readiness.level === 'LOW' ? '#6A4600' : '#526079',
+                  border: `1px solid ${readiness.level === 'READY' ? '#B8D9BC'
+                    : readiness.level === 'GOOD' ? '#C2D3FA'
+                    : readiness.level === 'LOW' ? '#E5CE85' : '#DCE2EC'}`,
+                }}>
+                  Readiness: {readiness.level}
+                </span>
+                <span style={{ fontSize: '13px', fontWeight: 600, color: '#0B1324' }}>
+                  {readiness.papersVisible} {readiness.papersVisible === 1 ? 'paper' : 'papers'} - {readiness.confirmed} of {readiness.questionsTotal} confirmed ({Math.round(readiness.percentConfirmed || 0)}%)
+                </span>
+                {readiness.papersLocked > 0 && (
+                  <span style={{ fontSize: '12px', color: '#526079' }}>
+                    · {readiness.papersLocked} upcoming locked
+                  </span>
+                )}
+              </div>
+
+              {readiness.pending > 0 && (
+                <button
+                  type="button"
+                  disabled={batchConfirming}
+                  onClick={handleConfirmAllCourse}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: '#1D4ED8',
+                    fontSize: '12.5px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    textDecoration: 'underline',
+                    padding: 0,
+                  }}
+                >
+                  Confirm pending ({readiness.pending})
+                </button>
+              )}
+            </div>
+
+            <div style={{ width: '100%', height: '7px', borderRadius: '9999px', background: '#E8EDF7', overflow: 'hidden' }}>
+              <div style={{
+                width: `${Math.max(0, Math.min(100, readiness.percentConfirmed || 0))}%`,
+                height: '100%',
+                borderRadius: '9999px',
+                background: readiness.level === 'READY' ? '#2F6B35'
+                  : readiness.level === 'GOOD' ? '#1D4ED8'
+                  : readiness.level === 'LOW' ? '#92600A' : '#8B9BB5',
+                transition: 'width 240ms ease',
+              }} />
+            </div>
+          </div>
+        )}
       </div>
 
       {/* ── DRAG & DROP UPLOAD ZONE ── */}
@@ -702,130 +840,324 @@ const HistoricalPapersArchive = ({ course, currentUser }) => {
             </div>
           )}
 
-          {/* Real-Time Progress Bar & Completion Percentage */}
-          {isProcessing && (
+          {/* Sequential Processing Queue Panel (shows ALL queued/running/awaiting/stopped papers + Stop controls) */}
+          {(uploadState.transferring || courseQueueJobs.length > 0) && (
             <div style={{
               background: '#F4F6FA',
               border: '1px solid #C2D3FA',
-              borderRadius: '12px',
-              padding: '12px 16px',
+              borderRadius: '14px',
+              padding: '14px 16px',
               display: 'flex',
               flexDirection: 'column',
-              gap: '8px',
+              gap: '10px',
             }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
-                  <div
-                    className="nx-spin"
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '13px', fontWeight: 700, color: '#0B1324' }}>
+                    Upload &amp; Processing Queue
+                  </span>
+                  {uploadState.transferring ? (
+                    <span style={{
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      padding: '2px 9px',
+                      borderRadius: '9999px',
+                      background: '#E3ECFD',
+                      border: '1px solid #C2D3FA',
+                      color: '#1D4ED8',
+                    }}>
+                      Uploading {uploadState.transferring.fileCount} {uploadState.transferring.fileCount === 1 ? 'file' : 'files'} ({uploadState.transferring.percent}%)
+                    </span>
+                  ) : (
+                    <span style={{
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      padding: '2px 9px',
+                      borderRadius: '9999px',
+                      background: liveQueueJobs.length > 0 ? '#E3ECFD' : '#FFFFFF',
+                      border: '1px solid #C2D3FA',
+                      color: liveQueueJobs.length > 0 ? '#1D4ED8' : '#526079',
+                    }}>
+                      {liveQueueJobs.length > 0
+                        ? `${liveQueueJobs.length} ${liveQueueJobs.length === 1 ? 'paper' : 'papers'} in queue · 1-by-1`
+                        : `${courseQueueJobs.length} ${courseQueueJobs.length === 1 ? 'paper' : 'papers'}`}
+                    </span>
+                  )}
+                  {activeJobCount + awaitingJobCount > 1 && (
+                    <span style={{ fontSize: '11.5px', color: '#526079', fontWeight: 500 }}>
+                      ({activeJobCount} processing/queued{awaitingJobCount > 0 ? `, ${awaitingJobCount} awaiting confirmation` : ''})
+                    </span>
+                  )}
+                </div>
+
+                {(uploadState.transferring || liveQueueJobs.length > 1) && (
+                  <button
+                    type="button"
+                    onClick={() => (
+                      uploadState.transferring
+                        ? abortActiveUploadTransfer()
+                        : cancelCourseJobs(courseId, currentUser, toast)
+                    )}
                     style={{
-                      width: 16,
-                      height: 16,
-                      border: '2.5px solid #1D4ED8',
-                      borderTopColor: 'transparent',
-                      borderRadius: '50%',
-                      flexShrink: 0,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      padding: '5px 11px',
+                      borderRadius: '9999px',
+                      border: '1px solid #F5C2BE',
+                      background: '#FDECEB',
+                      color: '#B42318',
+                      fontSize: '11.5px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
                     }}
-                  />
-                  <div style={{ fontSize: '13px', color: '#0B1324', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {processStep || `${uploadStage}...`}
-                  </div>
-                </div>
-                <div style={{
-                  fontFamily: "'JetBrains Mono', monospace",
-                  fontSize: '13px',
-                  fontWeight: 700,
-                  color: '#1D4ED8',
-                  flexShrink: 0,
-                }}>
-                  {uploadPercent}%
-                </div>
-              </div>
-
-              <div style={{
-                width: '100%',
-                height: '8px',
-                borderRadius: '9999px',
-                background: '#DCE2EC',
-                overflow: 'hidden',
-              }}>
-                <div style={{
-                  width: `${uploadPercent}%`,
-                  height: '100%',
-                  borderRadius: '9999px',
-                  background: 'linear-gradient(90deg, #1D4ED8 0%, #2563EB 100%)',
-                  transition: 'width 320ms ease',
-                }} />
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: '#526079' }}>
-                <span>Stage: <strong>{uploadStage}</strong></span>
-                {totalQuestions > 0 && (
-                  <span>{completedQuestions} / {totalQuestions} pages processed</span>
+                  >
+                    <span style={{ width: 8, height: 8, borderRadius: 2, background: '#B42318', display: 'inline-block' }} />
+                    {uploadState.transferring ? 'Stop Upload' : 'Stop All'}
+                  </button>
                 )}
               </div>
-            </div>
-          )}
 
-          {/* Inline Awaiting Structure Confirmation Banner */}
-          {!isProcessing && uploadState.awaitingJob && (
-            <div style={{
-              background: '#FFF8E1',
-              border: '1px solid #F6D88C',
-              borderRadius: '12px',
-              padding: '12px 16px',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: '12px',
-              flexWrap: 'wrap',
-            }}>
-              <div style={{ fontSize: '12.5px', color: '#6A4600' }}>
-                <strong>Structure confirmation needed:</strong>{' '}
-                <span>{uploadState.awaitingJob.fileName} is waiting before high-DPI cropping starts.</span>
-              </div>
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <button
-                  type="button"
-                  onClick={() => skipJobConfirmation(uploadState.awaitingJob.id, currentUser, toast)}
-                  className="btn btn-secondary btn-sm"
-                >
-                  Use auto
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openStructureCheckModal(uploadState.awaitingJob.id)}
-                  className="btn btn-primary btn-sm"
-                >
-                  Check structure
-                </button>
-              </div>
-            </div>
-          )}
+              {uploadState.transferring && (
+                <div style={{
+                  background: '#FFFFFF',
+                  border: '1px solid #DCE2EC',
+                  borderRadius: '10px',
+                  padding: '10px 12px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '6px',
+                }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
+                    <span style={{ fontSize: '12.5px', fontWeight: 600, color: '#0B1324' }}>
+                      Uploading {uploadState.transferring.fileCount} file(s) to queue…
+                    </span>
+                    <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: '12px', fontWeight: 700, color: '#1D4ED8' }}>
+                      {uploadState.transferring.percent}%
+                    </span>
+                  </div>
+                  <div style={{ width: '100%', height: '6px', borderRadius: '9999px', background: '#E8EDF7', overflow: 'hidden' }}>
+                    <div style={{
+                      width: `${uploadState.transferring.percent}%`,
+                      height: '100%',
+                      borderRadius: '9999px',
+                      background: 'linear-gradient(90deg, #1D4ED8 0%, #2563EB 100%)',
+                      transition: 'width 240ms ease',
+                    }} />
+                  </div>
+                </div>
+              )}
 
-          {/* Inline Failed Job Retry Banner */}
-          {!isProcessing && !uploadState.awaitingJob && uploadState.failedJob && (
-            <div style={{
-              background: '#FDECEB',
-              border: '1px solid #F5C2BE',
-              borderRadius: '12px',
-              padding: '12px 16px',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: '12px',
-              flexWrap: 'wrap',
-            }}>
-              <div style={{ fontSize: '12.5px', color: '#B42318' }}>
-                <strong>{uploadState.failedJob.fileName} failed:</strong>{' '}
-                <span>{uploadState.failedJob.errorMessage || 'Processing failed.'}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => retryArchiveJob(uploadState.failedJob.id, currentUser, toast)}
-                className="btn btn-primary btn-sm"
-              >
-                Retry
-              </button>
+              {courseQueueJobs.map((job, idx) => {
+                const isRunning = job.status === 'PROCESSING' || job.status === 'ANALYZING';
+                const isQueued = job.status === 'QUEUED';
+                const isAwaiting = job.status === 'AWAITING_CONFIRMATION';
+                const isFailed = job.status === 'FAILED';
+                const isCancelled = job.status === 'CANCELLED';
+                const isReady = job.status === 'DONE' || job.status === 'NEEDS_REVIEW';
+                const pct = Math.max(0, Math.min(100, Number(job.progressPercent) || 0));
+
+                const statusMeta = isRunning
+                  ? { label: job.status === 'ANALYZING' ? 'Analyzing' : 'Processing', bg: '#E3ECFD', color: '#1D4ED8', border: '#C2D3FA' }
+                  : isQueued
+                    ? { label: 'Waiting in Queue', bg: '#EEF2F9', color: '#142766', border: '#C7D2E3' }
+                    : isAwaiting
+                      ? { label: 'Confirm Structure', bg: '#FFF0C2', color: '#6A4600', border: '#E5CE85' }
+                      : isFailed
+                        ? { label: 'Failed', bg: '#FDECEB', color: '#B42318', border: '#F5C2BE' }
+                        : isCancelled
+                          ? { label: 'Stopped', bg: '#F1F5F9', color: '#526079', border: '#CBD5E1' }
+                          : { label: 'Ready', bg: '#EDF5EE', color: '#2F6B35', border: '#B8D9BC' };
+
+                return (
+                  <div
+                    key={job.id}
+                    style={{
+                      background: '#FFFFFF',
+                      border: `1px solid ${isRunning ? '#94B0F3' : '#DCE2EC'}`,
+                      borderRadius: '11px',
+                      padding: '10px 13px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '7px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
+                        <span style={{
+                          fontFamily: "'JetBrains Mono', monospace",
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          padding: '2px 7px',
+                          borderRadius: '9999px',
+                          background: '#F4F6FA',
+                          border: '1px solid #DCE2EC',
+                          color: '#526079',
+                          flexShrink: 0,
+                        }}>
+                          #{idx + 1}
+                        </span>
+                        {isRunning && (
+                          <span
+                            className="nx-spin"
+                            style={{
+                              width: 14,
+                              height: 14,
+                              border: '2px solid #1D4ED8',
+                              borderTopColor: 'transparent',
+                              borderRadius: '50%',
+                              flexShrink: 0,
+                              display: 'inline-block',
+                            }}
+                          />
+                        )}
+                        <span
+                          title={job.fileName}
+                          style={{
+                            fontSize: '13px',
+                            fontWeight: 600,
+                            color: '#0B1324',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {job.fileName}
+                        </span>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                        <span style={{
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          padding: '2px 8px',
+                          borderRadius: '9999px',
+                          background: statusMeta.bg,
+                          color: statusMeta.color,
+                          border: `1px solid ${statusMeta.border}`,
+                        }}>
+                          {statusMeta.label}
+                        </span>
+                        <span style={{
+                          fontFamily: "'JetBrains Mono', monospace",
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          color: isFailed ? '#B42318' : isReady ? '#2F6B35' : '#1D4ED8',
+                          minWidth: '34px',
+                          textAlign: 'right',
+                        }}>
+                          {pct}%
+                        </span>
+                        {(isRunning || isQueued || isAwaiting) && (
+                          <button
+                            type="button"
+                            onClick={() => cancelArchiveJob(job.id, currentUser, toast)}
+                            title="Stop processing this paper"
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '5px',
+                              padding: '4px 10px',
+                              borderRadius: '9999px',
+                              border: '1px solid #F5C2BE',
+                              background: '#FDECEB',
+                              color: '#B42318',
+                              fontSize: '11.5px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <span style={{ width: 7, height: 7, borderRadius: 1.5, background: '#B42318', display: 'inline-block' }} />
+                            Stop
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div style={{ width: '100%', height: '6px', borderRadius: '9999px', background: '#E8EDF7', overflow: 'hidden' }}>
+                      <div style={{
+                        width: `${pct}%`,
+                        height: '100%',
+                        borderRadius: '9999px',
+                        background: isFailed
+                          ? '#B42318'
+                          : isCancelled
+                            ? '#94A3B8'
+                            : isReady
+                              ? '#2F6B35'
+                              : isAwaiting
+                                ? '#D97706'
+                                : 'linear-gradient(90deg, #1D4ED8 0%, #2563EB 100%)',
+                        transition: 'width 300ms ease',
+                      }} />
+                    </div>
+
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '11.5px', color: '#526079' }}>
+                      <span>
+                        {isFailed
+                          ? (job.errorMessage || 'Processing failed.')
+                          : (job.currentStep || statusMeta.label)}
+                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        {job.pagesTotal > 0 && (
+                          <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: '11px' }}>
+                            {job.pagesDone || 0}/{job.pagesTotal} pages
+                          </span>
+                        )}
+                        {isAwaiting && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => skipJobConfirmation(job.id, currentUser, toast)}
+                              className="btn btn-secondary btn-sm"
+                              style={{ fontSize: '11px', padding: '3px 9px' }}
+                            >
+                              Use auto
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openStructureCheckModal(job.id)}
+                              className="btn btn-primary btn-sm"
+                              style={{ fontSize: '11px', padding: '3px 10px' }}
+                            >
+                              Check structure
+                            </button>
+                          </>
+                        )}
+                        {(isFailed || isCancelled) && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => retryArchiveJob(job.id, currentUser, toast)}
+                              className="btn btn-primary btn-sm"
+                              style={{ fontSize: '11px', padding: '3px 10px' }}
+                            >
+                              Retry
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => dismissArchiveJob(job.id, currentUser)}
+                              className="btn btn-secondary btn-sm"
+                              style={{ fontSize: '11px', padding: '3px 9px' }}
+                            >
+                              Dismiss
+                            </button>
+                          </>
+                        )}
+                        {isReady && (
+                          <button
+                            type="button"
+                            onClick={() => dismissArchiveJob(job.id, currentUser)}
+                            style={{ background: 'none', border: 'none', color: '#526079', fontSize: '11px', fontWeight: 600, cursor: 'pointer', padding: '2px 4px' }}
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </form>
@@ -917,12 +1249,61 @@ const HistoricalPapersArchive = ({ course, currentUser }) => {
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '16px' }}>
           {group.map((p) => {
+            if (p.locked) {
+              return (
+                <div
+                  key={`locked_${p.id || p.paperCode}`}
+                  style={{
+                    ...neoCard,
+                    padding: '16px 18px',
+                    background: '#F8FAFC',
+                    border: '1px dashed #C7D2E3',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    gap: '10px',
+                  }}
+                >
+                  <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                      <span style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        color: '#526079',
+                      }}>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                          <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                        </svg>
+                        Locked Until Exam Ends
+                      </span>
+                      <span style={{ fontSize: '11px', fontFamily: "'JetBrains Mono', monospace", color: '#142766', background: '#E8EDF7', border: '1px solid #DCE2EC', padding: '2px 7px', borderRadius: '4px', fontWeight: 600 }}>
+                        {p.paperCode || 'UPCOMING'}
+                      </span>
+                    </div>
+
+                    <div style={{ fontSize: '14px', fontWeight: 700, color: '#0B1324', marginTop: '10px' }}>
+                      Available after {formatAvailableAfter(p.visibleFrom)}
+                    </div>
+                  </div>
+
+                  <div style={{ fontSize: '11.5px', color: '#526079', borderTop: '1px solid #E2E8F2', paddingTop: '8px' }}>
+                    Scheduled Nexus exam paper · questions stay hidden before release
+                  </div>
+                </div>
+              );
+            }
+
             const qCount = p.questions?.length || 0;
             const mainCount = p.questions?.filter(q => (q.part || '').toUpperCase() === 'MAIN').length || 0;
             const partACount = p.questions?.filter(q => (q.part || '').toUpperCase() === 'A').length || 0;
             const partBCount = p.questions?.filter(q => (q.part || '').toUpperCase() === 'B').length || 0;
             const partCCount = p.questions?.filter(q => (q.part || '').toUpperCase() === 'C').length || 0;
             const missingMarksCount = p.questions?.filter(q => q.marks == null).length || 0;
+            const isGenerated = (p.source || '').toUpperCase() === 'GENERATED';
 
             return (
               <div
@@ -938,16 +1319,31 @@ const HistoricalPapersArchive = ({ course, currentUser }) => {
                 }}
               >
                 <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                    <span style={{
-                      fontSize: '11px', fontWeight: 700, letterSpacing: '0.05em',
-                      background: 'linear-gradient(135deg, #1D4ED8, #142766)',
-                      WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent',
-                    }}>
-                      {p.examMonth} {p.examYear}
-                    </span>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                      <span style={{
+                        fontSize: '11px', fontWeight: 700, letterSpacing: '0.05em',
+                        background: 'linear-gradient(135deg, #1D4ED8, #142766)',
+                        WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent',
+                      }}>
+                        {p.examMonth} {p.examYear}
+                      </span>
+                      {isGenerated && (
+                        <span style={{
+                          fontSize: '10.5px',
+                          fontWeight: 700,
+                          background: '#E3ECFD',
+                          color: '#1D4ED8',
+                          border: '1px solid #C2D3FA',
+                          borderRadius: '9999px',
+                          padding: '1px 8px',
+                        }}>
+                          Generated by Nexus
+                        </span>
+                      )}
+                    </div>
                     <span style={{ fontSize: '11px', fontFamily: "'JetBrains Mono', monospace", color: '#526079', background: '#E8EDF7', border: '1px solid #DCE2EC', padding: '2px 6px', borderRadius: '4px' }}>
-                      {p.qpCode || 'NO-CODE'}
+                      {p.paperCode || p.qpCode || 'NO-CODE'}
                     </span>
                   </div>
 
@@ -1036,15 +1432,30 @@ const HistoricalPapersArchive = ({ course, currentUser }) => {
                       <span>View Replica</span>
                     </button>
 
+                    {!isGenerated && (
+                      <button
+                        onClick={() => setReviewExam(p)}
+                        className="btn btn-secondary btn-sm"
+                        style={{
+                          fontSize: '12px', fontWeight: 600, color: '#526079',
+                          padding: '6px 12px',
+                        }}
+                      >
+                        Review Crops
+                      </button>
+                    )}
+
                     <button
-                      onClick={() => setReviewExam(p)}
+                      type="button"
+                      onClick={() => handlePromoteAllFromPaper(p)}
                       className="btn btn-secondary btn-sm"
                       style={{
-                        fontSize: '12px', fontWeight: 600, color: '#526079',
+                        fontSize: '12px', fontWeight: 600, color: '#2F6B35',
                         padding: '6px 12px',
                       }}
+                      title="Promote all confirmed, visible questions from this paper to the Question Bank"
                     >
-                      Review Crops
+                      + Add all from this paper
                     </button>
                   </div>
 
@@ -1335,9 +1746,52 @@ const ReplicaModal = ({ exam, course, imgBust, onClose, onReview, onRefresh }) =
                   />
                 ))}
               </div>
-            ) : (
-              <span>{q.text || ''}</span>
-            )}
+            ) : (() => {
+              const subparts = safeJsonParse(q.subpartsJson);
+              const table = safeJsonParse(q.tableJson);
+              if (Array.isArray(subparts) && subparts.length > 0) {
+                const romans = ['i', 'ii', 'iii'];
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                    {subparts.map((sp, idx) => (
+                      <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                        <span><strong>({romans[idx] || idx + 1})</strong> {sp.text}</span>
+                        {sp.marks > 0 && <span style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>({sp.marks})</span>}
+                      </div>
+                    ))}
+                    {table && Array.isArray(table.rows) && table.rows.length > 0 && (
+                      <table border="1" cellPadding="3" cellSpacing="0" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '11.5px', marginTop: '4px' }}>
+                        <tbody>
+                          {Array.isArray(table.headers) && table.headers.length > 0 && (
+                            <tr>{table.headers.map((h, hi) => <th key={hi}>{h}</th>)}</tr>
+                          )}
+                          {table.rows.map((r, ri) => (
+                            <tr key={ri}>{r.map((c, ci) => <td key={ci}>{c}</td>)}</tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+                );
+              }
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                  <span>{q.text || ''}</span>
+                  {table && Array.isArray(table.rows) && table.rows.length > 0 && (
+                    <table border="1" cellPadding="3" cellSpacing="0" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '11.5px', marginTop: '4px' }}>
+                      <tbody>
+                        {Array.isArray(table.headers) && table.headers.length > 0 && (
+                          <tr>{table.headers.map((h, hi) => <th key={hi}>{h}</th>)}</tr>
+                        )}
+                        {table.rows.map((r, ri) => (
+                          <tr key={ri}>{r.map((c, ci) => <td key={ci}>{c}</td>)}</tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              );
+            })()}
           </td>
           <td style={{ width: '10%', textAlign: 'center', padding: '4px' }}>
             <span className="print-only-val" style={{ display: 'none' }}>{q.co || 'Unassigned'}</span>
@@ -1496,14 +1950,16 @@ const ReplicaModal = ({ exam, course, imgBust, onClose, onReview, onRefresh }) =
             >
               {confirming ? 'Confirming…' : `Confirm all suggested (${suggestedCount})`}
             </button>
-            <button
-              type="button"
-              onClick={onReview}
-              className="btn btn-secondary btn-sm"
-              style={{ fontSize: '12px', padding: '7px 12px', fontWeight: 600 }}
-            >
-              Review Crops
-            </button>
+            {(exam.source || '').toUpperCase() !== 'GENERATED' && (
+              <button
+                type="button"
+                onClick={onReview}
+                className="btn btn-secondary btn-sm"
+                style={{ fontSize: '12px', padding: '7px 12px', fontWeight: 600 }}
+              >
+                Review Crops
+              </button>
+            )}
             <button
               type="button"
               onClick={handlePrint}

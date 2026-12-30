@@ -18,6 +18,7 @@ let sessionTrackedJobIds = new Set();
 let autoOpenedConfirmIds = new Set();
 let activeConfirmJobId = null;
 let transferState = null; // { courseId, percent, fileCount } while XHR multipart bytes transfer
+let activeUploadXhr = null;
 let lastPaperRefreshAt = new Map(); // courseId -> timestamp when a job reached DONE/NEEDS_REVIEW
 let pollTimer = null;
 let cachedUser = null;
@@ -33,6 +34,10 @@ export const resetUploadStoreSession = () => {
   if (pollTimer) {
     clearTimeout(pollTimer);
     pollTimer = null;
+  }
+  if (activeUploadXhr) {
+    try { activeUploadXhr.abort(); } catch { /* ignore */ }
+    activeUploadXhr = null;
   }
   jobsList = [];
   dismissedJobIds = new Set();
@@ -126,6 +131,13 @@ export const getAllJobs = () => jobsList.filter(j => (
   && (LIVE_QUEUE_STATUSES.has(j.status) || sessionTrackedJobIds.has(j.id))
 ));
 
+export const getCourseQueueJobs = (courseId) => {
+  if (!courseId) return [];
+  const list = getAllJobs().filter(j => j.courseId === courseId);
+  // Show FIFO queue order (oldest id first) so #1, #2, #3 stay in upload order
+  return [...list].sort((a, b) => (a.id || 0) - (b.id || 0));
+};
+
 export const getActiveConfirmJob = () => {
   if (!activeConfirmJobId) return null;
   return jobsList.find(j => j.id === activeConfirmJobId && j.status === 'AWAITING_CONFIRMATION') || null;
@@ -203,33 +215,49 @@ export const getActiveUploadCourseIds = () => {
 
 export const getUploadState = (courseId) => {
   if (!courseId) {
-    return { isProcessing: false, percent: 0, stage: '', processStep: '', lastCompletedAt: 0 };
+    return {
+      isProcessing: false,
+      transferring: null,
+      percent: 0,
+      stage: '',
+      processStep: '',
+      activeJobs: [],
+      awaitingJobs: [],
+      lastCompletedAt: 0,
+    };
   }
+  const courseJobs = getCourseQueueJobs(courseId);
+  const activeJobs = courseJobs.filter(j => ACTIVE_STATUSES.has(j.status));
+  const awaitingJobs = courseJobs.filter(j => j.status === 'AWAITING_CONFIRMATION');
+  const primaryActive = activeJobs.find(j => j.status === 'PROCESSING' || j.status === 'ANALYZING') || activeJobs[0];
+  const awaitingJob = awaitingJobs[0] || null;
+  const failedJob = courseJobs.find(j => j.status === 'FAILED') || null;
+
   if (transferState && transferState.courseId === courseId) {
     return {
       isProcessing: true,
+      transferring: transferState,
       percent: transferState.percent,
       stage: 'Uploading',
       processStep: `Uploading ${transferState.fileCount} file(s) (${transferState.percent}%)...`,
+      activeJobs,
+      awaitingJobs,
+      awaitingJob,
+      failedJob,
       lastCompletedAt: lastPaperRefreshAt.get(courseId) || 0,
     };
   }
-  const activeJob = jobsList.find(j => j.courseId === courseId && ACTIVE_STATUSES.has(j.status));
-  const awaitingJob = jobsList.find(j => j.courseId === courseId && j.status === 'AWAITING_CONFIRMATION');
-  const failedJob = jobsList.find(j => (
-    j.courseId === courseId
-    && j.status === 'FAILED'
-    && !dismissedJobIds.has(j.id)
-    && sessionTrackedJobIds.has(j.id)
-  ));
-  if (activeJob) {
+  if (primaryActive) {
     return {
       isProcessing: true,
-      percent: activeJob.progressPercent ?? 0,
-      stage: activeJob.status,
-      processStep: `${activeJob.fileName}: ${activeJob.currentStep || activeJob.status}`,
-      completedQuestions: activeJob.pagesDone || 0,
-      totalQuestions: activeJob.pagesTotal || 0,
+      transferring: null,
+      percent: primaryActive.progressPercent ?? 0,
+      stage: primaryActive.status,
+      processStep: `${primaryActive.fileName}: ${primaryActive.currentStep || primaryActive.status}`,
+      completedQuestions: primaryActive.pagesDone || 0,
+      totalQuestions: primaryActive.pagesTotal || 0,
+      activeJobs,
+      awaitingJobs,
       awaitingJob,
       failedJob,
       lastCompletedAt: lastPaperRefreshAt.get(courseId) || 0,
@@ -237,11 +265,14 @@ export const getUploadState = (courseId) => {
   }
   return {
     isProcessing: false,
+    transferring: null,
     percent: 0,
     stage: '',
     processStep: '',
     completedQuestions: 0,
     totalQuestions: 0,
+    activeJobs,
+    awaitingJobs,
     awaitingJob,
     failedJob,
     lastCompletedAt: lastPaperRefreshAt.get(courseId) || 0,
@@ -335,6 +366,7 @@ export const queueHistoricalUploads = async ({
 
   return new Promise((resolve) => {
     const xhr = new XMLHttpRequest();
+    activeUploadXhr = xhr;
     xhr.open('POST', API_JOBS_BASE, true);
     const headers = getAuthHeaders(currentUser);
     Object.entries(headers).forEach(([k, v]) => xhr.setRequestHeader(k, v));
@@ -348,6 +380,7 @@ export const queueHistoricalUploads = async ({
     };
 
     xhr.onload = async () => {
+      activeUploadXhr = null;
       transferState = null;
       let payload = null;
       try {
@@ -362,7 +395,7 @@ export const queueHistoricalUploads = async ({
           sessionTrackedJobIds.add(id);
         });
         const count = ids.length || files.length;
-        toast?.(`Queued ${count} PDF${count > 1 ? 's' : ''} for background analysis.`, 'success');
+        toast?.(`Queued ${count} PDF${count > 1 ? 's' : ''} for sequential queue processing.`, 'success');
         drafts.delete(courseId);
         await refreshArchiveJobs(currentUser);
         resolve(payload);
@@ -375,8 +408,17 @@ export const queueHistoricalUploads = async ({
     };
 
     xhr.onerror = () => {
+      activeUploadXhr = null;
       transferState = null;
       toast?.('Network error connecting to backend archive queue.', 'error');
+      emit();
+      resolve(null);
+    };
+
+    xhr.onabort = () => {
+      activeUploadXhr = null;
+      transferState = null;
+      toast?.('Upload transfer stopped.', 'info');
       emit();
       resolve(null);
     };
@@ -435,6 +477,15 @@ export const skipJobConfirmation = async (jobId, currentUser = null, toast = nul
   }
 };
 
+export const abortActiveUploadTransfer = () => {
+  if (activeUploadXhr) {
+    try { activeUploadXhr.abort(); } catch { /* ignore */ }
+    activeUploadXhr = null;
+    transferState = null;
+    emit();
+  }
+};
+
 export const cancelArchiveJob = async (jobId, currentUser = null, toast = null) => {
   try {
     const res = await fetch(`${API_JOBS_BASE}/${jobId}/cancel`, {
@@ -442,14 +493,38 @@ export const cancelArchiveJob = async (jobId, currentUser = null, toast = null) 
       headers: getAuthHeaders(currentUser),
     });
     if (res.ok) {
-      toast?.(`Cancelled job #${jobId}.`, 'info');
+      if (activeConfirmJobId === jobId) {
+        activeConfirmJobId = null;
+      }
+      toast?.(`Stopped job #${jobId}.`, 'info');
       await refreshArchiveJobs(currentUser);
     } else {
       const d = await res.json().catch(() => ({}));
-      toast?.(d.error || 'Could not cancel job.', 'error');
+      toast?.(d.error || 'Could not stop job.', 'error');
     }
   } catch {
-    toast?.('Network error cancelling job.', 'error');
+    toast?.('Network error stopping job.', 'error');
+  }
+};
+
+export const cancelCourseJobs = async (courseId, currentUser = null, toast = null) => {
+  if (transferState && transferState.courseId === courseId) {
+    abortActiveUploadTransfer();
+  }
+  const live = getCourseQueueJobs(courseId).filter(j => LIVE_QUEUE_STATUSES.has(j.status));
+  if (live.length === 0) return;
+  try {
+    await Promise.all(live.map(j => fetch(`${API_JOBS_BASE}/${j.id}/cancel`, {
+      method: 'POST',
+      headers: getAuthHeaders(currentUser),
+    })));
+    if (live.some(j => j.id === activeConfirmJobId)) {
+      activeConfirmJobId = null;
+    }
+    toast?.(`Stopped ${live.length} queued paper${live.length > 1 ? 's' : ''}.`, 'info');
+    await refreshArchiveJobs(currentUser);
+  } catch {
+    toast?.('Network error stopping queue.', 'error');
   }
 };
 

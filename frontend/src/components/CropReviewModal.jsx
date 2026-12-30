@@ -5,6 +5,23 @@ const API_BASE = 'http://localhost:8080/api/historical-exams';
 
 const CO_OPTIONS = ['', 'CO1', 'CO2', 'CO3', 'CO4', 'CO5', 'CO6'];
 const BLOOM_OPTIONS = ['', 'K1', 'K2', 'K3', 'K4', 'K5', 'K6'];
+const EG_PROBLEM_TYPES = [
+  '',
+  'ellipse',
+  'parabola',
+  'hyperbola',
+  'cycloid',
+  'involute',
+  'point',
+  'line',
+  'plane',
+  'solid',
+  'section',
+  'development',
+  'isometric',
+  'perspective',
+  'orthographic',
+];
 
 const parseCrops = (cropsJson) => {
   if (!cropsJson) return [];
@@ -448,6 +465,8 @@ const CropReviewModal = ({ exam, course, onClose, onSaved }) => {
             marks: q.marks ? Number(q.marks) : 0,
             co: q.co ?? '',
             bloomLevel: q.bloomLevel ?? '',
+            unitNumber: q.unitNumber ? Number(q.unitNumber) : null,
+            problemType: q.problemType ?? '',
             tagStatus: isComplete ? 'CONFIRMED' : 'SUGGESTED',
             needsReview: !isComplete,
             reviewReason: isComplete ? '' : (q.reviewReason || ''),
@@ -1039,6 +1058,72 @@ const CropReviewModal = ({ exam, course, onClose, onSaved }) => {
                     </label>
                   </div>
 
+                  {/* Unit & EG Problem Type */}
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                    <label>
+                      <span style={{ fontWeight: 600, color: '#526079', display: 'block', marginBottom: 3 }}>Unit</span>
+                      <select
+                        className="form-input"
+                        style={{ padding: '6px 8px', fontSize: '12px' }}
+                        value={selectedQ.unitNumber || ''}
+                        onChange={e => updateSelectedField('unitNumber', e.target.value ? parseInt(e.target.value, 10) : null)}
+                      >
+                        <option value="">Unassigned</option>
+                        {(Array.isArray(course?.syllabusUnits) && course.syllabusUnits.length > 0
+                          ? [...course.syllabusUnits].sort((a, b) => (a.unitNumber || 0) - (b.unitNumber || 0))
+                          : [1, 2, 3, 4, 5].map(n => ({ unitNumber: n, unitTitle: `Unit ${n}` }))
+                        ).map(u => (
+                          <option key={u.unitNumber} value={u.unitNumber}>
+                            Unit {u.unitNumber}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      <span style={{ fontWeight: 600, color: '#526079', display: 'block', marginBottom: 3 }}>Problem Type</span>
+                      <select
+                        className="form-input"
+                        style={{ padding: '6px 8px', fontSize: '12px' }}
+                        value={selectedQ.problemType || ''}
+                        onChange={e => updateSelectedField('problemType', e.target.value)}
+                      >
+                        {EG_PROBLEM_TYPES.map(pt => (
+                          <option key={pt || 'none'} value={pt}>{pt ? pt : 'None / Auto'}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+
+                  {/* Original Crop Previews (choice + group if EG MAIN) */}
+                  {(selectedQ._crops.length > 0 || parseCrops(selectedQ.groupCropsJson).length > 0) && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      {selectedQ._crops.length > 0 && (
+                        <div>
+                          <span style={{ fontWeight: 600, color: '#526079', fontSize: '11px', display: 'block', marginBottom: 3 }}>
+                            Choice Crop Preview
+                          </span>
+                          <img
+                            src={`${API_BASE}/questions/${selectedQ.id}/images/0?t=${imgBust}`}
+                            alt={`Q${selectedQ.questionNumber}`}
+                            style={{ width: '100%', maxHeight: 110, objectFit: 'contain', borderRadius: '6px', border: '1px solid #DCE2EC', background: '#FFFFFF' }}
+                          />
+                        </div>
+                      )}
+                      {parseCrops(selectedQ.groupCropsJson).length > 0 && (
+                        <div>
+                          <span style={{ fontWeight: 600, color: '#526079', fontSize: '11px', display: 'block', marginBottom: 3 }}>
+                            Group Crop ((a) / Or / (b))
+                          </span>
+                          <img
+                            src={`${API_BASE}/questions/${selectedQ.id}/group-images/0?t=${imgBust}`}
+                            alt={`Q${selectedQ.questionNumber} group`}
+                            style={{ width: '100%', maxHeight: 130, objectFit: 'contain', borderRadius: '6px', border: '1px solid #DCE2EC', background: '#FFFFFF' }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {/* Crops list */}
                   <div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
@@ -1125,60 +1210,104 @@ const CropReviewModal = ({ exam, course, onClose, onSaved }) => {
                 {questions.map((q, qi) => {
                   const color = BOX_COLORS[qi % BOX_COLORS.length];
                   const active = q.id === selectedQId;
+                  const prevQ = qi > 0 ? questions[qi - 1] : null;
+                  const leadNum = parseInt(String(q.questionNumber || ''), 10);
+                  const prevLead = prevQ ? parseInt(String(prevQ.questionNumber || ''), 10) : NaN;
+                  const isEgPairFirst = q.part === 'MAIN' && (q.subChoice === 'a' || q.subChoice === 'b')
+                    && (!prevQ || prevQ.part !== 'MAIN' || leadNum !== prevLead);
+                  const showOrDivider = q.part === 'MAIN' && q.subChoice === 'b'
+                    && prevQ && prevQ.part === 'MAIN' && leadNum === prevLead;
                   return (
-                    <button
-                      key={q.id}
-                      type="button"
-                      onClick={() => {
-                        setSelectedQId(q.id);
-                        if (q._crops.length > 0) {
-                          setPageNum(q._crops[0].page || 1);
-                          setSelectedKey(`${q.id}:0`);
-                        } else {
-                          setSelectedKey(null);
-                        }
-                      }}
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        padding: '6px 10px',
-                        borderRadius: '8px',
-                        border: active ? `1.5px solid ${color}` : '1px solid #DCE2EC',
-                        background: active ? `${color}14` : '#FFFFFF',
-                        cursor: 'pointer',
-                        textAlign: 'left',
-                        fontSize: '12px',
-                      }}
-                    >
-                      <span style={{ fontWeight: 700, color: '#0B1324' }}>
-                        <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: color, marginRight: 6 }} />
-                        Q{q.questionNumber} <span style={{ fontWeight: 400, color: '#526079' }}>({q.part})</span>
-                        {dirtyQIds.has(q.id) && <span style={{ color: '#92600A', marginLeft: 4 }}>*</span>}
-                      </span>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                        {q.marks == null && (
-                          <span style={{ fontSize: '9.5px', fontWeight: 700, padding: '1px 5px', borderRadius: '4px', background: '#FFF0C2', color: '#6A4600' }}>
-                            Marks missing
+                    <React.Fragment key={q.id}>
+                      {isEgPairFirst && !Number.isNaN(leadNum) && (
+                        <div style={{
+                          fontSize: '10.5px',
+                          fontWeight: 700,
+                          color: '#526079',
+                          padding: '6px 4px 2px',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                        }}>
+                          <span>Group Q{leadNum} ((a) Or (b))</span>
+                          {q.unitNumber && <span>Unit {q.unitNumber}</span>}
+                        </div>
+                      )}
+                      {showOrDivider && (
+                        <div style={{
+                          textAlign: 'center',
+                          fontSize: '10px',
+                          fontWeight: 700,
+                          color: '#526079',
+                          letterSpacing: '0.08em',
+                          padding: '1px 0',
+                        }}>
+                          — OR —
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedQId(q.id);
+                          if (q._crops.length > 0) {
+                            setPageNum(q._crops[0].page || 1);
+                            setSelectedKey(`${q.id}:0`);
+                          } else {
+                            setSelectedKey(null);
+                          }
+                        }}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          padding: '6px 10px',
+                          borderRadius: '8px',
+                          border: active ? `1.5px solid ${color}` : '1px solid #DCE2EC',
+                          background: active ? `${color}14` : '#FFFFFF',
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                          fontSize: '12px',
+                        }}
+                      >
+                        <span style={{ fontWeight: 700, color: '#0B1324' }}>
+                          <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: color, marginRight: 6 }} />
+                          Q{q.questionNumber} <span style={{ fontWeight: 400, color: '#526079' }}>({q.part})</span>
+                          {dirtyQIds.has(q.id) && <span style={{ color: '#92600A', marginLeft: 4 }}>*</span>}
+                        </span>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                          {q.marks == null && (
+                            <span style={{ fontSize: '9.5px', fontWeight: 700, padding: '1px 5px', borderRadius: '4px', background: '#FFF0C2', color: '#6A4600' }}>
+                              Marks missing
+                            </span>
+                          )}
+                          {q.unitNumber && (
+                            <span style={{ fontSize: '9.5px', fontWeight: 600, padding: '1px 5px', borderRadius: '4px', background: '#E8EDF7', color: '#1D4ED8' }}>
+                              U{q.unitNumber}
+                            </span>
+                          )}
+                          {q.problemType && (
+                            <span style={{ fontSize: '9.5px', fontWeight: 600, padding: '1px 5px', borderRadius: '4px', background: '#F4F6FA', color: '#526079', border: '1px solid #DCE2EC' }}>
+                              {q.problemType}
+                            </span>
+                          )}
+                          <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
+                            {q._crops.length} img
                           </span>
-                        )}
-                        <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
-                          {q._crops.length} img
+                          <span
+                            className={q.co ? `co-chip co-chip-${q.co.replace(/\D/g, '') || '5'}` : 'chip chip-neutral'}
+                            style={{ fontSize: '10px', padding: '1px 6px' }}
+                          >
+                            {q.co || 'No CO'}
+                          </span>
+                          <span
+                            className={q.bloomLevel ? `bloom-chip bloom-${q.bloomLevel.toLowerCase()}` : 'chip chip-neutral'}
+                            style={{ fontSize: '10px', padding: '1px 6px' }}
+                          >
+                            {q.bloomLevel || 'No Bloom'}
+                          </span>
                         </span>
-                        <span
-                          className={q.co ? `co-chip co-chip-${q.co.replace(/\D/g, '') || '5'}` : 'chip chip-neutral'}
-                          style={{ fontSize: '10px', padding: '1px 6px' }}
-                        >
-                          {q.co || 'No CO'}
-                        </span>
-                        <span
-                          className={q.bloomLevel ? `bloom-chip bloom-${q.bloomLevel.toLowerCase()}` : 'chip chip-neutral'}
-                          style={{ fontSize: '10px', padding: '1px 6px' }}
-                        >
-                          {q.bloomLevel || 'No Bloom'}
-                        </span>
-                      </span>
-                    </button>
+                      </button>
+                    </React.Fragment>
                   );
                 })}
               </div>

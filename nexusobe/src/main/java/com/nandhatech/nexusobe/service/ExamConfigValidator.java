@@ -97,18 +97,22 @@ public class ExamConfigValidator {
             out.errors.add(new ConfigValidationError("subject", "COURSE_NAME_MISSING", "Course subject title cannot be blank."));
         }
 
-        // 2. Exam type strictly one of CAT1, CAT2, ESE
+        // 2. Exam type strictly one of CAT1, CAT2, ESE, QUIZ
         String normType = normalizeStrictExamType(examType);
         if (normType == null) {
-            out.errors.add(new ConfigValidationError("examType", "INVALID_EXAM_TYPE", "Exam type must be CAT1, CAT2, or ESE."));
+            out.errors.add(new ConfigValidationError("examType", "INVALID_EXAM_TYPE", "Exam type must be CAT1, CAT2, ESE, or QUIZ."));
         } else {
             out.normalizedExamType = normType;
-            out.blueprintExamType = "CAT1".equals(normType) ? "CAT-1" : ("CAT2".equals(normType) ? "CAT-2" : "END_SEM");
+            out.blueprintExamType = "CAT1".equals(normType) ? "CAT-1"
+                    : ("CAT2".equals(normType) ? "CAT-2"
+                    : ("QUIZ".equals(normType) ? "QUIZ" : "END_SEM"));
         }
 
-        // 3. Pattern/blueprint selected and total marks match
-        if (pattern == null || (pattern != 1 && pattern != 2)) {
-            out.errors.add(new ConfigValidationError("pattern", "PATTERN_REQUIRED", "Select Pattern 1 or Pattern 2."));
+        // 3. Pattern/blueprint selected and total marks match (1, 2, or 3 / EG_5x20_EITHER_OR on END_SEM)
+        if (pattern == null || (pattern != 1 && pattern != 2 && pattern != 3)) {
+            out.errors.add(new ConfigValidationError("pattern", "PATTERN_REQUIRED", "Select Pattern 1, Pattern 2, or Pattern 3 (EG 5x20 Either-Or)."));
+        } else if (pattern == 3 && !"ESE".equals(out.normalizedExamType)) {
+            out.errors.add(new ConfigValidationError("pattern", "EG_REQUIRES_END_SEM", "Engineering Graphics 5x20 Either-Or pattern is only supported for End Semester (ESE) exams."));
         } else {
             out.pattern = pattern;
             if (out.blueprintExamType != null) {
@@ -174,6 +178,7 @@ public class ExamConfigValidator {
         String compact = raw.trim().toUpperCase(Locale.ROOT).replaceAll("[\\s_\\-]+", "");
         if ("CAT1".equals(compact)) return "CAT1";
         if ("CAT2".equals(compact)) return "CAT2";
+        if ("QUIZ".equals(compact) || compact.contains("MCQQUIZ")) return "QUIZ";
         if ("ESE".equals(compact) || "ENDSEM".equals(compact) || "ENDSEMESTER".equals(compact)) return "ESE";
         return null;
     }

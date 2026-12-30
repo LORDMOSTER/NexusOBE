@@ -8,14 +8,16 @@ export function normalizeStrictExamType(raw) {
   if (compact === 'CAT1') return 'CAT1';
   if (compact === 'CAT2') return 'CAT2';
   if (compact === 'ESE' || compact === 'ENDSEM' || compact === 'ENDSEMESTER') return 'ESE';
+  if (compact === 'QUIZ' || compact === 'MCQQUIZ' || compact === 'CLASSTEST') return 'QUIZ';
   return null;
 }
 
 export function expectedTotalMarksFor(examType, pattern) {
   const norm = normalizeStrictExamType(examType);
   const pat = Number(pattern);
-  if (!norm || (pat !== 1 && pat !== 2)) return null;
-  // Both Pattern 1 (10x2 + 5x16) and Pattern 2 (10x2 + 5x13 + 1x15) equal 100 marks
+  if (!norm || (pat !== 1 && pat !== 2 && pat !== 3)) return null;
+  if (norm === 'QUIZ') return pat === 2 ? 20 : (pat === 1 ? 10 : null);
+  // Pattern 1 (10x2 + 5x16), Pattern 2 (10x2 + 5x13 + 1x15), Pattern 3 (EG 5x20) all equal 100 marks
   return 100;
 }
 
@@ -93,17 +95,19 @@ export function validateExamConfig(config, selectedCourse, { initialLoadedDate =
     }
   }
 
-  // 2. Exam type is one of CAT1, CAT2, ESE
+  // 2. Exam type is one of CAT1, CAT2, ESE, QUIZ
   const normType = normalizeStrictExamType(config?.examType);
   if (!normType) {
-    addErr('examType', 'INVALID_EXAM_TYPE', 'Exam type must be CAT-1, CAT-2, or End Semester (ESE).');
+    addErr('examType', 'INVALID_EXAM_TYPE', 'Exam type must be CAT-1, CAT-2, End Semester (ESE), or Quiz.');
   }
 
   // 3. Pattern selected & blueprint total marks match
   const pat = Number(config?.pattern);
   const expectedTotal = expectedTotalMarksFor(config?.examType, pat);
-  if (pat !== 1 && pat !== 2) {
-    addErr('pattern', 'PATTERN_REQUIRED', 'Select Blueprint Pattern 1 or Pattern 2.');
+  if (pat !== 1 && pat !== 2 && pat !== 3) {
+    addErr('pattern', 'PATTERN_REQUIRED', 'Select Blueprint Pattern 1, Pattern 2, or Pattern 3 (EG 5x20 Either-Or).');
+  } else if (pat === 3 && normType !== 'ESE') {
+    addErr('pattern', 'EG_REQUIRES_END_SEM', 'EG 5x20 Either-Or pattern is supported only for End Semester (ESE) exams.');
   } else if (expectedTotal != null) {
     const rawMax = String(config?.maxMarks ?? '').trim();
     const numMax = Number(rawMax);

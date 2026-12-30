@@ -57,7 +57,10 @@ public class ComplianceReportService {
             summary.topic = s.topic;
             summary.attempts = res.totalAttempts;
             summary.finalValid = res.finalValid;
-            summary.needsReview = res.needsReview;
+            summary.needsReview = res.needsReview || res.translationNeedsReview;
+            summary.translationNeedsReview = res.translationNeedsReview;
+            summary.translationVerified = res.content != null && res.content.translationVerified;
+            summary.translationReason = res.translationReason;
             summary.maxSimilarity = res.maxSimilarity;
             summary.matchedDuplicate = res.matchedDuplicate;
             summary.wordCount = wc;
@@ -65,9 +68,12 @@ public class ComplianceReportService {
                 SlotAttemptLog last = res.attemptLogs.get(res.attemptLogs.size() - 1);
                 summary.violations = new ArrayList<>(last.violations);
             }
+            if (res.translationNeedsReview && res.translationReason != null && !res.translationReason.isBlank()) {
+                summary.violations.add(res.translationReason);
+            }
             report.slotLogs.add(summary);
 
-            if (res.needsReview) {
+            if (res.needsReview || res.translationNeedsReview) {
                 report.needsReviewCount++;
             }
             if (res.maxSimilarity >= duplicateThreshold) {
@@ -111,8 +117,78 @@ public class ComplianceReportService {
 
         report.bloomRuleSatisfied = (report.actualK1K2Percent <= report.maxK1K2PercentRule + 1e-6)
                 && (report.actualK3PlusPercent >= report.minK3PlusPercentRule - 1e-6);
-        report.overallNeedsReview = report.needsReviewCount > 0;
+
+        // Engineering Graphics 5x20 compliance checks
+        boolean hasMain = results != null && results.stream()
+                .anyMatch(r -> r != null && r.slot != null && "MAIN".equalsIgnoreCase(r.slot.part));
+        report.isEgPattern = (plan != null && plan.pattern == 3) || hasMain;
+        if (report.isEgPattern) {
+            validateEgCompliance(report, results);
+        }
+
+        report.overallNeedsReview = report.needsReviewCount > 0 || !report.egWarnings.isEmpty();
         return report;
+    }
+
+    private void validateEgCompliance(ComplianceReport report, List<GeneratedSlotResult> results) {
+        Map<String, List<GeneratedSlotResult>> groups = new LinkedHashMap<>();
+        Set<Integer> distinctUnits = new TreeSet<>();
+        Set<String> seenTemplates = new HashSet<>();
+        boolean parityOk = true;
+
+        for (GeneratedSlotResult res : results) {
+            if (res == null || res.slot == null) continue;
+            PlannedSlot s = res.slot;
+            String pid = (s.pairId != null && !s.pairId.isBlank()) ? s.pairId : s.id;
+            groups.computeIfAbsent(pid, k -> new ArrayList<>()).add(res);
+            if (s.unit >= 1 && s.unit <= 5) distinctUnits.add(s.unit);
+
+            if (s.templateId != null && !s.templateId.isBlank() && !seenTemplates.add(s.templateId)) {
+                report.egWarnings.add("Duplicate template used inside paper: " + s.templateId);
+            }
+            if (s.templateCooldownWarning != null && !s.templateCooldownWarning.isBlank()
+                    && !report.egWarnings.contains(s.templateCooldownWarning)) {
+                report.egWarnings.add(s.templateCooldownWarning);
+            }
+            if (s.difficultyParityWarning != null && !s.difficultyParityWarning.isBlank()
+                    && !report.egWarnings.contains(s.difficultyParityWarning)) {
+                report.egWarnings.add(s.difficultyParityWarning);
+            }
+        }
+
+        if (groups.size() != 5) {
+            report.egWarnings.add("EG paper requires 5 either-or question groups (found " + groups.size() + ").");
+        }
+        if (report.totalMarks != 100) {
+            report.egWarnings.add("EG 5x20 total marks must equal 100 (found " + report.totalMarks + ").");
+        }
+        report.egUnitsComplete = (distinctUnits.size() == 5);
+        if (!report.egUnitsComplete) {
+            report.egWarnings.add("EG paper must cover all 5 distinct units 1..5 (covered: " + distinctUnits + ").");
+        }
+
+        for (Map.Entry<String, List<GeneratedSlotResult>> entry : groups.entrySet()) {
+            List<GeneratedSlotResult> pair = entry.getValue();
+            if (pair.size() != 2) {
+                parityOk = false;
+                report.egWarnings.add("Group " + entry.getKey() + " must have both (a) and (b) alternatives.");
+                continue;
+            }
+            PlannedSlot a = pair.get(0).slot;
+            PlannedSlot b = pair.get(1).slot;
+            if (a.marks != 20 || b.marks != 20) {
+                parityOk = false;
+                report.egWarnings.add("Group " + entry.getKey() + " marks must be 20 for both (a) and (b).");
+            }
+            if (a.unit != b.unit || !Objects.equals(a.co, b.co) || !Objects.equals(a.bloomLevel, b.bloomLevel)) {
+                parityOk = false;
+                report.egWarnings.add("Group " + entry.getKey() + " (a)/(b) mismatch on unit/CO/K level.");
+            }
+        }
+        report.egParityValid = parityOk;
+        for (String w : report.egWarnings) {
+            if (!report.relaxations.contains(w)) report.relaxations.add(w);
+        }
     }
 
     private int countWords(SlotContent c) {

@@ -390,3 +390,175 @@ export const SlotDataTableNodeView = ({ node, updateAttributes, selected }) => {
     </NodeViewWrapper>
   );
 };
+
+const DEFAULT_MCQ_LABELS = ['A', 'B', 'C', 'D'];
+
+/**
+ * Atomic TipTap NodeView for 1-mark MCQ blocks (stem + 4 options A-D).
+ * Keeps rendered paper view strictly black-on-white Times New Roman and provides an editor-only edit popup.
+ */
+export const McqBlockNodeView = ({ node, updateAttributes, selected }) => {
+  const stem = node.attrs.stem || '';
+  const options = Array.isArray(node.attrs.options) ? node.attrs.options : [];
+  const correctLabel = node.attrs.correctLabel || 'A';
+  const explanation = node.attrs.explanation || '';
+
+  const [editing, setEditing] = useState(false);
+  const [draftStem, setDraftStem] = useState(stem);
+  const [draftOptions, setDraftOptions] = useState(options);
+  const [draftCorrect, setDraftCorrect] = useState(correctLabel);
+  const [draftExplanation, setDraftExplanation] = useState(explanation);
+
+  const openEditor = (e) => {
+    e.stopPropagation();
+    setDraftStem(stem);
+    const padded = DEFAULT_MCQ_LABELS.map((lbl, idx) => ({
+      label: lbl,
+      text: options[idx]?.text || '',
+    }));
+    setDraftOptions(padded);
+    setDraftCorrect(correctLabel || 'A');
+    setDraftExplanation(explanation || '');
+    setEditing(true);
+  };
+
+  const saveMcq = () => {
+    updateAttributes({
+      stem: draftStem.trim(),
+      options: draftOptions.map((o, idx) => ({
+        label: DEFAULT_MCQ_LABELS[idx],
+        text: (o.text || '').trim(),
+      })),
+      correctLabel: draftCorrect,
+      explanation: draftExplanation.trim(),
+    });
+    setEditing(false);
+  };
+
+  return (
+    <NodeViewWrapper
+      as="div"
+      className="nx-mcq-block"
+      data-type="mcq-block"
+      data-slot={node.attrs.slot || ''}
+      data-correct-label={correctLabel}
+      contentEditable={false}
+      style={{
+        outline: selected ? '1.5px solid #1D4ED8' : 'none',
+        borderRadius: '2px',
+        position: 'relative',
+      }}
+    >
+      <div className="nx-mcq-stem-row">
+        <div className="nx-mcq-stem">{stem}</div>
+        <button
+          type="button"
+          data-editor-only="true"
+          className="nx-editor-only btn btn-secondary btn-sm"
+          onClick={openEditor}
+          style={{ padding: '1px 6px', fontSize: '10px', lineHeight: 1.25, flexShrink: 0 }}
+          title="Edit MCQ stem, options, and correct answer"
+        >
+          Edit MCQ
+        </button>
+      </div>
+      <div className="nx-mcq-options">
+        {options.map((opt, idx) => {
+          const lbl = opt?.label || DEFAULT_MCQ_LABELS[idx] || String(idx + 1);
+          return (
+            <div key={lbl} className="nx-mcq-option" data-label={lbl}>
+              <span className="nx-mcq-opt-label">({lbl})</span>{' '}
+              <span className="nx-mcq-opt-text">{opt?.text || ''}</span>
+            </div>
+          );
+        })}
+      </div>
+
+      {editing && (
+        <div
+          contentEditable={false}
+          onClick={(e) => { e.stopPropagation(); setEditing(false); }}
+          style={{
+            position: 'fixed', inset: 0, zIndex: 120,
+            background: 'rgba(11, 19, 36, 0.45)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            padding: '20px',
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%', maxWidth: '560px', background: '#FFFFFF',
+              borderRadius: '14px', border: '1px solid #DCE2EC',
+              boxShadow: '0 20px 50px rgba(11, 19, 36, 0.25)',
+              padding: '18px 20px', fontFamily: 'system-ui, -apple-system, sans-serif',
+              display: 'flex', flexDirection: 'column', gap: '12px', color: '#0B1324',
+            }}
+          >
+            <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700 }}>
+              Edit MCQ Question {node.attrs.slot || ''}
+            </h3>
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
+                Question Stem
+              </label>
+              <textarea
+                rows={2}
+                value={draftStem}
+                onChange={(e) => setDraftStem(e.target.value)}
+                style={{ width: '100%', padding: '8px 10px', border: '1px solid #C9D2E4', borderRadius: '8px', fontSize: '13px', boxSizing: 'border-box' }}
+              />
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <label style={{ fontSize: '12px', fontWeight: 600 }}>Options &amp; Correct Answer</label>
+              {draftOptions.map((o, idx) => {
+                const lbl = DEFAULT_MCQ_LABELS[idx];
+                return (
+                  <div key={lbl} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <input
+                      type="radio"
+                      name={`mcq-correct-${node.attrs.slot || 'item'}`}
+                      checked={draftCorrect === lbl}
+                      onChange={() => setDraftCorrect(lbl)}
+                      title={`Mark Option ${lbl} correct`}
+                    />
+                    <span style={{ fontWeight: 700, width: '24px', fontSize: '13px' }}>({lbl})</span>
+                    <input
+                      type="text"
+                      value={o.text}
+                      onChange={(e) => {
+                        const next = [...draftOptions];
+                        next[idx] = { label: lbl, text: e.target.value };
+                        setDraftOptions(next);
+                      }}
+                      style={{ flex: 1, padding: '6px 10px', border: '1px solid #C9D2E4', borderRadius: '8px', fontSize: '13px' }}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
+                Answer Key Explanation (optional)
+              </label>
+              <textarea
+                rows={2}
+                value={draftExplanation}
+                onChange={(e) => setDraftExplanation(e.target.value)}
+                style={{ width: '100%', padding: '8px 10px', border: '1px solid #C9D2E4', borderRadius: '8px', fontSize: '13px', boxSizing: 'border-box' }}
+              />
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditing(false)}>
+                Cancel
+              </button>
+              <button type="button" className="btn btn-primary btn-sm" onClick={saveMcq}>
+                Save MCQ
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </NodeViewWrapper>
+  );
+};

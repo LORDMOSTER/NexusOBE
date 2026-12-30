@@ -4,6 +4,7 @@ import com.nandhatech.nexusobe.dto.StructureProposal;
 import com.nandhatech.nexusobe.model.ArchiveJob;
 import com.nandhatech.nexusobe.model.HistoricalExam;
 import com.nandhatech.nexusobe.model.HistoricalQuestion;
+import com.nandhatech.nexusobe.repository.HistoricalQuestionRepository;
 import com.nandhatech.nexusobe.service.ArchiveJobService;
 import com.nandhatech.nexusobe.service.ChromaService;
 import com.nandhatech.nexusobe.service.HistoricalExamService;
@@ -30,13 +31,29 @@ public class HistoricalExamController {
     private final HistoricalExamService historicalExamService;
     private final ArchiveJobService archiveJobService;
     private final ChromaService chromaService;
+    private final HistoricalQuestionRepository historicalQuestionRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.nandhatech.nexusobe.service.ActivityLogger activityLogger;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.nandhatech.nexusobe.service.CallerIdentityService callerIdentityService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public HistoricalExamController(HistoricalExamService historicalExamService,
+                                    ArchiveJobService archiveJobService,
+                                    ChromaService chromaService,
+                                    HistoricalQuestionRepository historicalQuestionRepository) {
+        this.historicalExamService = historicalExamService;
+        this.archiveJobService = archiveJobService;
+        this.chromaService = chromaService;
+        this.historicalQuestionRepository = historicalQuestionRepository;
+    }
 
     public HistoricalExamController(HistoricalExamService historicalExamService,
                                     ArchiveJobService archiveJobService,
                                     ChromaService chromaService) {
-        this.historicalExamService = historicalExamService;
-        this.archiveJobService = archiveJobService;
-        this.chromaService = chromaService;
+        this(historicalExamService, archiveJobService, chromaService, null);
     }
 
     /**
@@ -62,6 +79,9 @@ public class HistoricalExamController {
             List<ArchiveJob> jobs = archiveJobService.enqueueUploads(
                     List.of(file), courseId, examYear, examMonth, effectiveCode, owner);
             ArchiveJob job = jobs.get(0);
+            logArchiveActivity(owner, com.nandhatech.nexusobe.model.ActivityAction.ARCHIVE_UPLOADED,
+                    String.valueOf(job.getId()), courseId,
+                    "Uploaded historical paper " + job.getFileName() + " for " + courseId);
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("jobId", job.getId());
             out.put("id", job.getId());
@@ -107,6 +127,11 @@ public class HistoricalExamController {
         String owner = resolveOwner(createdBy, headerUser);
         List<ArchiveJob> jobs = archiveJobService.enqueueUploads(
                 batch, courseId, examYear, examMonth, effectiveCode, owner);
+        for (ArchiveJob j : jobs) {
+            logArchiveActivity(owner, com.nandhatech.nexusobe.model.ActivityAction.ARCHIVE_UPLOADED,
+                    String.valueOf(j.getId()), courseId,
+                    "Queued historical paper " + j.getFileName() + " for " + courseId);
+        }
         List<Long> ids = jobs.stream().map(ArchiveJob::getId).toList();
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(Map.of(
                 "jobIds", ids,
@@ -181,6 +206,26 @@ public class HistoricalExamController {
         return ResponseEntity.ok(Map.of("cleared", cleared));
     }
 
+    private void logArchiveActivity(String facultyId,
+                                    com.nandhatech.nexusobe.model.ActivityAction action,
+                                    String entityId,
+                                    String courseId,
+                                    String summary) {
+        if (activityLogger == null) return;
+        com.nandhatech.nexusobe.model.Faculty actor = callerIdentityService != null
+                ? callerIdentityService.resolveOptionalCaller(null, facultyId)
+                : null;
+        if (actor != null) {
+            activityLogger.log(actor, action, "HISTORICAL_EXAM", entityId, courseId, summary,
+                    Map.of("entityId", entityId));
+        } else {
+            activityLogger.log(facultyId != null ? facultyId : "ADMIN",
+                    facultyId != null ? facultyId : "Admin",
+                    "ROLE_ADMIN", null, action, "HISTORICAL_EXAM", entityId, courseId, summary,
+                    Map.of("entityId", entityId));
+        }
+    }
+
     private void requireAdminOrHod(String userRole) {
         if (userRole != null && !userRole.isBlank()) {
             String upper = userRole.trim().toUpperCase(Locale.ROOT);
@@ -230,16 +275,33 @@ public class HistoricalExamController {
     }
 
     @GetMapping("/course/{courseId}")
-    public ResponseEntity<List<HistoricalExam>> getExamsByCourse(@PathVariable String courseId) {
-        List<HistoricalExam> exams = historicalExamService.getHistoricalExamsByCourse(courseId);
+    public ResponseEntity<List<Map<String, Object>>> getExamsByCourse(
+            @PathVariable String courseId,
+            @RequestHeader(value = "X-User-Id", required = false) Long viewerUserId,
+            @RequestHeader(value = "X-Faculty-Id", required = false) String viewerFacultyId,
+            @RequestHeader(value = "X-Department-Code", required = false) String viewerDeptCode,
+            @RequestHeader(value = "X-User-Role", required = false) String viewerRole) {
+        List<Map<String, Object>> exams = historicalExamService.getCourseArchiveListing(
+                courseId, viewerUserId, viewerFacultyId, viewerDeptCode, viewerRole);
         return ResponseEntity.ok(exams);
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<?> getExamById(@PathVariable Long id) {
+    public ResponseEntity<?> getExamById(
+            @PathVariable Long id,
+            @RequestHeader(value = "X-User-Id", required = false) Long viewerUserId,
+            @RequestHeader(value = "X-Faculty-Id", required = false) String viewerFacultyId) {
         HistoricalExam exam = historicalExamService.getHistoricalExamById(id);
         if (exam == null) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "Historical exam not found"));
+        }
+        if (!historicalExamService.isVisibleOrAuthor(exam, viewerUserId, viewerFacultyId)) {
+            Map<String, Object> locked = new LinkedHashMap<>();
+            locked.put("id", exam.getId());
+            locked.put("locked", true);
+            locked.put("paperCode", exam.getPaperCode());
+            locked.put("visibleFrom", exam.getVisibleFrom());
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(locked);
         }
         return ResponseEntity.ok(exam);
     }
@@ -272,6 +334,22 @@ public class HistoricalExamController {
         } catch (DataIntegrityViolationException e) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                     .body(Map.of("error", "Could not save question metadata due to invalid values."));
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of("error", sanitizeErrorMessage(e)));
+        }
+    }
+
+    @GetMapping(value = "/questions/{id}/group-images/{index}", produces = MediaType.IMAGE_PNG_VALUE)
+    public ResponseEntity<?> getQuestionGroupImage(@PathVariable Long id, @PathVariable int index) {
+        try {
+            byte[] png = historicalExamService.loadQuestionGroupImage(id, index);
+            return ResponseEntity.ok().contentType(MediaType.IMAGE_PNG).body(png);
+        } catch (SecurityException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", e.getMessage()));
+        } catch (NoSuchElementException e) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", e.getMessage()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of("error", sanitizeErrorMessage(e)));
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of("error", sanitizeErrorMessage(e)));
         }
@@ -328,15 +406,27 @@ public class HistoricalExamController {
         public Boolean needsReview;
         public String reviewReason;
         public String tagStatus;
+        public Integer unitNumber;
+        public String problemType;
     }
 
     @PutMapping("/questions/{id}")
-    public ResponseEntity<?> updateQuestionMeta(@PathVariable Long id, @RequestBody QuestionMetaRequest req) {
+    public ResponseEntity<?> updateQuestionMeta(@PathVariable Long id,
+                                                @RequestBody QuestionMetaRequest req,
+                                                @RequestHeader(value = "X-Faculty-Id", required = false) String headerUser) {
         try {
             HistoricalQuestion updated = historicalExamService.updateQuestionMeta(
                     id, req.questionNumber, req.part, req.subChoice, req.marks,
-                    req.co, req.bloomLevel, req.needsReview, req.reviewReason, req.tagStatus
+                    req.co, req.bloomLevel, req.needsReview, req.reviewReason, req.tagStatus,
+                    req.unitNumber, req.problemType
             );
+            if ("CONFIRMED".equalsIgnoreCase(updated.getTagStatus())) {
+                String cId = (updated.getHistoricalExam() != null && updated.getHistoricalExam().getCourse() != null)
+                        ? updated.getHistoricalExam().getCourse().getCourseId() : null;
+                logArchiveActivity(headerUser, com.nandhatech.nexusobe.model.ActivityAction.ARCHIVE_TAGS_CONFIRMED,
+                        String.valueOf(updated.getId()), cId,
+                        "Confirmed tag for archive question " + updated.getQuestionNumber());
+            }
             return ResponseEntity.ok(updated);
         } catch (NoSuchElementException e) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", e.getMessage()));
@@ -370,11 +460,16 @@ public class HistoricalExamController {
     @PostMapping("/{examId}/confirm-all")
     public ResponseEntity<?> confirmAllTags(@PathVariable Long examId,
                                             @RequestBody(required = false) ConfirmAllRequest req,
+                                            @RequestHeader(value = "X-Faculty-Id", required = false) String headerUser,
                                             @RequestHeader(value = "X-User-Role", required = false) String userRole) {
         requireAdminOrHod(userRole);
         boolean onlyHigh = req == null || req.onlyHighConfidence == null || req.onlyHighConfidence;
         try {
             HistoricalExamService.ConfirmAllResult res = historicalExamService.confirmAllSuggested(examId, onlyHigh);
+            String cId = (res.exam != null && res.exam.getCourse() != null) ? res.exam.getCourse().getCourseId() : null;
+            logArchiveActivity(headerUser, com.nandhatech.nexusobe.model.ActivityAction.ARCHIVE_TAGS_CONFIRMED,
+                    String.valueOf(examId), cId,
+                    "Confirmed " + res.confirmed + " historical question tags for exam #" + examId);
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("confirmed", res.confirmed);
             out.put("skipped", res.skipped);
@@ -499,7 +594,10 @@ public class HistoricalExamController {
             @RequestParam("topic") String topic,
             @RequestParam(value = "topK", defaultValue = "3") int topK) {
 
-        List<String> similar = chromaService.querySimilarHistoricalQuestions(courseId, topic, topK);
+        List<HistoricalQuestion> humanArchive = historicalQuestionRepository != null
+                ? historicalQuestionRepository.findForHuman(courseId)
+                : Collections.emptyList();
+        List<String> similar = chromaService.querySimilarHistoricalQuestions(courseId, topic, topK, humanArchive);
         return ResponseEntity.ok(similar);
     }
 }

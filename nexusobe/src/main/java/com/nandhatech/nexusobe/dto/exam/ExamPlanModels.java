@@ -68,11 +68,23 @@ public class ExamPlanModels {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
+    public static class BlueprintGroup {
+        public int number;
+        public int unit;
+        public int marks = 20;
+        public int alternatives = 2;
+        public String co;
+        public List<String> allowedKLevels = List.of("K1", "K3");
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public static class BlueprintDef {
         public String examType;
         public int pattern;
+        public String patternCode;
         public int totalMarks;
         public String unitScope;
+        public List<BlueprintGroup> groups = new ArrayList<>();
         public List<BlueprintSlot> slots = new ArrayList<>();
     }
 
@@ -104,6 +116,17 @@ public class ExamPlanModels {
         public List<String> allowedKLevels = new ArrayList<>();
         public List<String> styleExamples = new ArrayList<>();
         public List<String> avoidQuestions = new ArrayList<>();
+        public String problemType;
+        public String templateId;
+        public Integer difficulty;
+        public Long seed;
+        public Map<String, String> templateParams;
+        public String templateSignature;
+        public String plainTemplateStatement;
+        public boolean aiWordingUsed;
+        public String templateCooldownWarning;
+        public String difficultyParityWarning;
+        public String subTopic;
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -112,6 +135,7 @@ public class ExamPlanModels {
         public int pattern;
         public String courseId;
         public String courseName;
+        public String paperLanguage = "EN"; // EN | TA | BILINGUAL
         public int totalMarks;
         public double maxK1K2PercentRule;
         public double minK3PlusPercentRule;
@@ -128,20 +152,50 @@ public class ExamPlanModels {
     @JsonIgnoreProperties(ignoreUnknown = true)
     public static class SubpartItem {
         public String text;
+        public String textTa;
         public int marks;
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     public static class SlotTable {
         public List<String> headers = new ArrayList<>();
+        public List<String> headersTa = new ArrayList<>();
         public List<List<String>> rows = new ArrayList<>();
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public static class McqOption {
+        public String label;
+        public String text;
+        public String textTa;
+
+        public McqOption() {}
+
+        public McqOption(String label, String text) {
+            this.label = label;
+            this.text = text;
+        }
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     public static class SlotContent {
         public String stem;
+        public String stemTa;
         public List<SubpartItem> subparts = new ArrayList<>();
         public SlotTable table;
+        public List<McqOption> options = new ArrayList<>();
+        public String correctLabel;
+        public String explanation;
+        public boolean translationNeedsReview;
+        public boolean translationVerified;
+        public String translationReason;
+        public int translationAttempts;
+        public String templateId;
+        public String problemType;
+        public Long seed;
+        public String templateSignature;
+        public Map<String, String> templateParams;
+        public boolean aiWordingUsed;
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -161,10 +215,21 @@ public class ExamPlanModels {
         public boolean finalValid;
         public boolean needsReview;
         public String reviewReason;
+        public boolean translationNeedsReview;
+        public String translationReason;
+        public int translationAttempts;
         public int totalAttempts;
         public double maxSimilarity;
         public String matchedDuplicate;
         public String modelUsed;
+        public boolean templateCooldownRelaxed;
+        public String templateCooldownWarning;
+        public String difficultyParityWarning;
+        public long seed;
+        public String status; // VALID | RULE_WARNING | FAILED | CLARIFY
+        public String honestMessage;
+        public List<CheckResult> checks = new ArrayList<>();
+        public List<String> failedCheckCodes = new ArrayList<>();
         public List<SlotAttemptLog> attemptLogs = new ArrayList<>();
     }
 
@@ -182,10 +247,96 @@ public class ExamPlanModels {
         public int attempts;
         public boolean finalValid;
         public boolean needsReview;
+        public boolean translationNeedsReview;
+        public boolean translationVerified;
+        public String translationReason;
         public List<String> violations = new ArrayList<>();
         public double maxSimilarity;
         public String matchedDuplicate;
         public int wordCount;
+    }
+
+    public enum EditAction {
+        REWRITE,
+        REPLACE_TOPIC,
+        NEW_QUESTION,
+        EASIER,
+        HARDER,
+        SHORTEN,
+        CHANGE_VERB,
+        ADD_TABLE,
+        REMOVE_TABLE,
+        ADD_FIGURE,
+        SPLIT,
+        MERGE,
+        KEEP,
+        UNKNOWN
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public static class EditConstraints {
+        public List<String> topicKeywords = new ArrayList<>();
+        public List<String> mustInclude = new ArrayList<>();
+        public List<String> mustExclude = new ArrayList<>();
+        public String verb;
+        public Integer kLevelDelta;
+        public boolean numerical;
+        public Boolean tableRequired;
+        public Boolean figureRequired;
+        public Integer maxWords;
+        public Integer unitOverride;
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public static class EditIntent {
+        public List<String> targetSlots = new ArrayList<>();
+        public EditAction action = EditAction.UNKNOWN;
+        public EditConstraints constraints = new EditConstraints();
+        public String clarifyingQuestion;
+        public boolean requestedMoreThanCap;
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public static class CheckResult {
+        public String code;
+        public String label;
+        public boolean passed;
+        public String reason;
+
+        public CheckResult() {}
+
+        public CheckResult(String code, String label, boolean passed, String reason) {
+            this.code = code;
+            this.label = label;
+            this.passed = passed;
+            this.reason = reason;
+        }
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public static class CheckReport {
+        public boolean allPassed;
+        public List<CheckResult> checks = new ArrayList<>();
+        public List<String> failedCodes = new ArrayList<>();
+        public List<String> failureReasons = new ArrayList<>();
+        public String matchedSubTopic;
+        public double maxSimilarity;
+        public String matchedDuplicate;
+        public int wordCount;
+        public String openingVerb;
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public static class CoverageImpact {
+        public Map<String, Integer> marksPerCo = new LinkedHashMap<>();
+        public double k1k2Percent;
+        public double k3PlusPercent;
+        public boolean bloomRuleSatisfied = true;
+        public int duplicateCount;
+        public boolean breaksCoverage;
+        public boolean requiresConfirmation;
+        public String warning;
+        public List<String> changedChips = new ArrayList<>();
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -199,10 +350,12 @@ public class ExamPlanModels {
         public boolean harder;
         public boolean easier;
         public boolean addTable;
+        public boolean removeTable;
         public boolean addEquation;
         public boolean newTopic;
         public boolean rephrase;
         public String summary;
+        public EditIntent intent;
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -229,6 +382,10 @@ public class ExamPlanModels {
         public String modelUsed;
         public Map<String, Double> avgWordsPerPart = new LinkedHashMap<>();
         public Map<String, Integer> maxWordsPerPart = new LinkedHashMap<>();
+        public boolean isEgPattern;
+        public boolean egUnitsComplete;
+        public boolean egParityValid;
+        public List<String> egWarnings = new ArrayList<>();
         public List<SlotComplianceSummary> slotLogs = new ArrayList<>();
     }
 }

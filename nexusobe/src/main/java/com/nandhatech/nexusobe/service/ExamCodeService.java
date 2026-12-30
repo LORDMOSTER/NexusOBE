@@ -33,7 +33,7 @@ public class ExamCodeService {
     private static final Logger logger = LoggerFactory.getLogger(ExamCodeService.class);
     private static final int MAX_RETRIES = 3;
     private static final Pattern PAPER_CODE_PATTERN =
-            Pattern.compile("^[A-Z0-9]+-(CAT1|CAT2|ESE)-[A-Z]{3}\\d{2}-\\d{2,3}$");
+            Pattern.compile("^[A-Z0-9]+-(CAT1|CAT2|ESE|QUIZ)-[A-Z]{3}\\d{2}-\\d{2,3}$");
     private static final DateTimeFormatter MON_YY_FMT =
             DateTimeFormatter.ofPattern("MMMyy", Locale.ENGLISH);
 
@@ -135,6 +135,9 @@ public class ExamCodeService {
         }
         if (compact.contains("CAT1") || compact.equals("C1")) {
             return "CAT1";
+        }
+        if (compact.contains("QUIZ")) {
+            return "QUIZ";
         }
         if (compact.contains("END") || compact.contains("ESE") || compact.contains("SEM")) {
             return "ESE";

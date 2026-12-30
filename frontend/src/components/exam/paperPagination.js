@@ -61,7 +61,7 @@ export function resolveDomRowGroup(tr) {
   const explicitGroup = tr.getAttribute('data-slot-group');
   if (explicitGroup) return explicitGroup;
   const slotId = tr.getAttribute('data-slot') || '';
-  const mSlot = slotId.match(/^[ABC](\d+)/i);
+  const mSlot = slotId.match(/^[ABCQM](\d+)/i);
   if (mSlot) return `Q${mSlot[1]}`;
   const firstCell = tr.querySelector(':scope > td, :scope > th');
   if (firstCell && !firstCell.hasAttribute('colspan')) {
@@ -109,7 +109,7 @@ export function groupExamTableRows(rows) {
     const rowText = (tr.textContent || '').replace(/\s+/g, ' ').trim();
     const isPartHeading =
       rowKind === 'part-heading' ||
-      (cells.length === 1 && (cells[0].colSpan || 1) >= 4 && /^PART\s+[ABC]/i.test(rowText));
+      (cells.length === 1 && (cells[0].colSpan || 1) >= 4 && /^(?:PART\s+[ABC]|QUIZ\b)/i.test(rowText));
 
     if (isPartHeading) {
       const rRect = tr.getBoundingClientRect();

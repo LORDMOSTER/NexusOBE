@@ -3,6 +3,7 @@ import { useToast } from './Notifications';
 import {
   confirmJobStructure,
   skipJobConfirmation,
+  cancelArchiveJob,
 } from '../utils/historicalUploadStore';
 
 const parseProposal = (raw) => {
@@ -323,28 +324,58 @@ const StructureCheckModal = ({ job, currentUser, onClose }) => {
           background: '#F4F6FA',
           borderTop: '1px solid #DCE2EC',
           display: 'flex',
-          justifyContent: 'flex-end',
+          justifyContent: 'space-between',
+          alignItems: 'center',
           gap: '10px',
           flexWrap: 'wrap',
         }}>
           <button
             type="button"
             disabled={submitting}
-            onClick={handleSkip}
-            className="btn btn-secondary btn-sm"
-            style={{ fontSize: '13px', padding: '8px 14px' }}
+            onClick={async () => {
+              setSubmitting(true);
+              await cancelArchiveJob(job.id, currentUser, toast);
+              setSubmitting(false);
+              onClose?.();
+            }}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '5px',
+              padding: '7px 13px',
+              borderRadius: '9999px',
+              border: '1px solid #F5C2BE',
+              background: '#FDECEB',
+              color: '#B42318',
+              fontSize: '12.5px',
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
           >
-            Use automatic detection
+            <span style={{ width: 8, height: 8, borderRadius: 2, background: '#B42318', display: 'inline-block' }} />
+            Stop Upload
           </button>
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={handleConfirm}
-            className="btn btn-primary btn-sm"
-            style={{ fontSize: '13px', padding: '8px 16px' }}
-          >
-            {submitting ? 'Starting…' : 'Looks right - start cropping'}
-          </button>
+
+          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={handleSkip}
+              className="btn btn-secondary btn-sm"
+              style={{ fontSize: '13px', padding: '8px 14px' }}
+            >
+              Use automatic detection
+            </button>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={handleConfirm}
+              className="btn btn-primary btn-sm"
+              style={{ fontSize: '13px', padding: '8px 16px' }}
+            >
+              {submitting ? 'Starting…' : 'Looks right - start cropping'}
+            </button>
+          </div>
         </div>
       </div>
     </div>
