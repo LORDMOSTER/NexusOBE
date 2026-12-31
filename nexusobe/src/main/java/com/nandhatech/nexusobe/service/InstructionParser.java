@@ -45,7 +45,32 @@ public class InstructionParser {
     private static final Pattern ALL_PART_PATTERN = Pattern.compile("\\b(?:all|every|regenerate\\s+all|change\\s+all)(?:\\s+questions?)?(?:\\s+(?:in|of|from))?\\s+part\\s*([ABCQ])\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern SLOT_ID_EXPLICIT = Pattern.compile("\\b([ABCM])\\s*(\\d{1,2})\\s*([ab])?\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern Q_NUM_REF = Pattern.compile("\\bQ\\.?\\s*(\\d{1,2})\\s*(?:\\(\\s*([ab])\\s*\\)|([ab]))?\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern ORDINAL_SLOT_REF = Pattern.compile("\\b(\\d{1,2})\\s*(?:st|nd|rd|th)(?:\\s*(?:question|slot|one))?(?:\\s*(?:\\(\\s*([ab])\\s*\\)|([ab])\\b))?", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PAREN_CHOICE_REF = Pattern.compile("\\b(\\d{1,2})\\s*\\(\\s*([ab])\\s*\\)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PREPOSED_SLOT_REF = Pattern.compile("\\b(?:for|in|on|question|slot)\\s+(?:no\\.?\\s*)?(\\d{1,2})(?:st|nd|rd|th)?(?:\\s*(?:\\(\\s*([ab])\\s*\\)|([ab])\\b))?(?!\\s*(?:marks?|words?|parts?|units?|\\+|%|mm|cm|km|hz|khz|mhz|ms|sec))", Pattern.CASE_INSENSITIVE);
     private static final Pattern PAIR_REF = Pattern.compile("\\b(?:both|pair)\\s*(?:of\\s*)?(?:Q\\.?\\s*)?(\\d{1,2})\\b", Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern FIGURE_GENERATE_PATTERN = Pattern.compile(
+            "\\b(?:generate|create|draw|make|build|construct)\\s+(?:a\\s+|an\\s+|new\\s+)?(?:circuit|flowchart|flow\\s*chart|binary\\s+search\\s+tree|binary\\s+tree|bst|tree|diagram|figure)|" +
+            "(?:circuit|flowchart|flow\\s*chart|bst|binary\\s+tree|tree)\\s+diagram|" +
+            "diagram\\s+and\\s+question\\b",
+            Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern FIGURE_WORD_PATTERN = Pattern.compile(
+            "\\b(circuit\\s+diagrams?|diagrams?|figures?|figs?|images?|imgs?|pics?|pictures?|graphs?|flowcharts?|flow\\s+charts?|sketches?|illustrations?)\\b",
+            Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern FIGURE_QUESTION_PATTERN = Pattern.compile(
+            "\\b(?:(?:diagram|figure|fig|image|img|pic|picture|flowchart|graph|circuit|sketch|illustration)\\s*[- ]?based(?:\\s+question)?|" +
+            "(?:diagram|figure|image|picture)\\s+questions?|" +
+            "questions?\\s+(?:from|for|using|with|based\\s+on)\\s+(?:a\\s+|the\\s+)?(?:diagram|figure|fig|image|img|pic|picture|flowchart|graph|circuit|sketch|illustration)|" +
+            "replace\\s+(?:it|this|question)?\\s*(?:with|by)\\s+(?:a\\s+)?(?:diagram|figure|fig|image|img|pic|picture|flowchart|graph|circuit|sketch|illustration)(?:\\s+based)?(?:\\s+question)?)",
+            Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern PAPER_WIDE_FIGURE_PATTERN = Pattern.compile(
+            "\\b(for\\s+any\\s+possible\\s+questions?|any\\s+possible\\s+questions?|wherever\\s+possible|add\\s+figures?\\s+to\\s+(?:the\\s+)?paper|add\\s+diagrams?\\s+to\\s+(?:the\\s+)?paper|possible\\s+questions?|any\\s+suitable\\s+questions?)\\b",
+            Pattern.CASE_INSENSITIVE
+    );
 
     public EditIntent parseIntent(String rawInstruction, String selectedSlotId, ExamPlan plan) {
         EditIntent intent = new EditIntent();
@@ -129,7 +154,12 @@ public class InstructionParser {
         if (asksAddTable) c.tableRequired = Boolean.TRUE;
         else if (asksRemoveTable) c.tableRequired = Boolean.FALSE;
 
-        if (containsAny(lower, "add figure", "add a figure", "with figure", "with a figure", "include figure", "include a diagram", "add diagram", "add a diagram")) {
+        boolean asksGenerateDiagram = FIGURE_GENERATE_PATTERN.matcher(text).find();
+        boolean asksFigureQuestion = FIGURE_QUESTION_PATTERN.matcher(text).find();
+        boolean mentionsFigure = FIGURE_WORD_PATTERN.matcher(text).find();
+        boolean isPaperWideFigure = !asksGenerateDiagram && (asksFigureQuestion || mentionsFigure) && PAPER_WIDE_FIGURE_PATTERN.matcher(text).find();
+        intent.paperWideFigure = isPaperWideFigure;
+        if (asksGenerateDiagram || asksFigureQuestion || mentionsFigure) {
             c.figureRequired = Boolean.TRUE;
         }
 
@@ -154,15 +184,40 @@ public class InstructionParser {
             }
         }
 
-        // 3. Action resolution (no silent fallback to KEEP!)
+        // 3. Action resolution (no silent fallback to KEEP; figure intents always checked before generic rewrite/new!)
+        if (isPaperWideFigure && intent.targetSlots.isEmpty()) {
+            intent.action = asksFigureQuestion ? EditAction.FIGURE_QUESTION : EditAction.ADD_FIGURE;
+            return intent;
+        }
         if (intent.targetSlots.isEmpty()) {
+            if (asksGenerateDiagram) {
+                intent.action = EditAction.GENERATE_DIAGRAM;
+                intent.clarifyingQuestion = "Which question?";
+                return intent;
+            }
+            if (asksFigureQuestion) {
+                intent.action = EditAction.FIGURE_QUESTION;
+                intent.clarifyingQuestion = "Which question?";
+                return intent;
+            }
+            if (mentionsFigure) {
+                intent.action = EditAction.ADD_FIGURE;
+                intent.clarifyingQuestion = "Which question?";
+                return intent;
+            }
             intent.action = EditAction.UNKNOWN;
             intent.clarifyingQuestion = "Which question should I edit (click a row on the left or name a slot like Q11a)?";
             return intent;
         }
 
-        if (explicitKeep && !hasNewQuestion && !hasReplaceTopic && !hasRewrite && !asksAddTable && !asksRemoveTable) {
+        if (explicitKeep && !hasNewQuestion && !hasReplaceTopic && !hasRewrite && !asksAddTable && !asksRemoveTable && !mentionsFigure && !asksGenerateDiagram) {
             intent.action = EditAction.KEEP;
+        } else if (asksGenerateDiagram) {
+            intent.action = EditAction.GENERATE_DIAGRAM;
+        } else if (asksFigureQuestion) {
+            intent.action = EditAction.FIGURE_QUESTION;
+        } else if (mentionsFigure) {
+            intent.action = EditAction.ADD_FIGURE;
         } else if (c.verb != null) {
             intent.action = EditAction.CHANGE_VERB;
         } else if (asksRemoveTable) {
@@ -274,7 +329,8 @@ public class InstructionParser {
         dir.addTable = Boolean.TRUE.equals(c.tableRequired);
         dir.removeTable = Boolean.FALSE.equals(c.tableRequired);
         dir.addEquation = containsAny(lower, "add equation", "add an equation", "with equation", "mathematical expression", "formula", "equation");
-        dir.newTopic = act == EditAction.REPLACE_TOPIC || act == EditAction.NEW_QUESTION;
+        dir.newTopic = (act == EditAction.REPLACE_TOPIC || act == EditAction.NEW_QUESTION)
+                && act != EditAction.ADD_FIGURE && act != EditAction.FIGURE_QUESTION;
         dir.rephrase = act == EditAction.REWRITE || act == EditAction.SHORTEN;
 
         dir.summary = buildHumanSummary(dir);
@@ -316,30 +372,45 @@ public class InstructionParser {
                 }
             }
             // 4. Q-number references like "Q11a", "Q12(b)", "Q3"
-            Matcher qM = Q_NUM_REF.matcher(text);
-            while (qM.find()) {
-                String num = qM.group(1);
-                String ch = qM.group(2) != null ? qM.group(2) : qM.group(3);
-                if (ch != null) {
-                    String lowerCh = ch.toLowerCase(Locale.ROOT);
-                    for (PlannedSlot ps : plan.slots) {
-                        if (ps != null && ps.id != null && ps.id.matches("^[ABCQM]" + num + lowerCh + "$")) {
-                            out.add(ps.id);
-                        }
-                    }
-                } else {
-                    for (PlannedSlot ps : plan.slots) {
-                        if (ps != null && ps.id != null && (ps.id.matches("^[AQ]" + num + "$") || ps.id.matches("^[BCM]" + num + "a$"))) {
-                            out.add(ps.id);
-                        }
-                    }
-                }
+            addNumericSlotMatches(Q_NUM_REF, text, plan, out);
+            // 5. Ordinals like "for 14th", "14th question", "11th(a)"
+            addNumericSlotMatches(ORDINAL_SLOT_REF, text, plan, out);
+            // 6. Bare number+choice like "11(a)", "13(b)"
+            addNumericSlotMatches(PAREN_CHOICE_REF, text, plan, out);
+            // 7. Preposed slot references like "for 14", "question 14", "for 11 a"
+            if (out.isEmpty()) {
+                addNumericSlotMatches(PREPOSED_SLOT_REF, text, plan, out);
             }
         }
         if (out.isEmpty() && selectedSlotId != null && !selectedSlotId.isBlank()) {
             out.add(selectedSlotId.trim());
         }
         return out;
+    }
+
+    private void addNumericSlotMatches(Pattern pattern, String text, ExamPlan plan, LinkedHashSet<String> out) {
+        Matcher m = pattern.matcher(text);
+        while (m.find()) {
+            String num = m.group(1);
+            String ch = null;
+            if (m.groupCount() >= 2) {
+                ch = m.group(2) != null ? m.group(2) : (m.groupCount() >= 3 ? m.group(3) : null);
+            }
+            if (ch != null) {
+                String lowerCh = ch.toLowerCase(Locale.ROOT);
+                for (PlannedSlot ps : plan.slots) {
+                    if (ps != null && ps.id != null && ps.id.matches("^[ABCQM]" + num + lowerCh + "$")) {
+                        out.add(ps.id);
+                    }
+                }
+            } else {
+                for (PlannedSlot ps : plan.slots) {
+                    if (ps != null && ps.id != null && (ps.id.matches("^[AQ]" + num + "$") || ps.id.matches("^[BCM]" + num + "a$"))) {
+                        out.add(ps.id);
+                    }
+                }
+            }
+        }
     }
 
     private String cleanConstraintPhrase(String raw) {
@@ -394,6 +465,9 @@ public class InstructionParser {
         if (d.intent != null && d.intent.action != null && d.intent.action != EditAction.UNKNOWN) {
             parts.add(d.intent.action.name().replace('_', ' '));
         }
+        if (d.intent != null && Boolean.TRUE.equals(d.intent.constraints.figureRequired)) {
+            parts.add("figureRequired=true");
+        }
         if ("SINGLE".equals(d.shape)) {
             parts.add(d.marks != null ? "Single question (" + d.marks + " marks)" : "Single question");
         } else if ("SPLIT".equals(d.shape)) {
@@ -414,6 +488,10 @@ public class InstructionParser {
         if (d.intent != null && !d.intent.constraints.topicKeywords.isEmpty()) {
             parts.add("Topic: " + String.join(", ", d.intent.constraints.topicKeywords));
         }
-        return parts.isEmpty() ? "Custom edit" : String.join(" · ", parts);
+        String constraintsStr = parts.isEmpty() ? "Custom edit" : String.join(" · ", parts);
+        if (d.rawInstruction != null && !d.rawInstruction.isBlank()) {
+            return d.rawInstruction + " [" + constraintsStr + "]";
+        }
+        return constraintsStr;
     }
 }

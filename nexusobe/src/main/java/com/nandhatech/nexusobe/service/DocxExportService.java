@@ -7,8 +7,10 @@ import com.nandhatech.nexusobe.model.ActivityAction;
 import com.nandhatech.nexusobe.model.ApprovalStatus;
 import com.nandhatech.nexusobe.model.Exam;
 import com.nandhatech.nexusobe.model.Faculty;
+import com.nandhatech.nexusobe.model.Figure;
 import com.nandhatech.nexusobe.model.VaultAction;
 import com.nandhatech.nexusobe.repository.ExamRepository;
+import com.nandhatech.nexusobe.repository.FigureRepository;
 import com.nandhatech.nexusobe.service.DocxWriter.*;
 import com.nandhatech.nexusobe.service.VaultService.VaultAccessResult;
 import org.slf4j.Logger;
@@ -50,23 +52,30 @@ public class DocxExportService {
         public byte[] bytes;
         public String filename;
         public List<String> mathWarnings = new ArrayList<>();
+        public List<String> figureWarnings = new ArrayList<>();
     }
 
     private final ExamRepository examRepository;
     private final VaultService vaultService;
     private final CallerIdentityService callerIdentityService;
     private final ActivityLogger activityLogger;
+    private final FigureRepository figureRepository;
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @Autowired(required = false)
+    private DiagramGenerationService diagramGenerationService;
 
     @Autowired
     public DocxExportService(ExamRepository examRepository,
                              VaultService vaultService,
                              CallerIdentityService callerIdentityService,
-                             @Autowired(required = false) ActivityLogger activityLogger) {
+                             @Autowired(required = false) ActivityLogger activityLogger,
+                             @Autowired(required = false) FigureRepository figureRepository) {
         this.examRepository = examRepository;
         this.vaultService = vaultService;
         this.callerIdentityService = callerIdentityService;
         this.activityLogger = activityLogger;
+        this.figureRepository = figureRepository;
     }
 
     public DocxExportPayload exportExamDocx(Long examId,
@@ -100,6 +109,7 @@ public class DocxExportService {
                 : ("exam-" + exam.getId());
         out.filename = code + ".docx";
         out.mathWarnings = new ArrayList<>(writer.getMathWarnings());
+        out.figureWarnings = new ArrayList<>(writer.getFigureWarnings());
 
         if (activityLogger != null) {
             Faculty actor = callerIdentityService.resolveOptionalCaller(callerUserId, callerFacultyId);
@@ -181,7 +191,8 @@ public class DocxExportService {
         // 2. Parse main nx-exam-table rows cleanly
         List<TableRowSpec> docRows = parseExamTableRows(tableHtml, writer);
         if (!docRows.isEmpty()) {
-            writer.addExamTable(docRows);
+            String density = exam != null ? exam.getLayoutDensity() : "NORMAL";
+            writer.addExamTable(docRows, density);
         }
 
         // 3. Append Approval Stamp Footer if paper is HOD-approved
@@ -203,8 +214,7 @@ public class DocxExportService {
         String maskedHtml = maskNestedSlotSubtables(tableHtml, maskedTables);
 
         Matcher trMatcher = TR_PATTERN.matcher(maskedHtml);
-        boolean activeRowSpan3 = false;
-        int span3Remaining = 0;
+        List<String> repeatedMetaTexts = Collections.emptyList();
 
         while (trMatcher.find()) {
             String trAttrs = trMatcher.group(1);
@@ -222,6 +232,7 @@ public class DocxExportService {
 
             if (isHeader) {
                 rowSpec.isHeader = true;
+                rowSpec.keepNext = true;
                 for (int i = 0; i < Math.min(5, cells.size()); i++) {
                     TableCellSpec cSpec = new TableCellSpec();
                     cSpec.shadingFill = "F3F4F6";
@@ -236,8 +247,9 @@ public class DocxExportService {
                 continue;
             }
 
-            // Part heading row (colspan >= 4)
+            // Part heading row (colspan >= 4) - keep with first question row on same page
             if (cells.size() == 1 && cells.get(0).colspan >= 4) {
+                rowSpec.keepNext = true;
                 TableCellSpec cSpec = new TableCellSpec();
                 cSpec.gridSpan = 5;
                 CellParagraph p = new CellParagraph();
@@ -247,17 +259,17 @@ public class DocxExportService {
                 cSpec.paragraphs.add(p);
                 rowSpec.cells.add(cSpec);
                 rows.add(rowSpec);
-                activeRowSpan3 = false;
-                span3Remaining = 0;
+                repeatedMetaTexts = Collections.emptyList();
                 continue;
             }
 
-            // "Or" divider row between (a) and (b)
+            // "Or" divider row between (a) and (b) - always keep attached to (b), repeat CO/K/Marks cleanly if group splits
             boolean isOrRow = "or".equalsIgnoreCase(slotRole)
                     || (cells.size() == 1 && cells.get(0).colspan == 2
                     && cleanTags(cells.get(0).body).equalsIgnoreCase("or"));
 
             if (isOrRow) {
+                rowSpec.keepNext = true;
                 TableCellSpec orCell = new TableCellSpec();
                 orCell.gridSpan = 2;
                 CellParagraph p = new CellParagraph();
@@ -267,20 +279,24 @@ public class DocxExportService {
                 orCell.paragraphs.add(p);
                 rowSpec.cells.add(orCell);
 
-                if (activeRowSpan3 && span3Remaining > 0) {
-                    appendMergedContinuationCells(rowSpec);
-                    span3Remaining--;
+                if (repeatedMetaTexts.size() == 3) {
+                    for (int mi = 0; mi < 3; mi++) {
+                        TableCellSpec metaOrCell = new TableCellSpec();
+                        metaOrCell.vMerge = "restart";
+                        CellParagraph mp = new CellParagraph();
+                        mp.align = Align.CENTER;
+                        mp.spaceAfterDxa = 20;
+                        writer.appendMathAwareRuns(mp.runs, repeatedMetaTexts.get(mi), false, false, 11, false);
+                        metaOrCell.paragraphs.add(mp);
+                        rowSpec.cells.add(metaOrCell);
+                    }
                 }
                 rows.add(rowSpec);
                 continue;
             }
 
-            // Question row: either 5 cells (single/rowspan start) or 2 cells ((b) continuation)
+            // Question row: repeat CO, K, Marks on both (a) and Or+(b) so any break leaves complete metadata on both pages
             boolean startsRowSpan3 = cells.size() >= 5 && cells.get(2).rowspan >= 3;
-            if (startsRowSpan3) {
-                activeRowSpan3 = true;
-                span3Remaining = 2;
-            }
 
             // Col 0: Q.No
             TableCellSpec qNoCell = new TableCellSpec();
@@ -297,26 +313,34 @@ public class DocxExportService {
             if (cells.size() >= 2) {
                 populateQuestionCell(qBodyCell, cells.get(1).body, maskedTables, writer);
             }
+            // Allow row split ONLY when a question contains multiple subparts; single-part, figures, and Or stay cantSplit=true
+            long subpartCount = qBodyCell.paragraphs.stream()
+                    .filter(cp -> cp.rightTabStopDxa != null)
+                    .count();
+            if (subpartCount >= 2 && qBodyCell.paragraphs.stream().noneMatch(cp -> cp.inlineImage != null)) {
+                rowSpec.cantSplit = false;
+            }
             rowSpec.cells.add(qBodyCell);
 
-            // Cols 2,3,4: CO, K, Marks (or vertical continuation)
+            // Cols 2,3,4: CO, K, Marks (do not lock (a) to (b) via vMerge so group can break cleanly after (a))
             if (cells.size() >= 5) {
+                List<String> captured = new ArrayList<>(3);
                 for (int ci = 2; ci <= 4; ci++) {
+                    String mText = cleanTags(cells.get(ci).body);
+                    captured.add(mText);
                     TableCellSpec metaCell = new TableCellSpec();
-                    if (startsRowSpan3) {
-                        metaCell.vMerge = "restart";
-                    }
                     CellParagraph mp = new CellParagraph();
                     mp.align = Align.CENTER;
                     mp.spaceAfterDxa = 20;
-                    writer.appendMathAwareRuns(mp.runs, cleanTags(cells.get(ci).body), false, false, 11, false);
+                    writer.appendMathAwareRuns(mp.runs, mText, false, false, 11, false);
                     metaCell.paragraphs.add(mp);
                     rowSpec.cells.add(metaCell);
                 }
-            } else if (activeRowSpan3 && span3Remaining > 0) {
+                repeatedMetaTexts = startsRowSpan3 ? captured : Collections.emptyList();
+            } else if (repeatedMetaTexts.size() == 3) {
+                // Close vMerge cleanly on (b) row paired with preceding Or row (with keepNext on Or)
                 appendMergedContinuationCells(rowSpec);
-                span3Remaining--;
-                if (span3Remaining == 0) activeRowSpan3 = false;
+                repeatedMetaTexts = Collections.emptyList();
             }
             rows.add(rowSpec);
         }
@@ -366,9 +390,10 @@ public class DocxExportService {
             return;
         }
 
-        // 2. Extract subparts and any plain <p> paragraphs in natural order
+        // 2. Extract subparts, figure blocks, subtables and plain <p> paragraphs in natural order
+        int[] figureSeq = new int[]{0};
         Matcher partMatcher = Pattern.compile(
-                "(?is)(<div\\b[^>]*data-subpart\\s*=\\s*[\"']true[\"'][^>]*>.*?</div>|<p\\b[^>]*>.*?</p>|<!--NX_SUBTABLE_(\\d+)-->)")
+                "(?is)(<div\\b[^>]*data-subpart\\s*=\\s*[\"']true[\"'][^>]*>.*?</div>|<figure\\b[^>]*data-type\\s*=\\s*[\"']figure-block[\"'][^>]*>.*?</figure>|<p\\b[^>]*>.*?</p>|<!--NX_SUBTABLE_(\\d+)-->)")
                 .matcher(cellHtml);
         boolean matchedAny = false;
         while (partMatcher.find()) {
@@ -380,6 +405,12 @@ public class DocxExportService {
                     if (st != null) cell.subTables.add(st);
                 }
                 matchedAny = true;
+                continue;
+            }
+            if (block.toLowerCase(Locale.ROOT).startsWith("<figure")) {
+                matchedAny = true;
+                figureSeq[0] += 1;
+                appendFigureBlockToCell(cell, block, figureSeq[0], writer);
                 continue;
             }
             if (block.toLowerCase(Locale.ROOT).startsWith("<div")) {
@@ -459,6 +490,101 @@ public class DocxExportService {
                 cell.paragraphs.add(p);
             }
         }
+    }
+
+    private void appendFigureBlockToCell(TableCellSpec cell, String figureHtml, int figOrdinal, DocxWriter writer) {
+        String idAttr = extractAttr(figureHtml, "data-figure-id");
+        String captionText = cleanTags(firstClassText(figureHtml, "nx-figure-caption"));
+        if (captionText.isBlank()) {
+            String capAttr = unescapeHtml(extractAttr(figureHtml, "data-caption"));
+            captionText = "Fig. " + figOrdinal + (!capAttr.isBlank() ? (" — " + capAttr) : "");
+        }
+        int widthPercent = parseIntSafe(extractAttr(figureHtml, "data-width-percent"), 65);
+        Align align = resolveAlignFromHtml(figureHtml);
+        if (align == Align.LEFT && figureHtml.toLowerCase(Locale.ROOT).contains("data-alignment=\"center\"")) {
+            align = Align.CENTER;
+        } else {
+            String alignAttr = extractAttr(figureHtml, "data-alignment");
+            if ("center".equalsIgnoreCase(alignAttr)) align = Align.CENTER;
+            else if ("right".equalsIgnoreCase(alignAttr)) align = Align.RIGHT;
+        }
+
+        byte[] imgBytes = null;
+        String ext = "png";
+        int pxW = 0;
+        int pxH = 0;
+
+        try {
+            if (figureRepository != null && !idAttr.isBlank()) {
+                long figId = Long.parseLong(idAttr);
+                Optional<Figure> opt = figureRepository.findById(figId);
+                if (opt.isPresent() && opt.get().getFileRef() != null) {
+                    Figure figEntity = opt.get();
+                    Path p = Paths.get(figEntity.getFileRef()).toAbsolutePath().normalize();
+                    if (Files.isRegularFile(p)) {
+                        String mime = figEntity.getMimeType() != null ? figEntity.getMimeType().toLowerCase(Locale.ROOT) : "";
+                        byte[] raw = mime.contains("svg")
+                                ? (diagramGenerationService != null ? diagramGenerationService.renderPngForFigure(figEntity) : null)
+                                : Files.readAllBytes(p);
+                        if (raw != null && raw.length > 0) {
+                            BufferedImage bi = ImageIO.read(new ByteArrayInputStream(raw));
+                            if (bi != null) {
+                                pxW = bi.getWidth();
+                                pxH = bi.getHeight();
+                                if (mime.contains("jpeg") || mime.contains("jpg")) {
+                                    ext = "jpeg";
+                                    imgBytes = raw;
+                                } else {
+                                    ext = "png";
+                                    if (mime.contains("png") || mime.contains("svg")) {
+                                        imgBytes = raw;
+                                    } else {
+                                        java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+                                        ImageIO.write(bi, "png", baos);
+                                        imgBytes = baos.toByteArray();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Exception ex) {
+            logger.debug("Could not resolve figure #{} for DOCX embed: {}", figOrdinal, ex.getMessage());
+        }
+
+        if (imgBytes == null || imgBytes.length == 0) {
+            CellParagraph omitted = new CellParagraph();
+            omitted.align = align;
+            omitted.spaceAfterDxa = 40;
+            writer.appendMathAwareRuns(omitted.runs, "[Figure " + figOrdinal + " omitted]", false, true, 11, false);
+            cell.paragraphs.add(omitted);
+            writer.addFigureWarning("Figure " + figOrdinal + " (" + (!idAttr.isBlank() ? "#" + idAttr : "diagram") + ") could not be embedded in Word and was replaced with [Figure " + figOrdinal + " omitted].");
+            return;
+        }
+
+        InlineImageSpec spec = writer.registerInlineFigure(imgBytes, ext, pxW, pxH, widthPercent, captionText);
+        if (spec == null) {
+            CellParagraph omitted = new CellParagraph();
+            omitted.align = align;
+            omitted.spaceAfterDxa = 40;
+            writer.appendMathAwareRuns(omitted.runs, "[Figure " + figOrdinal + " omitted]", false, true, 11, false);
+            cell.paragraphs.add(omitted);
+            writer.addFigureWarning("Figure " + figOrdinal + " could not be embedded.");
+            return;
+        }
+
+        CellParagraph imgPara = new CellParagraph();
+        imgPara.align = align;
+        imgPara.spaceAfterDxa = 20;
+        imgPara.inlineImage = spec;
+        cell.paragraphs.add(imgPara);
+
+        CellParagraph capPara = new CellParagraph();
+        capPara.align = align;
+        capPara.spaceAfterDxa = 50;
+        writer.appendMathAwareRuns(capPara.runs, captionText, false, true, 10, false);
+        cell.paragraphs.add(capPara);
     }
 
     private void appendInlineFormattedHtml(List<RunSpec> runs, String fragment, int sizePt, DocxWriter writer) {

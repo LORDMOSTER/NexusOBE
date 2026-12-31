@@ -8,6 +8,7 @@ export const SettingsProvider = ({ children }) => {
   const [featureFlags, setFeatureFlags] = useState({
     questionBank: true,
     courseAllocation: true,
+    figures: true,
   });
 
   useEffect(() => {
@@ -19,6 +20,7 @@ export const SettingsProvider = ({ children }) => {
           setFeatureFlags({
             questionBank: Boolean(data.questionBank),
             courseAllocation: Boolean(data.courseAllocation),
+            figures: data.figures !== undefined ? Boolean(data.figures) : true,
           });
         }
       })

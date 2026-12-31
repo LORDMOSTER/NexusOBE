@@ -34,6 +34,7 @@ public class ConfigController {
         Map<String, Boolean> out = new LinkedHashMap<>();
         out.put("questionBank", featureFlags.isQuestionBank());
         out.put("courseAllocation", featureFlags.isCourseAllocation());
+        out.put("figures", featureFlags.isFigures());
         return ResponseEntity.ok(out);
     }
 }

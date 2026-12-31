@@ -562,3 +562,224 @@ export const McqBlockNodeView = ({ node, updateAttributes, selected }) => {
     </NodeViewWrapper>
   );
 };
+
+const WIDTH_BY_SIZE = { S: 40, M: 65, L: 90 };
+
+/**
+ * Atomic TipTap NodeView for a diagram/figure inside a question's Question cell.
+ * Renders cleanly in black-on-white Times New Roman inside paper.css and exposes
+ * editor-only S/M/L width toggles, alignment, caption edit, and remove controls.
+ */
+export const FigureBlockNodeView = ({ node, updateAttributes, deleteNode, selected }) => {
+  const {
+    figureId,
+    src,
+    title,
+    caption,
+    figureNumber = 1,
+    widthSize = 'M',
+    widthPercent = 65,
+    alignment = 'center',
+    factsConfirmed = false,
+    generated = false,
+    verifiedByFaculty = false,
+  } = node.attrs;
+
+  const [editingCaption, setEditingCaption] = useState(false);
+  const [captionDraft, setCaptionDraft] = useState(caption || '');
+
+  const resolvedSrc = useMemo(() => {
+    const raw = src || (figureId ? `/api/figures/${figureId}/image` : '');
+    if (!raw) return '';
+    if (raw.startsWith('/')) return `http://localhost:8080${raw}`;
+    return raw;
+  }, [src, figureId]);
+
+  const effectiveSize = ['S', 'M', 'L'].includes(String(widthSize).toUpperCase())
+    ? String(widthSize).toUpperCase()
+    : 'M';
+  const effectivePct = Number(widthPercent) || WIDTH_BY_SIZE[effectiveSize] || 65;
+
+  const setSize = (sz) => {
+    updateAttributes({ widthSize: sz, widthPercent: WIDTH_BY_SIZE[sz] || 65 });
+  };
+
+  const setAlign = (al) => {
+    updateAttributes({ alignment: al });
+  };
+
+  const commitCaption = () => {
+    updateAttributes({ caption: captionDraft.trim() });
+    setEditingCaption(false);
+  };
+
+  const num = Number(figureNumber) > 0 ? Number(figureNumber) : 1;
+  const fullCaption = caption ? `Fig. ${num} — ${caption}` : `Fig. ${num}`;
+
+  return (
+    <NodeViewWrapper
+      as="figure"
+      className="nx-figure-block"
+      data-type="figure-block"
+      data-figure-id={String(figureId || '')}
+      data-alignment={alignment || 'center'}
+      contentEditable={false}
+      style={{
+        textAlign: alignment || 'center',
+        background: 'transparent',
+        position: 'relative',
+      }}
+    >
+      {selected && (
+        <div
+          data-editor-only="true"
+          className="nx-editor-only nx-figure-select-overlay"
+          aria-hidden="true"
+        />
+      )}
+      {/* Editor-only controls bar */}
+      <div data-editor-only="true" className="nx-editor-only nx-figure-controls">
+        {generated && !verifiedByFaculty && (
+          <span
+            className="nx-editor-only nx-figure-warn-chip"
+            style={{ background: '#FFF0C2', color: '#6A4600', borderColor: '#E5CE85', marginRight: '6px', marginBottom: 0 }}
+          >
+            Generated - verify before use
+          </span>
+        )}
+        {generated && figureId && (
+          <label
+            className="nx-editor-only"
+            onClick={(e) => e.stopPropagation()}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '10.5px', fontWeight: 600, color: '#1E293B', marginRight: 'auto', cursor: 'pointer' }}
+          >
+            <input
+              type="checkbox"
+              checked={Boolean(verifiedByFaculty)}
+              onChange={(e) => {
+                const next = e.target.checked;
+                updateAttributes({ verifiedByFaculty: next });
+                window.dispatchEvent(new CustomEvent('nx-verify-figure', {
+                  detail: { figureId, verified: next },
+                }));
+              }}
+            />
+            <span>I checked this diagram</span>
+          </label>
+        )}
+        {!generated && !factsConfirmed && (
+          <span className="nx-editor-only nx-figure-warn-chip" style={{ marginRight: 'auto', marginBottom: 0 }}>
+            Facts not confirmed - AI cannot use this yet
+          </span>
+        )}
+        {['S', 'M', 'L'].map((sz) => (
+          <button
+            key={sz}
+            type="button"
+            onClick={(e) => { e.stopPropagation(); setSize(sz); }}
+            className={effectiveSize === sz ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'}
+            style={{ padding: '1px 7px', fontSize: '10.5px', lineHeight: 1.3 }}
+            title={`Width ${WIDTH_BY_SIZE[sz]}%`}
+          >
+            {sz}
+          </button>
+        ))}
+        {['left', 'center', 'right'].map((al) => (
+          <button
+            key={al}
+            type="button"
+            onClick={(e) => { e.stopPropagation(); setAlign(al); }}
+            className={alignment === al ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'}
+            style={{ padding: '1px 6px', fontSize: '10.5px', lineHeight: 1.3 }}
+            title={`Align ${al}`}
+          >
+            {al === 'left' ? 'L' : al === 'center' ? 'C' : 'R'}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setCaptionDraft(caption || '');
+            setEditingCaption((prev) => !prev);
+          }}
+          className="btn btn-secondary btn-sm"
+          style={{ padding: '1px 7px', fontSize: '10.5px', lineHeight: 1.3 }}
+          title="Edit figure caption"
+        >
+          Caption
+        </button>
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); deleteNode(); }}
+          className="btn btn-secondary btn-sm"
+          style={{ padding: '1px 7px', fontSize: '10.5px', lineHeight: 1.3, color: '#B42318' }}
+          title="Remove figure from question"
+          aria-label="Remove figure"
+        >
+          ×
+        </button>
+      </div>
+
+      {editingCaption && (
+        <div
+          data-editor-only="true"
+          className="nx-editor-only"
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            display: 'flex',
+            gap: '6px',
+            alignItems: 'center',
+            marginBottom: '6px',
+            background: '#F4F6FA',
+            padding: '5px 8px',
+            borderRadius: '8px',
+            border: '1px solid #DCE2EC',
+          }}
+        >
+          <input
+            type="text"
+            value={captionDraft}
+            placeholder="Caption text..."
+            onChange={(e) => setCaptionDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') { e.preventDefault(); commitCaption(); }
+              else if (e.key === 'Escape') { setEditingCaption(false); }
+            }}
+            style={{
+              flex: 1,
+              fontSize: '12px',
+              padding: '4px 8px',
+              borderRadius: '6px',
+              border: '1px solid #C9D2E4',
+            }}
+          />
+          <button type="button" className="btn btn-primary btn-sm" style={{ padding: '3px 9px', fontSize: '11px' }} onClick={commitCaption}>
+            Save
+          </button>
+        </div>
+      )}
+
+      {resolvedSrc ? (
+        <img
+          className="nx-figure-img"
+          src={resolvedSrc}
+          alt={caption || title || `Figure ${num}`}
+          style={{
+            width: 'auto',
+            maxWidth: `${effectivePct}%`,
+            maxHeight: '89mm',
+            height: 'auto',
+            objectFit: 'contain',
+            background: 'transparent',
+          }}
+        />
+      ) : (
+        <div style={{ padding: '12px', border: '1px dashed #999', fontSize: '11pt' }}>
+          [Figure unavailable]
+        </div>
+      )}
+      <figcaption className="nx-figure-caption">{fullCaption}</figcaption>
+    </NodeViewWrapper>
+  );
+};

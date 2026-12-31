@@ -344,9 +344,14 @@ public class ExamSlotValidatorService {
                             + maxSent + " sentences (found " + sentences + ").");
                 }
                 int words = countWords(sText);
-                if (slot.marks >= 13 && words < ("MAIN".equals(part) ? 8 : rules.partBLongAnswerMinWords)) {
-                    res.violations.add(slot.marks + "-mark single question is too short (" + words
-                            + " < " + ("MAIN".equals(part) ? 8 : rules.partBLongAnswerMinWords) + " words). Expand with expected analysis or illustration.");
+                boolean hasFigure = content.figure != null
+                        || (instruction != null && instruction.intent != null && instruction.intent.constraints != null
+                        && Boolean.TRUE.equals(instruction.intent.constraints.figureRequired));
+                int baseMin = "MAIN".equals(part) ? 8 : rules.partBLongAnswerMinWords;
+                int minWords = hasFigure ? Math.max(8, (int) Math.ceil(baseMin * 0.70)) : baseMin;
+                if (slot.marks >= 13 && words < minWords) {
+                    res.violations.add(slot.marks + "-mark question is too brief (" + words + " < " + minWords
+                            + " words). Add the data or attach a figure, or expand the required analysis.");
                 }
                 if (!allowLongerOverride) {
                     if ("B".equals(part) && words > rules.partBSingleMaxWords) {
@@ -832,6 +837,65 @@ public class ExamSlotValidatorService {
         return "";
     }
 
+    /**
+     * Validates that every numeric measurement/magnitude mentioned in a figure-based question
+     * exists in the figure's confirmed facts (allows small structural indices such as 1..30 or step counts).
+     */
+    public boolean validateFigureFactsOnly(SlotContent content,
+                                           com.nandhatech.nexusobe.dto.figure.FigureDtos.FigureFactsDto facts,
+                                           List<String> outErrors) {
+        if (content == null || facts == null) return true;
+        Set<String> allowedNumbers = new HashSet<>();
+        if (facts.values != null) {
+            for (var v : facts.values) {
+                if (v == null) continue;
+                collectNumericTokens(v.name, allowedNumbers);
+                collectNumericTokens(v.value, allowedNumbers);
+            }
+        }
+        if (facts.labels != null) {
+            for (String l : facts.labels) collectNumericTokens(l, allowedNumbers);
+        }
+        collectNumericTokens(facts.structure, allowedNumbers);
+        if (allowedNumbers.isEmpty()) return true;
+
+        String combined = flattenSlotText(content);
+        java.util.regex.Matcher m = NUMERIC_VALUE_UNIT_PATTERN.matcher(combined);
+        List<String> ungrounded = new ArrayList<>();
+        while (m.find()) {
+            java.util.regex.Matcher nm = Pattern.compile("\\d+(?:\\.\\d+)?").matcher(m.group());
+            if (nm.find()) {
+                String num = normalizeNumToken(nm.group());
+                if (!allowedNumbers.contains(num)) {
+                    ungrounded.add(m.group().trim());
+                }
+            }
+        }
+        if (!ungrounded.isEmpty()) {
+            if (outErrors != null) {
+                outErrors.add("FIGURE_FACTS_ONLY: Value(s) not found in diagram facts: " + String.join(", ", ungrounded));
+            }
+            return false;
+        }
+        return true;
+    }
+
+    private void collectNumericTokens(String text, Set<String> out) {
+        if (text == null || text.isBlank()) return;
+        java.util.regex.Matcher nm = Pattern.compile("\\d+(?:\\.\\d+)?").matcher(text);
+        while (nm.find()) {
+            out.add(normalizeNumToken(nm.group()));
+        }
+    }
+
+    private String normalizeNumToken(String raw) {
+        try {
+            return new java.math.BigDecimal(raw).stripTrailingZeros().toPlainString();
+        } catch (Exception e) {
+            return raw;
+        }
+    }
+
     private boolean isRelevantToTopicOrUnit(String questionText, String topic, String unitTitle) {
         String qLower = questionText.toLowerCase(Locale.ROOT);
         Set<String> topicTokens = extractTopicKeywords(topic);
@@ -887,6 +951,30 @@ public class ExamSlotValidatorService {
 
     public int countSentences(String text) {
         return Math.max(text == null || text.isBlank() ? 0 : 1, splitSentencesList(text).size());
+    }
+
+    public static final Pattern CALCULATION_ACTION_PATTERN = Pattern.compile(
+            "\\b(calculate|find|determine|compute)\\b", Pattern.CASE_INSENSITIVE
+    );
+    public static final Pattern NUMERIC_VALUE_UNIT_PATTERN = Pattern.compile(
+            "\\b\\d+(?:\\.\\d+)?\\s*(?:mm|cm|m|km|deg|degrees|°|%|ms|sec|s|hz|khz|mhz|ghz|bytes?|kb|mb|gb|tb|kv|mv|v|ma|a|kw|mw|w|ohm|ohms|Ω|kΩ|mΩ|kg|g|mg|kn|n|pa|kpa|mpa|gpa|kj|j|k|rpm|mol|atm|bar|rad|min|hrs?|hours?|students?|nodes?|packets?|items?|samples?|records?|rows?|trials?|bits?|bps|kbps|mbps)\\b",
+            Pattern.CASE_INSENSITIVE
+    );
+
+    /**
+     * Soft compliance check: flags calculation stems using calculate/find/determine/compute
+     * that supply fewer than two numeric values with units and have no attached figure or table.
+     */
+    public boolean hasNumericDataMissingWarning(SlotContent content) {
+        if (content == null) return false;
+        if (content.figure != null && content.figure.figureId != null) return false;
+        if (content.table != null && content.table.rows != null && !content.table.rows.isEmpty()) return false;
+        String combined = flattenSlotText(content);
+        if (!CALCULATION_ACTION_PATTERN.matcher(combined).find()) return false;
+        Matcher m = NUMERIC_VALUE_UNIT_PATTERN.matcher(combined);
+        int count = 0;
+        while (m.find()) count++;
+        return count < 2;
     }
 
     public int countWords(String text) {

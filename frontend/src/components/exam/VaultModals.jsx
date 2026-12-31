@@ -66,7 +66,12 @@ export async function downloadExamDocxWithVault({
   }
 
   const mathWarn = res.headers.get('X-Docx-Math-Warnings');
-  if (mathWarn) {
+  const figWarn = res.headers.get('X-Docx-Figure-Warnings');
+  if (figWarn && mathWarn) {
+    toast?.(`Word exported with warnings — ${figWarn} | Complex LaTeX kept as text: ${mathWarn}`, 'warning');
+  } else if (figWarn) {
+    toast?.(`Word exported — ${figWarn}`, 'warning');
+  } else if (mathWarn) {
     toast?.(`Word exported — complex LaTeX kept as text: ${mathWarn}`, 'warning');
   } else {
     toast?.('Word (.docx) downloaded.', 'success');

@@ -4,9 +4,11 @@ import com.nandhatech.nexusobe.model.Exam;
 import com.nandhatech.nexusobe.model.PaperLanguage;
 import com.nandhatech.nexusobe.model.VaultState;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -71,4 +73,9 @@ public interface ExamRepository extends JpaRepository<Exam, Long> {
     List<Exam> findByStatusIgnoreCase(String status);
     List<Exam> findByVaultState(VaultState vaultState);
     List<Exam> findByFaculty_IdAndPaperCodeContainingIgnoreCaseOrderByUpdatedAtDesc(Long facultyId, String paperCode);
+
+    @Modifying
+    @Transactional
+    @Query("UPDATE Exam e SET e.lockedByUserId = null, e.lockedByName = null, e.lockExpiresAt = null WHERE e.id = :examId AND e.lockedByUserId IS NOT NULL")
+    int clearLegacyLockColumns(@Param("examId") Long examId);
 }

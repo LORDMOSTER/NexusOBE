@@ -1,0 +1,173 @@
+[
+  {
+    "id": "largest-three",
+    "title": "Largest of Three Numbers",
+    "difficulty": 1,
+    "topicKeywords": ["largest", "maximum", "three numbers", "compare", "branching", "conditional"],
+    "traceSampleInput": "a = 14, b = 27, c = 9",
+    "traceExpectedOutput": "Print 27 (a > b is false; b > c is true, so max = b = 27).",
+    "nodes": [
+      { "id": "n1", "kind": "START", "text": "Start" },
+      { "id": "n2", "kind": "IO", "text": "Read a, b, c" },
+      { "id": "n3", "kind": "DECISION", "text": "Is a > b?" },
+      { "id": "n4", "kind": "DECISION", "text": "Is a > c?" },
+      { "id": "n5", "kind": "DECISION", "text": "Is b > c?" },
+      { "id": "n6", "kind": "IO", "text": "Print a" },
+      { "id": "n7", "kind": "IO", "text": "Print b" },
+      { "id": "n8", "kind": "IO", "text": "Print c" },
+      { "id": "n9", "kind": "END", "text": "Stop" }
+    ],
+    "edges": [
+      { "from": "n1", "to": "n2", "label": "" },
+      { "from": "n2", "to": "n3", "label": "" },
+      { "from": "n3", "to": "n4", "label": "Yes" },
+      { "from": "n3", "to": "n5", "label": "No" },
+      { "from": "n4", "to": "n6", "label": "Yes" },
+      { "from": "n4", "to": "n8", "label": "No" },
+      { "from": "n5", "to": "n7", "label": "Yes" },
+      { "from": "n5", "to": "n8", "label": "No" },
+      { "from": "n6", "to": "n9", "label": "" },
+      { "from": "n7", "to": "n9", "label": "" },
+      { "from": "n8", "to": "n9", "label": "" }
+    ]
+  },
+  {
+    "id": "factorial",
+    "title": "Factorial of N",
+    "difficulty": 2,
+    "topicKeywords": ["factorial", "loop", "iteration", "product"],
+    "traceSampleInput": "N = 4",
+    "traceExpectedOutput": "Print 24 (1 * 2 * 3 * 4 = 24).",
+    "nodes": [
+      { "id": "n1", "kind": "START", "text": "Start" },
+      { "id": "n2", "kind": "IO", "text": "Read N" },
+      { "id": "n3", "kind": "PROCESS", "text": "fact = 1, i = 1" },
+      { "id": "n4", "kind": "DECISION", "text": "Is i <= N?" },
+      { "id": "n5", "kind": "PROCESS", "text": "fact = fact * i" },
+      { "id": "n6", "kind": "PROCESS", "text": "i = i + 1" },
+      { "id": "n7", "kind": "IO", "text": "Print fact" },
+      { "id": "n8", "kind": "END", "text": "Stop" }
+    ],
+    "edges": [
+      { "from": "n1", "to": "n2", "label": "" },
+      { "from": "n2", "to": "n3", "label": "" },
+      { "from": "n3", "to": "n4", "label": "" },
+      { "from": "n4", "to": "n5", "label": "Yes" },
+      { "from": "n5", "to": "n6", "label": "" },
+      { "from": "n6", "to": "n4", "label": "" },
+      { "from": "n4", "to": "n7", "label": "No" },
+      { "from": "n7", "to": "n8", "label": "" }
+    ]
+  },
+  {
+    "id": "prime-check",
+    "title": "Prime Number Check",
+    "difficulty": 3,
+    "topicKeywords": ["prime", "divisor", "modulo", "loop"],
+    "traceSampleInput": "n = 7",
+    "traceExpectedOutput": "Print Prime (i checks 2, 3 without dividing 7; i = 4 fails i * i <= 7).",
+    "nodes": [
+      { "id": "n1", "kind": "START", "text": "Start" },
+      { "id": "n2", "kind": "IO", "text": "Read n" },
+      { "id": "n3", "kind": "PROCESS", "text": "i = 2, flag = 1" },
+      { "id": "n4", "kind": "DECISION", "text": "Is i * i <= n?" },
+      { "id": "n5", "kind": "DECISION", "text": "Is n % i == 0?" },
+      { "id": "n6", "kind": "PROCESS", "text": "flag = 0" },
+      { "id": "n7", "kind": "PROCESS", "text": "i = i + 1" },
+      { "id": "n8", "kind": "DECISION", "text": "Is flag == 1?" },
+      { "id": "n9", "kind": "IO", "text": "Print Prime" },
+      { "id": "n10", "kind": "IO", "text": "Print Not Prime" },
+      { "id": "n11", "kind": "END", "text": "Stop" }
+    ],
+    "edges": [
+      { "from": "n1", "to": "n2", "label": "" },
+      { "from": "n2", "to": "n3", "label": "" },
+      { "from": "n3", "to": "n4", "label": "" },
+      { "from": "n4", "to": "n5", "label": "Yes" },
+      { "from": "n4", "to": "n8", "label": "No" },
+      { "from": "n5", "to": "n6", "label": "Yes" },
+      { "from": "n5", "to": "n7", "label": "No" },
+      { "from": "n6", "to": "n8", "label": "" },
+      { "from": "n7", "to": "n4", "label": "" },
+      { "from": "n8", "to": "n9", "label": "Yes" },
+      { "from": "n8", "to": "n10", "label": "No" },
+      { "from": "n9", "to": "n11", "label": "" },
+      { "from": "n10", "to": "n11", "label": "" }
+    ]
+  },
+  {
+    "id": "sum-of-digits",
+    "title": "Sum of Digits of a Number",
+    "difficulty": 2,
+    "topicKeywords": ["sum", "digits", "while loop", "modulo"],
+    "traceSampleInput": "n = 245",
+    "traceExpectedOutput": "Print 11 (5 + 4 + 2 = 11).",
+    "nodes": [
+      { "id": "n1", "kind": "START", "text": "Start" },
+      { "id": "n2", "kind": "IO", "text": "Read n" },
+      { "id": "n3", "kind": "PROCESS", "text": "sum = 0" },
+      { "id": "n4", "kind": "DECISION", "text": "Is n > 0?" },
+      { "id": "n5", "kind": "PROCESS", "text": "d = n % 10" },
+      { "id": "n6", "kind": "PROCESS", "text": "sum = sum + d" },
+      { "id": "n7", "kind": "PROCESS", "text": "n = n / 10" },
+      { "id": "n8", "kind": "IO", "text": "Print sum" },
+      { "id": "n9", "kind": "END", "text": "Stop" }
+    ],
+    "edges": [
+      { "from": "n1", "to": "n2", "label": "" },
+      { "from": "n2", "to": "n3", "label": "" },
+      { "from": "n3", "to": "n4", "label": "" },
+      { "from": "n4", "to": "n5", "label": "Yes" },
+      { "from": "n5", "to": "n6", "label": "" },
+      { "from": "n6", "to": "n7", "label": "" },
+      { "from": "n7", "to": "n4", "label": "" },
+      { "from": "n4", "to": "n8", "label": "No" },
+      { "from": "n8", "to": "n9", "label": "" }
+    ]
+  },
+  {
+    "id": "even-or-odd",
+    "title": "Even or Odd Check",
+    "difficulty": 1,
+    "topicKeywords": ["even", "odd", "divisible", "branch"],
+    "traceSampleInput": "n = 15",
+    "traceExpectedOutput": "Print Odd (15 % 2 = 1 != 0).",
+    "nodes": [
+      { "id": "n1", "kind": "START", "text": "Start" },
+      { "id": "n2", "kind": "IO", "text": "Read n" },
+      { "id": "n3", "kind": "DECISION", "text": "Is n % 2 == 0?" },
+      { "id": "n4", "kind": "IO", "text": "Print Even" },
+      { "id": "n5", "kind": "IO", "text": "Print Odd" },
+      { "id": "n6", "kind": "END", "text": "Stop" }
+    ],
+    "edges": [
+      { "from": "n1", "to": "n2", "label": "" },
+      { "from": "n2", "to": "n3", "label": "" },
+      { "from": "n3", "to": "n4", "label": "Yes" },
+      { "from": "n3", "to": "n5", "label": "No" },
+      { "from": "n4", "to": "n6", "label": "" },
+      { "from": "n5", "to": "n6", "label": "" }
+    ]
+  },
+  {
+    "id": "simple-interest",
+    "title": "Simple Interest Calculation",
+    "difficulty": 1,
+    "topicKeywords": ["simple interest", "arithmetic", "sequence", "formula"],
+    "traceSampleInput": "P = 1000, R = 5, T = 2",
+    "traceExpectedOutput": "Print SI = 100 (1000 * 5 * 2 / 100).",
+    "nodes": [
+      { "id": "n1", "kind": "START", "text": "Start" },
+      { "id": "n2", "kind": "IO", "text": "Read P, R, T" },
+      { "id": "n3", "kind": "PROCESS", "text": "SI = (P * R * T) / 100" },
+      { "id": "n4", "kind": "IO", "text": "Print SI" },
+      { "id": "n5", "kind": "END", "text": "Stop" }
+    ],
+    "edges": [
+      { "from": "n1", "to": "n2", "label": "" },
+      { "from": "n2", "to": "n3", "label": "" },
+      { "from": "n3", "to": "n4", "label": "" },
+      { "from": "n4", "to": "n5", "label": "" }
+    ]
+  }
+]

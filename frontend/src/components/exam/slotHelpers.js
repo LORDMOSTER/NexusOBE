@@ -119,10 +119,29 @@ function parseQuestionsCellToSlotContent(qCellNode, schema) {
     }
   });
 
+  // Extract embedded FigureBlock if present
+  let figure = null;
+  const figHolder = domWrap.querySelector('figure[data-type="figure-block"], div[data-type="figure-block"]');
+  if (figHolder) {
+    const rawFid = figHolder.getAttribute('data-figure-id');
+    const fidNum = rawFid ? Number(rawFid) : null;
+    figure = {
+      figureId: rawFid && !Number.isNaN(fidNum) ? fidNum : rawFid,
+      caption: figHolder.getAttribute('data-caption') || '',
+      widthSize: figHolder.getAttribute('data-width-size') || 'M',
+      widthPercent: parseInt(figHolder.getAttribute('data-width-percent') || '65', 10) || 65,
+      alignment: figHolder.getAttribute('data-alignment') || 'center',
+      factsConfirmed: figHolder.getAttribute('data-facts-confirmed') === 'true',
+      src: figHolder.getAttribute('data-src') || '',
+      title: figHolder.getAttribute('data-title') || '',
+    };
+  }
+
   return {
     stem: stemLines.join(' ').trim(),
     subparts,
     table,
+    figure,
   };
 }
 
@@ -385,6 +404,8 @@ export function computeLiveCompliance(editor, examPlan, slotMetaMap = {}, fallba
 
     // Light real-time manual edit checks merged with backend audit violations
     const liveViolations = Array.isArray(meta.violations) ? [...meta.violations] : [];
+    const liveWarningCodes = Array.isArray(meta.warningCodes) ? [...meta.warningCodes] : [];
+    const liveWarnings = Array.isArray(meta.warnings) ? [...meta.warnings] : [];
     if (!qText || qText.startsWith('[QUESTION_')) {
       if (!liveViolations.some((v) => v.includes('empty') || v.includes('placeholder'))) {
         liveViolations.push('Question slot has empty or placeholder text.');
@@ -393,6 +414,23 @@ export function computeLiveCompliance(editor, examPlan, slotMetaMap = {}, fallba
       const words = qText.split(/\s+/).filter(Boolean).length;
       if (words > 25 && !liveViolations.some((v) => v.includes('25 words'))) {
         liveViolations.push(`Part A exceeds 25 words (${words} words).`);
+      }
+    }
+
+    // Soft check: calculation verbs with missing numeric data and no attached figure or table
+    let hasVisualMedia = false;
+    r.node.child(1).descendants((child) => {
+      if (child.type.name === 'figureBlock' || child.type.name === 'table') {
+        hasVisualMedia = true;
+        return false;
+      }
+      return true;
+    });
+    if (!hasVisualMedia && /\b(calculate|find|determine|compute)\b/i.test(qText)) {
+      const valMatches = qText.match(/[-+]?\d+(?:\.\d+)?\s*(?:v|mv|kv|a|ma|ka|ohm|kohm|mohm|hz|khz|mhz|ghz|w|kw|mw|j|kj|mj|s|ms|us|ns|m|cm|mm|km|kg|g|mg|k|c|f|n|kn|pa|kpa|mpa|gpa|rad|deg|bit|bits|byte|bytes|kb|mb|gb|tb|bps|kbps|mbps|gbps|rpm|db|%|Ω)\b/gi) || [];
+      if (valMatches.length < 2 && !liveWarningCodes.includes('NUMERIC_DATA_MISSING')) {
+        liveWarningCodes.push('NUMERIC_DATA_MISSING');
+        liveWarnings.push('Calculation verb used without enough numerical data, a table, or an attached figure.');
       }
     }
 
@@ -416,6 +454,8 @@ export function computeLiveCompliance(editor, examPlan, slotMetaMap = {}, fallba
       finalValid: liveViolations.length === 0 && !meta.needsReview,
       needsReview: needsRev,
       violations: liveViolations,
+      warningCodes: liveWarningCodes,
+      warnings: liveWarnings,
       maxSimilarity: maxSim,
       matchedDuplicate: meta.matchedDuplicate || null,
     });
@@ -477,4 +517,165 @@ export function computeLiveCompliance(editor, examPlan, slotMetaMap = {}, fallba
     ),
     slotLogs,
   };
+}
+
+/**
+ * Counts all FigureBlock nodes currently placed inside the TipTap paper.
+ */
+export function countFiguresInEditor(editor) {
+  if (!editor) return 0;
+  let count = 0;
+  editor.state.doc.descendants((node) => {
+    if (node.type.name === 'figureBlock') count += 1;
+  });
+  return count;
+}
+
+/**
+ * Lists selectable non-OR question slots currently inside the TipTap table.
+ */
+export function listEditorQuestionSlots(editor) {
+  if (!editor) return [];
+  const out = [];
+  editor.state.doc.descendants((node) => {
+    if (node.type.name === 'tableRow') {
+      const sid = resolveRowSlotId(node);
+      if (sid && !sid.endsWith('-or')) {
+        const qNo = node.childCount >= 1 ? node.child(0).textContent.trim() : sid;
+        out.push({ slotId: sid, label: formatSlotChipLabel(sid) || qNo });
+      }
+      return false;
+    }
+    return true;
+  });
+  return out;
+}
+
+/**
+ * Inserts (or replaces) a FigureBlock inside the target slot's Question cell,
+ * placed directly under the stem paragraphs and ABOVE any sub-parts or sub-tables.
+ */
+export function insertFigureIntoSlot(editor, targetSlotId, figAttrs) {
+  if (!editor || !targetSlotId || !figAttrs) return false;
+  const { state, view } = editor;
+  const { doc, schema } = state;
+  const figureType = schema.nodes.figureBlock;
+  if (!figureType) return false;
+
+  const rowsInfo = [];
+  doc.descendants((node, pos) => {
+    if (node.type.name === 'tableRow') {
+      rowsInfo.push({ node, pos, slotId: resolveRowSlotId(node) });
+      return false;
+    }
+    return true;
+  });
+
+  const targetRowInfo = rowsInfo.find((r) => r.slotId === targetSlotId);
+  if (!targetRowInfo || targetRowInfo.node.childCount < 2) return false;
+
+  const qCellNode = targetRowInfo.node.child(1);
+  const qCellContentStart = targetRowInfo.pos + 1 + targetRowInfo.node.child(0).nodeSize + 1;
+
+  // Locate existing figureBlock (replace) OR position immediately after last stem paragraph & before first subPart/table
+  let existingFrom = null;
+  let existingTo = null;
+  let insertPos = qCellContentStart;
+  let offset = 0;
+
+  qCellNode.forEach((child) => {
+    const childStart = qCellContentStart + offset;
+    const childEnd = childStart + child.nodeSize;
+    if (child.type.name === 'figureBlock' && existingFrom === null) {
+      existingFrom = childStart;
+      existingTo = childEnd;
+    } else if (child.type.name === 'paragraph' && existingFrom === null) {
+      // Advance insertPos past stem paragraphs (unless an existing subPart/slotDataTable was already crossed)
+      insertPos = childEnd;
+    }
+    offset += child.nodeSize;
+  });
+
+  // If no existing figureBlock, re-scan to place strictly before the first subPart or slotDataTable
+  if (existingFrom === null) {
+    let off = 0;
+    let firstSpecialPos = null;
+    qCellNode.forEach((child) => {
+      const cStart = qCellContentStart + off;
+      if (firstSpecialPos === null && (child.type.name === 'subPart' || child.type.name === 'slotDataTable')) {
+        firstSpecialPos = cStart;
+      }
+      off += child.nodeSize;
+    });
+    if (firstSpecialPos !== null) {
+      insertPos = firstSpecialPos;
+    }
+  }
+
+  const figNode = figureType.create({
+    figureId: figAttrs.figureId ?? figAttrs.id ?? null,
+    src: figAttrs.src || figAttrs.imageUrl || (figAttrs.figureId ? `/api/figures/${figAttrs.figureId}/image` : ''),
+    title: figAttrs.title || '',
+    caption: figAttrs.caption != null ? figAttrs.caption : (figAttrs.title || ''),
+    figureNumber: 1,
+    widthSize: figAttrs.widthSize || 'M',
+    widthPercent: figAttrs.widthPercent || 65,
+    alignment: figAttrs.alignment || 'center',
+    factsConfirmed: Boolean(figAttrs.factsConfirmed),
+    generated: Boolean(figAttrs.generated),
+    verifiedByFaculty: Boolean(figAttrs.verifiedByFaculty),
+  });
+
+  let tr = state.tr;
+  if (existingFrom !== null && existingTo !== null) {
+    tr = tr.replaceWith(existingFrom, existingTo, figNode);
+  } else {
+    tr = tr.insert(insertPos, figNode);
+  }
+  tr.setMeta('addToHistory', true);
+  view.dispatch(tr);
+  return true;
+}
+
+/**
+ * Removes any FigureBlock attached to the target slot row.
+ */
+export function removeFigureFromSlot(editor, targetSlotId) {
+  if (!editor || !targetSlotId) return false;
+  const { state, view } = editor;
+  const { doc } = state;
+
+  let targetRowInfo = null;
+  doc.descendants((node, pos) => {
+    if (node.type.name === 'tableRow') {
+      if (resolveRowSlotId(node) === targetSlotId) {
+        targetRowInfo = { node, pos };
+        return false;
+      }
+      return false;
+    }
+    return true;
+  });
+
+  if (!targetRowInfo || targetRowInfo.node.childCount < 2) return false;
+  const qCellNode = targetRowInfo.node.child(1);
+  const qCellContentStart = targetRowInfo.pos + 1 + targetRowInfo.node.child(0).nodeSize + 1;
+
+  const ranges = [];
+  let off = 0;
+  qCellNode.forEach((child) => {
+    if (child.type.name === 'figureBlock') {
+      ranges.push([qCellContentStart + off, qCellContentStart + off + child.nodeSize]);
+    }
+    off += child.nodeSize;
+  });
+
+  if (ranges.length === 0) return false;
+  let tr = state.tr;
+  for (let i = ranges.length - 1; i >= 0; i--) {
+    tr = tr.delete(ranges[i][0], ranges[i][1]);
+  }
+  tr.setMeta('addToHistory', true);
+  view.dispatch(tr);
+  return true;
 }

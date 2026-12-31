@@ -4,7 +4,7 @@ import { TableRow } from '@tiptap/extension-table-row';
 import { TableCell } from '@tiptap/extension-table-cell';
 import { TableHeader } from '@tiptap/extension-table-header';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
-import { InlineMathNodeView, SlotDataTableNodeView, SubPartNodeView, McqBlockNodeView } from './SlotNodeViews';
+import { InlineMathNodeView, SlotDataTableNodeView, SubPartNodeView, McqBlockNodeView, FigureBlockNodeView } from './SlotNodeViews';
 import { createPaginationPlugin } from './paperPagination';
 
 /**
@@ -135,7 +135,12 @@ export function prepareExamHtmlForEditor(html) {
         // Convert nested tables inside question cell into atomic SlotDataTable nodes
         const qCell = cells.length >= 2 ? cells[1] : null;
         if (qCell) {
-          qCell.querySelectorAll('table').forEach((subTbl) => {
+          qCell.querySelectorAll('figure[data-type="figure-block"], div[data-type="figure-block"]').forEach((figEl) => {
+            const fid = figEl.getAttribute('data-figure-id') || '';
+            const rawSrc = figEl.getAttribute('data-src') || figEl.querySelector('img')?.getAttribute('src') || (fid ? `/api/figures/${fid}/image` : '');
+            if (rawSrc && !figEl.getAttribute('data-src')) figEl.setAttribute('data-src', rawSrc);
+          });
+          qCell.querySelectorAll('table:not(.nx-slot-subtable), table.nx-slot-subtable').forEach((subTbl) => {
             const subRows = Array.from(subTbl.querySelectorAll('tr'));
             let headers = [];
             const dataRows = [];
@@ -588,5 +593,167 @@ export const McqBlock = Node.create({
 
   addNodeView() {
     return ReactNodeViewRenderer(McqBlockNodeView);
+  },
+});
+
+const FIGURE_WIDTH_BY_SIZE = { S: 40, M: 65, L: 90 };
+
+/**
+ * Atomic block node for course diagrams / uploaded figures placed inside a question cell.
+ * Survives TipTap serialization, autosave, Save as Copy, snapshot restore, PDF preview/export,
+ * and Word (.docx) export. Automatically numbers captions ("Fig. 1", "Fig. 2", ...) in document order.
+ */
+export const FigureBlock = Node.create({
+  name: 'figureBlock',
+  group: 'block',
+  atom: true,
+
+  addAttributes() {
+    return {
+      figureId: {
+        default: null,
+        parseHTML: (el) => {
+          const v = el.getAttribute('data-figure-id');
+          if (!v) return null;
+          const n = Number(v);
+          return Number.isNaN(n) ? v : n;
+        },
+      },
+      src: {
+        default: '',
+        parseHTML: (el) => el.getAttribute('data-src') || el.querySelector('img')?.getAttribute('src') || '',
+      },
+      title: {
+        default: '',
+        parseHTML: (el) => el.getAttribute('data-title') || el.querySelector('img')?.getAttribute('alt') || '',
+      },
+      caption: {
+        default: '',
+        parseHTML: (el) => {
+          const attr = el.getAttribute('data-caption');
+          if (attr != null) return attr;
+          const capText = el.querySelector('figcaption')?.textContent || '';
+          return capText.replace(/^Fig\.?\s*\d+\s*[—:\-]?\s*/i, '').trim();
+        },
+      },
+      figureNumber: {
+        default: 1,
+        parseHTML: (el) => {
+          const n = parseInt(el.getAttribute('data-figure-number') || '1', 10);
+          return Number.isNaN(n) || n < 1 ? 1 : n;
+        },
+      },
+      widthSize: {
+        default: 'M',
+        parseHTML: (el) => (el.getAttribute('data-width-size') || 'M').toUpperCase(),
+      },
+      widthPercent: {
+        default: 65,
+        parseHTML: (el) => {
+          const p = parseInt(el.getAttribute('data-width-percent') || '65', 10);
+          return Number.isNaN(p) ? 65 : Math.max(25, Math.min(95, p));
+        },
+      },
+      alignment: {
+        default: 'center',
+        parseHTML: (el) => el.getAttribute('data-alignment') || 'center',
+      },
+      factsConfirmed: {
+        default: false,
+        parseHTML: (el) => el.getAttribute('data-facts-confirmed') === 'true',
+      },
+      generated: {
+        default: false,
+        parseHTML: (el) => el.getAttribute('data-generated') === 'true',
+      },
+      verifiedByFaculty: {
+        default: false,
+        parseHTML: (el) => el.getAttribute('data-verified-by-faculty') === 'true',
+      },
+    };
+  },
+
+  parseHTML() {
+    return [
+      { tag: 'figure[data-type="figure-block"]', priority: 80 },
+      { tag: 'div[data-type="figure-block"]', priority: 75 },
+    ];
+  },
+
+  renderHTML({ node }) {
+    const id = node.attrs.figureId != null ? String(node.attrs.figureId) : '';
+    const rawSrc = node.attrs.src || (id ? `/api/figures/${id}/image` : '');
+    const fullSrc = rawSrc.startsWith('/') ? `http://localhost:8080${rawSrc}` : rawSrc;
+    const size = ['S', 'M', 'L'].includes(String(node.attrs.widthSize || '').toUpperCase())
+      ? String(node.attrs.widthSize).toUpperCase()
+      : 'M';
+    const pct = Number(node.attrs.widthPercent) || FIGURE_WIDTH_BY_SIZE[size] || 65;
+    const align = ['left', 'center', 'right'].includes(node.attrs.alignment) ? node.attrs.alignment : 'center';
+    const num = Number(node.attrs.figureNumber) > 0 ? Number(node.attrs.figureNumber) : 1;
+    const caption = String(node.attrs.caption || '');
+    const captionText = caption ? `Fig. ${num} — ${caption}` : `Fig. ${num}`;
+
+    return [
+      'figure',
+      {
+        class: 'nx-figure-block',
+        'data-type': 'figure-block',
+        'data-figure-id': id,
+        'data-src': rawSrc,
+        'data-title': String(node.attrs.title || ''),
+        'data-caption': caption,
+        'data-figure-number': String(num),
+        'data-width-size': size,
+        'data-width-percent': String(pct),
+        'data-alignment': align,
+        'data-facts-confirmed': node.attrs.factsConfirmed ? 'true' : 'false',
+        'data-generated': node.attrs.generated ? 'true' : 'false',
+        'data-verified-by-faculty': node.attrs.verifiedByFaculty ? 'true' : 'false',
+        style: `text-align:${align};`,
+      },
+      [
+        'img',
+        {
+          class: 'nx-figure-img',
+          src: fullSrc,
+          alt: caption || String(node.attrs.title || `Figure ${num}`),
+          style: `width:auto;max-width:${pct}%;max-height:89mm;height:auto;object-fit:contain;background:transparent;`,
+        },
+      ],
+      ['figcaption', { class: 'nx-figure-caption' }, captionText],
+    ];
+  },
+
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: new PluginKey('nxFigureAutoNumber'),
+        appendTransaction(transactions, _oldState, newState) {
+          const docChanged = transactions.some((tr) => tr.docChanged);
+          if (!docChanged) return null;
+          let seq = 0;
+          let tr = newState.tr;
+          let modified = false;
+          newState.doc.descendants((node, pos) => {
+            if (node.type.name === 'figureBlock') {
+              seq += 1;
+              if (node.attrs.figureNumber !== seq) {
+                tr = tr.setNodeMarkup(pos, undefined, { ...node.attrs, figureNumber: seq });
+                modified = true;
+              }
+              return false;
+            }
+            return true;
+          });
+          if (!modified) return null;
+          tr.setMeta('addToHistory', false);
+          return tr;
+        },
+      }),
+    ];
+  },
+
+  addNodeView() {
+    return ReactNodeViewRenderer(FigureBlockNodeView);
   },
 });

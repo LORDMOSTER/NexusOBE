@@ -48,6 +48,9 @@ public class ExamSnapshotService {
     private final ActivityLogger activityLogger;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
+    @Autowired(required = false)
+    private ExamEditLockService examEditLockService;
+
     @Autowired
     public ExamSnapshotService(ExamSnapshotRepository snapshotRepository,
                                ExamRepository examRepository,
@@ -106,6 +109,11 @@ public class ExamSnapshotService {
 
     @Transactional
     public Map<String, Object> restoreVersion(Long examId, int versionNo, Long callerUserId, String callerFacultyId) {
+        return restoreVersion(examId, versionNo, callerUserId, callerFacultyId, null);
+    }
+
+    @Transactional
+    public Map<String, Object> restoreVersion(Long examId, int versionNo, Long callerUserId, String callerFacultyId, String clientSessionId) {
         Faculty caller = callerIdentityService.resolveRequiredCaller(callerUserId, callerFacultyId);
         Exam exam = examRepository.findById(examId)
                 .orElseThrow(() -> new ResourceNotFoundException("Exam not found: " + examId));
@@ -114,8 +122,16 @@ public class ExamSnapshotService {
             throw new ForbiddenException("Paper is approved and frozen. Ask your HOD to reopen before restoring versions.");
         }
 
-        // Respect foreign edit lock (423)
-        if (exam.getLockedByUserId() != null
+        // Respect foreign edit lock (423) using the separate lock table cleanly
+        if (examEditLockService != null) {
+            Optional<ExamEditLockService.LockOutcome> lockConflict =
+                    examEditLockService.checkConflictForWrite(exam, caller.getId(), clientSessionId, false);
+            if (lockConflict.isPresent()) {
+                throw new LockedException(lockConflict.get().message != null
+                        ? lockConflict.get().message
+                        : "Exam is currently locked for editing by another user.");
+            }
+        } else if (exam.getLockedByUserId() != null
                 && !Objects.equals(exam.getLockedByUserId(), caller.getId())
                 && exam.getLockExpiresAt() != null
                 && exam.getLockExpiresAt().isAfter(LocalDateTime.now())) {
@@ -144,6 +160,9 @@ public class ExamSnapshotService {
         if (content.containsKey("session") && content.get("session") != null) {
             exam.setSession(String.valueOf(content.get("session")));
         }
+        if (content.containsKey("layoutDensity") && content.get("layoutDensity") != null) {
+            exam.setLayoutDensity(Exam.normalizeLayoutDensity(String.valueOf(content.get("layoutDensity"))));
+        }
         if (content.containsKey("examDate") && content.get("examDate") != null) {
             try {
                 exam.setExamDate(LocalDate.parse(String.valueOf(content.get("examDate"))));
@@ -155,8 +174,8 @@ public class ExamSnapshotService {
         } else {
             exam.setStage("REVIEW");
         }
-        exam.setLastAutosaveAt(LocalDateTime.now());
-        Exam saved = examRepository.save(exam);
+        exam.recordSavedBy(caller.getId(), caller.getFullName(), clientSessionId, LocalDateTime.now());
+        Exam saved = examRepository.saveAndFlush(exam);
 
         if (activityLogger != null) {
             activityLogger.log(
@@ -173,12 +192,15 @@ public class ExamSnapshotService {
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("examId", saved.getId());
+        result.put("version", saved.getVersion());
+        result.put("lastAutosaveAt", saved.getLastAutosaveAt());
         result.put("paperCode", saved.getPaperCode());
         result.put("restoredVersion", versionNo);
         result.put("title", saved.getTitle());
         result.put("htmlContent", saved.getHtmlContent());
         result.put("planJson", saved.getPlanJson());
         result.put("generationReportJson", saved.getGenerationReportJson());
+        result.put("layoutDensity", saved.getLayoutDensity());
         result.put("versions", getVersions(examId, callerUserId, callerFacultyId));
         return result;
     }
@@ -225,6 +247,7 @@ public class ExamSnapshotService {
         map.put("htmlContent", exam.getHtmlContent() != null ? exam.getHtmlContent() : "");
         map.put("planJson", exam.getPlanJson());
         map.put("generationReportJson", exam.getGenerationReportJson());
+        map.put("layoutDensity", exam.getLayoutDensity());
         try {
             return objectMapper.writeValueAsString(map);
         } catch (Exception ex) {

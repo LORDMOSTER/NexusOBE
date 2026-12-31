@@ -8,6 +8,17 @@ import java.util.*;
 @Service
 public class ComplianceReportService {
 
+    private final ExamSlotValidatorService validatorService;
+
+    public ComplianceReportService() {
+        this.validatorService = null;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ComplianceReportService(ExamSlotValidatorService validatorService) {
+        this.validatorService = validatorService;
+    }
+
     public ComplianceReport buildReport(Long examId,
                                         ExamPlan plan,
                                         List<GeneratedSlotResult> results,
@@ -70,6 +81,10 @@ public class ComplianceReportService {
             }
             if (res.translationNeedsReview && res.translationReason != null && !res.translationReason.isBlank()) {
                 summary.violations.add(res.translationReason);
+            }
+            if (validatorService != null && validatorService.hasNumericDataMissingWarning(res.content)) {
+                summary.warningCodes.add("NUMERIC_DATA_MISSING");
+                summary.warnings.add("Calculation question has fewer than two given values with units and no figure — add data or attach a figure.");
             }
             report.slotLogs.add(summary);
 

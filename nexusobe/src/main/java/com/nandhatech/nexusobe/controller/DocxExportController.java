@@ -48,10 +48,13 @@ public class DocxExportController {
             ResponseEntity.BodyBuilder builder = ResponseEntity.ok()
                     .contentType(DOCX_MEDIA_TYPE)
                     .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + payload.filename + "\"")
-                    .header(HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS, "Content-Disposition, X-Docx-Math-Warnings");
+                    .header(HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS, "Content-Disposition, X-Docx-Math-Warnings, X-Docx-Figure-Warnings");
 
             if (payload.mathWarnings != null && !payload.mathWarnings.isEmpty()) {
                 builder.header("X-Docx-Math-Warnings", String.join(" | ", payload.mathWarnings));
+            }
+            if (payload.figureWarnings != null && !payload.figureWarnings.isEmpty()) {
+                builder.header("X-Docx-Figure-Warnings", String.join(" | ", payload.figureWarnings));
             }
             return builder.body(payload.bytes);
         } catch (PaperSealedException ex) {

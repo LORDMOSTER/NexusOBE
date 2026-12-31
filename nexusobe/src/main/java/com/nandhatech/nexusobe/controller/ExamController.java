@@ -16,6 +16,7 @@ import com.nandhatech.nexusobe.service.ActivityLogger;
 import com.nandhatech.nexusobe.service.ArchiveIngestionService;
 import com.nandhatech.nexusobe.service.CourseAllocationService;
 import com.nandhatech.nexusobe.service.ExamCodeService;
+import com.nandhatech.nexusobe.service.ExamEditLockService;
 import com.nandhatech.nexusobe.service.ExamSnapshotService;
 import com.nandhatech.nexusobe.service.RepeatRadarService;
 import com.nandhatech.nexusobe.service.VaultService;
@@ -89,6 +90,9 @@ public class ExamController {
     @Autowired(required = false)
     private com.nandhatech.nexusobe.repository.PaperRequestRepository paperRequestRepository;
 
+    @Autowired(required = false)
+    private ExamEditLockService examEditLockService;
+
     @PostConstruct
     public void dropLegacyNotNullConstraintAndBackfillStage() {
         if (jdbcTemplate == null) return;
@@ -108,6 +112,9 @@ public class ExamController {
         } catch (Exception ignored) {}
         try {
             jdbcTemplate.execute("UPDATE exams SET approval_status = 'NOT_SUBMITTED' WHERE approval_status IS NULL");
+        } catch (Exception ignored) {}
+        try {
+            jdbcTemplate.execute("UPDATE exams SET layout_density = 'NORMAL' WHERE layout_density IS NULL");
         } catch (Exception ignored) {}
     }
 
@@ -129,13 +136,17 @@ public class ExamController {
         public Boolean needsReview;
         public String reviewReason;
         public String paperLanguage;
+        public String layoutDensity;
+        public Long version;
+        public Boolean forceOverwrite;
     }
 
     @PostMapping("/add")
     public ResponseEntity<?> saveOrUpdateExam(@RequestBody SaveExamRequest request,
                                               @RequestHeader(value = "X-User-Id", required = false) Long headerUserId,
                                               @RequestHeader(value = "X-Faculty-Id", required = false) String headerFacultyId,
-                                              @RequestHeader(value = "X-User-Role", required = false) String userRole) {
+                                              @RequestHeader(value = "X-User-Role", required = false) String userRole,
+                                              @RequestHeader(value = "X-Client-Session", required = false) String clientSessionId) {
         if (request == null) {
             return ResponseEntity.badRequest().body(Map.of("error", "Request body is required."));
         }
@@ -170,6 +181,18 @@ public class ExamController {
                         existing.getReleaseAt(),
                         vaultService != null ? vaultService.formatDisplayIst(existing.getReleaseAt()) : "",
                         false);
+            }
+            if (!forceCopy && examEditLockService != null) {
+                Long callerIdForLock = request.teacherId != null ? request.teacherId : headerUserId;
+                Optional<ExamEditLockService.LockOutcome> lockConflict =
+                        examEditLockService.checkConflictForWrite(existing, callerIdForLock, clientSessionId, false);
+                if (lockConflict.isPresent()) {
+                    return ResponseEntity.status(423).body(buildLockConflictBody(lockConflict.get()));
+                }
+            }
+            if (!forceCopy && request.version != null && !Boolean.TRUE.equals(request.forceOverwrite)
+                    && !Objects.equals(existing.getVersion(), request.version)) {
+                return ResponseEntity.status(409).body(buildVersionConflictBody(existing));
             }
         }
         if (courseAllocationService != null) {
@@ -233,6 +256,11 @@ public class ExamController {
         if (request.paperLanguage != null && !request.paperLanguage.isBlank()) {
             exam.setPaperLanguage(PaperLanguage.parseOrDefault(request.paperLanguage));
         }
+        if (request.layoutDensity != null && !request.layoutDensity.isBlank()) {
+            exam.setLayoutDensity(Exam.normalizeLayoutDensity(request.layoutDensity));
+        } else if (exam.getLayoutDensity() == null) {
+            exam.setLayoutDensity("NORMAL");
+        }
 
         LocalDate effectiveDate = parsedDate != null
                 ? parsedDate
@@ -265,17 +293,28 @@ public class ExamController {
                 ? request.examType
                 : examCodeService.inferExamType(exam);
 
-        Exam saved = examCodeService.saveExamWithCodePolicy(
-                exam,
-                previousStatus,
-                courseCode,
-                resolvedExamType,
-                effectiveDate,
-                forceCopy
-        );
         Faculty actor = (headerFacultyId != null && !headerFacultyId.isBlank())
                 ? facultyRepository.findByFacultyId(headerFacultyId.trim()).orElse(faculty)
                 : (headerUserId != null ? facultyRepository.findById(headerUserId).orElse(faculty) : faculty);
+        exam.recordSavedBy(actor != null ? actor.getId() : null, actor != null ? actor.getFullName() : null,
+                clientSessionId, LocalDateTime.now());
+
+        Exam saved;
+        try {
+            saved = examCodeService.saveExamWithCodePolicy(
+                    exam,
+                    previousStatus,
+                    courseCode,
+                    resolvedExamType,
+                    effectiveDate,
+                    forceCopy
+            );
+        } catch (ObjectOptimisticLockingFailureException ex) {
+            Exam fresh = (existing != null && existing.getId() != null)
+                    ? examRepository.findById(existing.getId()).orElse(exam)
+                    : exam;
+            return ResponseEntity.status(409).body(buildVersionConflictBody(fresh));
+        }
         if (examSnapshotService != null) {
             String snapshotReason = "COMPLETED".equalsIgnoreCase(saved.getStatus()) ? "COMPLETED" : "MANUAL_SAVE";
             examSnapshotService.createSnapshot(saved, actor, snapshotReason);
@@ -416,6 +455,7 @@ public class ExamController {
         copy.setStage("CONFIGURE");
         copy.setExamDate(effectiveDate);
         copy.setSession(examCodeService.normalizeSession(src.getSession()));
+        copy.setLayoutDensity(src.getLayoutDensity());
         copy.setHtmlContent("");
         copy.setPlanJson(null);
         copy.setGenerationReportJson(null);
@@ -431,14 +471,15 @@ public class ExamController {
     }
 
     /**
-     * Optimistic-locked draft autosave endpoint (HTTP 409 on version conflict, HTTP 423 on foreign active lock).
+     * Optimistic-locked draft autosave endpoint (HTTP 409 on version conflict, HTTP 423 on active lock).
      */
     @PutMapping("/{id}/autosave")
     public ResponseEntity<?> autosaveDraft(@PathVariable Long id,
                                            @Valid @RequestBody AutosaveRequest req,
                                            @RequestHeader(value = "X-User-Id", required = false) Long headerUserId,
                                            @RequestHeader(value = "X-Faculty-Id", required = false) String headerFacultyId,
-                                           @RequestHeader(value = "X-User-Role", required = false) String userRole) {
+                                           @RequestHeader(value = "X-User-Role", required = false) String userRole,
+                                           @RequestHeader(value = "X-Client-Session", required = false) String clientSessionId) {
         Exam exam = examRepository.findById(id).orElse(null);
         if (exam == null) {
             return ResponseEntity.notFound().build();
@@ -451,7 +492,13 @@ public class ExamController {
         }
 
         LocalDateTime now = LocalDateTime.now();
-        if (exam.getLockedByUserId() != null
+        if (examEditLockService != null) {
+            Optional<ExamEditLockService.LockOutcome> lockConflict =
+                    examEditLockService.checkConflictForWrite(exam, callerId, clientSessionId, true);
+            if (lockConflict.isPresent()) {
+                return ResponseEntity.status(423).body(buildLockConflictBody(lockConflict.get()));
+            }
+        } else if (exam.getLockedByUserId() != null
                 && callerId != null
                 && !Objects.equals(exam.getLockedByUserId(), callerId)
                 && exam.getLockExpiresAt() != null
@@ -466,11 +513,7 @@ public class ExamController {
         }
 
         if (!Objects.equals(exam.getVersion(), req.version)) {
-            return ResponseEntity.status(409).body(Map.of(
-                    "code", "VERSION_CONFLICT",
-                    "message", "This draft was changed in another window",
-                    "currentVersion", exam.getVersion()
-            ));
+            return ResponseEntity.status(409).body(buildVersionConflictBody(exam));
         }
 
         if (req.htmlContent != null) exam.setHtmlContent(req.htmlContent);
@@ -485,78 +528,85 @@ public class ExamController {
             exam.setGenerationReportJson(req.generationReportJson);
         }
         if (req.needsReview != null) exam.setNeedsReview(req.needsReview);
-        exam.setLastAutosaveAt(now);
+        if (req.layoutDensity != null && !req.layoutDensity.isBlank()) {
+            exam.setLayoutDensity(Exam.normalizeLayoutDensity(req.layoutDensity));
+        }
+
+        String callerName = null;
+        if (callerId != null) {
+            callerName = facultyRepository.findById(callerId).map(Faculty::getFullName).orElse("User #" + callerId);
+        } else if (headerFacultyId != null && !headerFacultyId.isBlank()) {
+            callerName = facultyRepository.findByFacultyId(headerFacultyId.trim()).map(Faculty::getFullName).orElse(headerFacultyId.trim());
+        }
+        exam.recordSavedBy(callerId, callerName, clientSessionId, now);
         exam.setUpdatedAt(now);
 
         try {
             Exam saved = examRepository.saveAndFlush(exam);
+            Map<String, Object> lastSavedBy = new LinkedHashMap<>();
+            lastSavedBy.put("userId", saved.getLastSavedByUserId());
+            lastSavedBy.put("userName", saved.getLastSavedByName());
+            lastSavedBy.put("clientSessionId", saved.getLastSavedClientSessionId());
+            lastSavedBy.put("savedAt", saved.getLastAutosaveAt() != null ? saved.getLastAutosaveAt().toString() : null);
+
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("id", saved.getId());
             out.put("version", saved.getVersion());
             out.put("lastAutosaveAt", saved.getLastAutosaveAt());
             out.put("stage", saved.getStage());
+            out.put("lastSavedBy", lastSavedBy);
             return ResponseEntity.ok(out);
         } catch (ObjectOptimisticLockingFailureException ex) {
-            return ResponseEntity.status(409).body(Map.of(
-                    "code", "VERSION_CONFLICT",
-                    "message", "This draft was changed in another window"
-            ));
+            Exam fresh = examRepository.findById(id).orElse(exam);
+            return ResponseEntity.status(409).body(buildVersionConflictBody(fresh));
         }
     }
 
     /**
-     * Acquire or renew (heartbeat) a 90-second review edit lock.
-     * Expired locks can be taken over cleanly.
+     * Acquire or renew (heartbeat) a review edit lock inside {@code exam_edit_locks}.
+     * Heartbeats never write to {@code exams}, so {@code Exam.version} is never bumped by locks.
      */
     @PostMapping("/{id}/lock")
     public ResponseEntity<?> acquireOrRenewLock(@PathVariable Long id,
                                                 @Valid @RequestBody LockRequest req,
                                                 @RequestHeader(value = "X-User-Id", required = false) Long headerUserId,
                                                 @RequestHeader(value = "X-Faculty-Id", required = false) String headerFacultyId,
-                                                @RequestHeader(value = "X-User-Role", required = false) String userRole) {
+                                                @RequestHeader(value = "X-User-Role", required = false) String userRole,
+                                                @RequestHeader(value = "X-Client-Session", required = false) String headerClientSession) {
         Exam exam = examRepository.findById(id).orElse(null);
         if (exam == null) {
             return ResponseEntity.notFound().build();
         }
         assertCanEdit(exam, req.userId, headerUserId, headerFacultyId, userRole);
 
-        LocalDateTime now = LocalDateTime.now();
-        boolean lockActiveByOther = exam.getLockedByUserId() != null
-                && !Objects.equals(exam.getLockedByUserId(), req.userId)
-                && exam.getLockExpiresAt() != null
-                && exam.getLockExpiresAt().isAfter(now);
+        String effectiveSession = (headerClientSession != null && !headerClientSession.isBlank())
+                ? headerClientSession
+                : req.clientSessionId;
 
-        if (lockActiveByOther) {
-            String holder = exam.getLockedByName() != null && !exam.getLockedByName().isBlank()
-                    ? exam.getLockedByName()
-                    : ("User #" + exam.getLockedByUserId());
-            Map<String, Object> lockedBody = new LinkedHashMap<>();
-            lockedBody.put("acquired", false);
-            lockedBody.put("readOnly", true);
-            lockedBody.put("lockedByUserId", exam.getLockedByUserId());
-            lockedBody.put("lockedByName", holder);
-            lockedBody.put("lockExpiresAt", exam.getLockExpiresAt());
-            lockedBody.put("message", "Being edited by " + holder);
-            return ResponseEntity.status(423).body(lockedBody);
+        if (examEditLockService != null) {
+            ExamEditLockService.LockOutcome outcome = examEditLockService.acquireOrRenew(
+                    exam, req.userId, req.userName, effectiveSession, Boolean.TRUE.equals(req.forceTakeover));
+            if (outcome.readOnly) {
+                return ResponseEntity.status(423).body(buildLockConflictBody(outcome));
+            }
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("acquired", true);
+            out.put("readOnly", false);
+            out.put("sameUserOtherTab", false);
+            out.put("lockedByUserId", outcome.lockedByUserId);
+            out.put("lockedByName", outcome.lockedByName);
+            out.put("clientSessionId", outcome.clientSessionId);
+            out.put("lockExpiresAt", outcome.lockExpiresAt);
+            out.put("version", exam.getVersion());
+            return ResponseEntity.ok(out);
         }
 
-        String displayName = (req.userName != null && !req.userName.isBlank())
-                ? req.userName.trim()
-                : facultyRepository.findById(req.userId).map(Faculty::getFullName).orElse("User #" + req.userId);
-
-        exam.setLockedByUserId(req.userId);
-        exam.setLockedByName(displayName);
-        exam.setLockExpiresAt(now.plusSeconds(EDIT_LOCK_TTL_SECONDS));
-        Exam saved = examRepository.save(exam);
-
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("acquired", true);
-        out.put("readOnly", false);
-        out.put("lockedByUserId", saved.getLockedByUserId());
-        out.put("lockedByName", saved.getLockedByName());
-        out.put("lockExpiresAt", saved.getLockExpiresAt());
-        out.put("version", saved.getVersion());
-        return ResponseEntity.ok(out);
+        return ResponseEntity.ok(Map.of(
+                "acquired", true,
+                "readOnly", false,
+                "sameUserOtherTab", false,
+                "version", exam.getVersion()
+        ));
     }
 
     @DeleteMapping("/{id}/lock")
@@ -564,7 +614,8 @@ public class ExamController {
                                          @RequestParam(value = "userId", required = false) Long userId,
                                          @RequestHeader(value = "X-User-Id", required = false) Long headerUserId,
                                          @RequestHeader(value = "X-Faculty-Id", required = false) String headerFacultyId,
-                                         @RequestHeader(value = "X-User-Role", required = false) String userRole) {
+                                         @RequestHeader(value = "X-User-Role", required = false) String userRole,
+                                         @RequestHeader(value = "X-Client-Session", required = false) String clientSessionId) {
         Exam exam = examRepository.findById(id).orElse(null);
         if (exam == null) {
             return ResponseEntity.notFound().build();
@@ -573,15 +624,10 @@ public class ExamController {
         assertCanEdit(exam, callerId, headerUserId, headerFacultyId, userRole);
 
         boolean isAdmin = userRole != null && ("ROLE_ADMIN".equalsIgnoreCase(userRole) || "ROLE_HOD".equalsIgnoreCase(userRole));
-        boolean ownsOrExpired = exam.getLockedByUserId() == null
-                || callerId == null
-                || Objects.equals(exam.getLockedByUserId(), callerId)
-                || (exam.getLockExpiresAt() != null && !exam.getLockExpiresAt().isAfter(LocalDateTime.now()));
-        if (isAdmin || ownsOrExpired) {
-            exam.setLockedByUserId(null);
-            exam.setLockedByName(null);
-            exam.setLockExpiresAt(null);
-            examRepository.save(exam);
+        if (examEditLockService != null) {
+            examEditLockService.release(exam, callerId, clientSessionId, isAdmin);
+        } else {
+            examRepository.clearLegacyLockColumns(id);
         }
         return ResponseEntity.ok(Map.of("released", true));
     }
@@ -802,11 +848,54 @@ public class ExamController {
             @PathVariable Long id,
             @PathVariable("no") int versionNo,
             @RequestHeader(value = "X-User-Id", required = false) Long headerUserId,
-            @RequestHeader(value = "X-Faculty-Id", required = false) String headerFacultyId) {
+            @RequestHeader(value = "X-Faculty-Id", required = false) String headerFacultyId,
+            @RequestHeader(value = "X-Client-Session", required = false) String clientSessionId) {
         if (examSnapshotService == null) {
             return ResponseEntity.badRequest().body(Map.of("error", "Snapshot service unavailable."));
         }
-        return ResponseEntity.ok(examSnapshotService.restoreVersion(id, versionNo, headerUserId, headerFacultyId));
+        return ResponseEntity.ok(examSnapshotService.restoreVersion(id, versionNo, headerUserId, headerFacultyId, clientSessionId));
+    }
+
+    private Map<String, Object> buildLockConflictBody(ExamEditLockService.LockOutcome outcome) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("code", "LOCKED");
+        body.put("acquired", false);
+        body.put("readOnly", true);
+        body.put("sameUserOtherTab", outcome.sameUserOtherTab);
+        body.put("lockedByUserId", outcome.lockedByUserId);
+        body.put("lockedByName", outcome.lockedByName);
+        body.put("clientSessionId", outcome.clientSessionId);
+        body.put("lockExpiresAt", outcome.lockExpiresAt);
+        body.put("message", outcome.message);
+        return body;
+    }
+
+    private Map<String, Object> buildVersionConflictBody(Exam current) {
+        String userName = null;
+        if (current.getLastSavedByName() != null && !current.getLastSavedByName().isBlank()) {
+            userName = current.getLastSavedByName();
+        } else if (current.getLastSavedByUserId() != null) {
+            userName = facultyRepository.findById(current.getLastSavedByUserId())
+                    .map(Faculty::getFullName)
+                    .orElse("User #" + current.getLastSavedByUserId());
+        } else if (current.getFaculty() != null) {
+            userName = current.getFaculty().getFullName();
+        }
+        LocalDateTime savedAt = current.getLastAutosaveAt() != null
+                ? current.getLastAutosaveAt()
+                : current.getUpdatedAt();
+        Map<String, Object> lastSavedBy = new LinkedHashMap<>();
+        lastSavedBy.put("userId", current.getLastSavedByUserId());
+        lastSavedBy.put("userName", userName != null ? userName : "Another user");
+        lastSavedBy.put("clientSessionId", current.getLastSavedClientSessionId());
+        lastSavedBy.put("savedAt", savedAt != null ? savedAt.toString() : null);
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("code", "VERSION_CONFLICT");
+        body.put("message", "This draft was changed in another window.");
+        body.put("currentVersion", current.getVersion());
+        body.put("lastSavedBy", lastSavedBy);
+        return body;
     }
 
     @ExceptionHandler(PaperSealedException.class)
@@ -863,6 +952,7 @@ public class ExamController {
         dto.put("htmlContent", exam.getVaultState() == VaultState.SEALED ? null : exam.getHtmlContent());
         dto.put("planJson", exam.getVaultState() == VaultState.SEALED ? null : exam.getPlanJson());
         dto.put("paperLanguage", exam.getPaperLanguage().name());
+        dto.put("layoutDensity", exam.getLayoutDensity());
         dto.put("vaultState", exam.getVaultState().name());
         dto.put("releaseAt", exam.getReleaseAt() != null ? exam.getReleaseAt().toString() : null);
         if (vaultService != null && exam.getReleaseAt() != null) {

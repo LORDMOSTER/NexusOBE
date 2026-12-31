@@ -377,6 +377,31 @@ public class ExamTemplateBuilder {
                     .append(content.seed != null ? (" · Seed " + content.seed) : "")
                     .append("</div>");
         }
+        if (content.figure != null && content.figure.figureId != null) {
+            String fId = String.valueOf(content.figure.figureId);
+            String fSrc = "http://localhost:8080/api/figures/" + fId + "/image";
+            String fCap = content.figure.caption != null ? content.figure.caption.trim() : "";
+            String fSize = content.figure.widthSize != null ? content.figure.widthSize : "M";
+            int fPct = content.figure.widthPercent != null ? content.figure.widthPercent : 65;
+            String fAlign = content.figure.alignment != null ? content.figure.alignment : "center";
+            sb.append("<figure class=\"nx-figure-block\" data-type=\"figure-block\"")
+                    .append(" data-figure-id=\"").append(escapeHtml(fId)).append("\"")
+                    .append(" data-src=\"/api/figures/").append(escapeHtml(fId)).append("/image\"")
+                    .append(" data-caption=\"").append(escapeHtml(fCap)).append("\"")
+                    .append(" data-width-size=\"").append(escapeHtml(fSize)).append("\"")
+                    .append(" data-width-percent=\"").append(fPct).append("\"")
+                    .append(" data-alignment=\"").append(escapeHtml(fAlign)).append("\"")
+                    .append(" data-facts-confirmed=\"true\"")
+                    .append(" data-generated=\"").append(content.figure.generated ? "true" : "false").append("\"")
+                    .append(" data-verified-by-faculty=\"").append(content.figure.verifiedByFaculty ? "true" : "false").append("\"")
+                    .append(" style=\"text-align:").append(escapeHtml(fAlign)).append(";\">")
+                    .append("<img class=\"nx-figure-img\" src=\"").append(escapeHtml(fSrc))
+                    .append("\" alt=\"").append(escapeHtml(fCap.isEmpty() ? "Figure" : fCap))
+                    .append("\" style=\"width:auto;max-width:").append(fPct).append("%;max-height:89mm;height:auto;object-fit:contain;background:transparent;\" />")
+                    .append("<figcaption class=\"nx-figure-caption\">Fig. 1")
+                    .append(fCap.isEmpty() ? "" : (" — " + escapeHtml(fCap)))
+                    .append("</figcaption></figure>");
+        }
         if (hasSubparts) {
             for (int i = 0; i < content.subparts.size(); i++) {
                 SubpartItem sp = content.subparts.get(i);

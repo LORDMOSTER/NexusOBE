@@ -46,11 +46,28 @@ public class DocxWriter {
         public boolean tabAfter;
     }
 
+    public static class InlineImageSpec {
+        public String rId;
+        public String name;
+        public int docPrId;
+        public int cxEmu;
+        public int cyEmu;
+    }
+
     public static class CellParagraph {
         public Align align = Align.LEFT;
         public int spaceAfterDxa = 40;
         public Integer rightTabStopDxa;
+        public boolean keepNext;
+        public InlineImageSpec inlineImage;
         public List<RunSpec> runs = new ArrayList<>();
+    }
+
+    private static class MediaAsset {
+        String rId;
+        String fileName;
+        String extension;
+        byte[] bytes;
     }
 
     public static class BorderedSubTable {
@@ -75,11 +92,15 @@ public class DocxWriter {
     public static class TableRowSpec {
         public boolean isHeader;
         public boolean cantSplit = true;
+        public boolean keepNext;
         public List<TableCellSpec> cells = new ArrayList<>();
     }
 
     private final StringBuilder bodyXml = new StringBuilder();
     private final List<String> mathWarnings = new ArrayList<>();
+    private final List<String> figureWarnings = new ArrayList<>();
+    private final List<MediaAsset> mediaAssets = new ArrayList<>();
+    private int nextMediaSeq = 1;
     private byte[] logoBytes;
     private String logoExtension = "png";
     private int logoWidthEmu = 685800;  // ~19mm width default, scaled dynamically if known
@@ -101,6 +122,49 @@ public class DocxWriter {
 
     public List<String> getMathWarnings() {
         return Collections.unmodifiableList(mathWarnings);
+    }
+
+    public void addFigureWarning(String warning) {
+        if (warning != null && !warning.isBlank() && !figureWarnings.contains(warning)) {
+            figureWarnings.add(warning);
+        }
+    }
+
+    public List<String> getFigureWarnings() {
+        return Collections.unmodifiableList(figureWarnings);
+    }
+
+    public InlineImageSpec registerInlineFigure(byte[] bytes, String ext, int pxWidth, int pxHeight, int widthPercent, String label) {
+        if (bytes == null || bytes.length == 0) return null;
+        int seq = nextMediaSeq++;
+        String normExt = (ext != null && (ext.equalsIgnoreCase("jpg") || ext.equalsIgnoreCase("jpeg"))) ? "jpeg" : "png";
+        MediaAsset asset = new MediaAsset();
+        asset.rId = "rIdFig" + seq;
+        asset.extension = normExt;
+        asset.fileName = "fig_" + seq + "." + normExt;
+        asset.bytes = bytes;
+        mediaAssets.add(asset);
+
+        int pct = Math.max(20, Math.min(95, widthPercent > 0 ? widthPercent : 65));
+        int maxCellEmu = 3810000; // Question column 6314 dxa minus padding
+        int cx = (int) Math.round(maxCellEmu * (pct / 100.0));
+        int cy = (pxWidth > 0 && pxHeight > 0)
+                ? (int) Math.round(cx * ((double) pxHeight / (double) pxWidth))
+                : (int) Math.round(cx * 0.6);
+        int maxH = 3207600; // 30% of A4 page height (~89.1mm) matching CSS figure cap
+        if (cy > maxH && cy > 0) {
+            double scale = (double) maxH / (double) cy;
+            cy = maxH;
+            cx = Math.max(300000, (int) Math.round(cx * scale));
+        }
+
+        InlineImageSpec spec = new InlineImageSpec();
+        spec.rId = asset.rId;
+        spec.name = (label != null && !label.isBlank()) ? label : asset.fileName;
+        spec.docPrId = 100 + seq;
+        spec.cxEmu = Math.max(250000, cx);
+        spec.cyEmu = Math.max(180000, cy);
+        return spec;
     }
 
     public void addParagraph(String text, Align align, boolean bold, boolean italic, int sizePt, int spaceAfterDxa) {
@@ -208,7 +272,15 @@ public class DocxWriter {
     }
 
     public void addExamTable(List<TableRowSpec> rows) {
+        addExamTable(rows, "NORMAL");
+    }
+
+    public void addExamTable(List<TableRowSpec> rows, String layoutDensity) {
         if (rows == null || rows.isEmpty()) return;
+        String density = (layoutDensity != null) ? layoutDensity.trim().toUpperCase(Locale.ROOT) : "NORMAL";
+        int padY = "TIGHT".equals(density) ? 55 : ("COMPACT".equals(density) ? 70 : 85);
+        int padX = "TIGHT".equals(density) ? 85 : 105;
+
         bodyXml.append("<w:tbl>");
         bodyXml.append("<w:tblPr>");
         bodyXml.append("<w:tblW w:w=\"").append(PRINTABLE_WIDTH_DXA).append("\" w:type=\"dxa\"/>");
@@ -222,10 +294,10 @@ public class DocxWriter {
                 .append("<w:insideV w:val=\"single\" w:sz=\"6\" w:space=\"0\" w:color=\"000000\"/>")
                 .append("</w:tblBorders>");
         bodyXml.append("<w:tblCellMar>")
-                .append("<w:top w:w=\"85\" w:type=\"dxa\"/>")
-                .append("<w:left w:w=\"105\" w:type=\"dxa\"/>")
-                .append("<w:bottom w:w=\"85\" w:type=\"dxa\"/>")
-                .append("<w:right w:w=\"105\" w:type=\"dxa\"/>")
+                .append("<w:top w:w=\"").append(padY).append("\" w:type=\"dxa\"/>")
+                .append("<w:left w:w=\"").append(padX).append("\" w:type=\"dxa\"/>")
+                .append("<w:bottom w:w=\"").append(padY).append("\" w:type=\"dxa\"/>")
+                .append("<w:right w:w=\"").append(padX).append("\" w:type=\"dxa\"/>")
                 .append("</w:tblCellMar>");
         bodyXml.append("</w:tblPr>");
 
@@ -268,9 +340,13 @@ public class DocxWriter {
                 bodyXml.append("</w:tcPr>");
 
                 if (cell.paragraphs.isEmpty() && cell.subTables.isEmpty()) {
-                    bodyXml.append("<w:p><w:pPr><w:spacing w:after=\"0\"/></w:pPr></w:p>");
+                    bodyXml.append("<w:p><w:pPr>")
+                            .append(row.keepNext ? "<w:keepNext/>" : "")
+                            .append("<w:spacing w:after=\"0\"/></w:pPr></w:p>");
                 } else {
-                    for (CellParagraph cp : cell.paragraphs) {
+                    for (int pi = 0; pi < cell.paragraphs.size(); pi++) {
+                        CellParagraph cp = cell.paragraphs.get(pi);
+                        if (row.keepNext) cp.keepNext = true;
                         bodyXml.append(renderParagraphXml(cp));
                     }
                     for (BorderedSubTable st : cell.subTables) {
@@ -321,6 +397,9 @@ public class DocxWriter {
             if (logoBytes != null) {
                 writeEntry(zip, "word/media/logo." + logoExtension, logoBytes);
             }
+            for (MediaAsset asset : mediaAssets) {
+                writeEntry(zip, "word/media/" + asset.fileName, asset.bytes);
+            }
             writeEntry(zip, "word/document.xml", buildDocumentXml().getBytes(StandardCharsets.UTF_8));
 
             zip.finish();
@@ -352,12 +431,16 @@ public class DocxWriter {
         sb.append("<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">");
         sb.append("<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>");
         sb.append("<Default Extension=\"xml\" ContentType=\"application/xml\"/>");
+        Set<String> imageExts = new LinkedHashSet<>();
         if (logoBytes != null) {
-            if ("jpeg".equalsIgnoreCase(logoExtension)) {
-                sb.append("<Default Extension=\"jpeg\" ContentType=\"image/jpeg\"/>");
-            } else {
-                sb.append("<Default Extension=\"png\" ContentType=\"image/png\"/>");
-            }
+            imageExts.add("jpeg".equalsIgnoreCase(logoExtension) ? "jpeg" : "png");
+        }
+        for (MediaAsset asset : mediaAssets) {
+            imageExts.add("jpeg".equalsIgnoreCase(asset.extension) ? "jpeg" : "png");
+        }
+        for (String ext : imageExts) {
+            sb.append("<Default Extension=\"").append(ext)
+                    .append("\" ContentType=\"image/").append(ext).append("\"/>");
         }
         sb.append("<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>");
         sb.append("<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>");
@@ -380,6 +463,11 @@ public class DocxWriter {
         if (logoBytes != null) {
             sb.append("<Relationship Id=\"rIdImg1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/logo.")
                     .append(logoExtension).append("\"/>");
+        }
+        for (MediaAsset asset : mediaAssets) {
+            sb.append("<Relationship Id=\"").append(asset.rId)
+                    .append("\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/")
+                    .append(asset.fileName).append("\"/>");
         }
         sb.append("</Relationships>");
         return sb.toString();
@@ -425,12 +513,31 @@ public class DocxWriter {
     private String renderParagraphXml(CellParagraph cp) {
         StringBuilder sb = new StringBuilder();
         sb.append("<w:p><w:pPr>");
+        if (cp.keepNext) {
+            sb.append("<w:keepNext/>");
+        }
         sb.append("<w:jc w:val=\"").append(cp.align != null ? cp.align.wml : "left").append("\"/>");
         sb.append("<w:spacing w:after=\"").append(cp.spaceAfterDxa).append("\" w:line=\"324\" w:lineRule=\"auto\"/>");
         if (cp.rightTabStopDxa != null && cp.rightTabStopDxa > 0) {
             sb.append("<w:tabs><w:tab w:val=\"right\" w:pos=\"").append(cp.rightTabStopDxa).append("\"/></w:tabs>");
         }
         sb.append("</w:pPr>");
+        if (cp.inlineImage != null) {
+            InlineImageSpec img = cp.inlineImage;
+            sb.append("<w:r><w:drawing>")
+                    .append("<wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\">")
+                    .append("<wp:extent cx=\"").append(img.cxEmu).append("\" cy=\"").append(img.cyEmu).append("\"/>")
+                    .append("<wp:docPr id=\"").append(img.docPrId).append("\" name=\"").append(escXml(img.name)).append("\"/>")
+                    .append("<wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" noChangeAspect=\"1\"/></wp:cNvGraphicFramePr>")
+                    .append("<a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">")
+                    .append("<a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">")
+                    .append("<pic:pic xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">")
+                    .append("<pic:nvPicPr><pic:cNvPr id=\"").append(img.docPrId).append("\" name=\"").append(escXml(img.name)).append("\"/><pic:cNvPicPr/></pic:nvPicPr>")
+                    .append("<pic:blipFill><a:blip r:embed=\"").append(img.rId).append("\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>")
+                    .append("<pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"").append(img.cxEmu).append("\" cy=\"").append(img.cyEmu).append("\"/></a:xfrm>")
+                    .append("<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr>")
+                    .append("</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>");
+        }
         for (RunSpec r : cp.runs) {
             sb.append("<w:r><w:rPr>");
             if (r.tamilFont) {

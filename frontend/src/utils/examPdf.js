@@ -81,7 +81,7 @@ export function renderLatexInHtml(html) {
  * offscreen 210mm `.nx-paper-pages-stage` container using `paper.css` so the exact
  * same DOM block packer splits it into A4 `.nx-paper-page` cards.
  */
-export function buildPaginatedCardsFromRawHtml(fullHtml, { qpCode = '', includeGapPill = false } = {}) {
+export function buildPaginatedCardsFromRawHtml(fullHtml, { qpCode = '', includeGapPill = false, layoutDensity = 'NORMAL' } = {}) {
   if (!fullHtml || typeof window === 'undefined') {
     return { pagesHtml: [], pageCount: 1 };
   }
@@ -97,6 +97,7 @@ export function buildPaginatedCardsFromRawHtml(fullHtml, { qpCode = '', includeG
 
   const stage = document.createElement('div');
   stage.className = 'nx-paper-pages-stage';
+  stage.setAttribute('data-layout-density', layoutDensity || 'NORMAL');
   const flow = document.createElement('div');
   flow.className = 'nx-paper-flow-layer';
 
@@ -161,7 +162,7 @@ export function buildPaginatedCardsFromRawHtml(fullHtml, { qpCode = '', includeG
   document.body.appendChild(host);
 
   try {
-    const res = extractPaginatedPageCardsHtml(stage, { qpCode, includeGapPill });
+    const res = extractPaginatedPageCardsHtml(stage, { qpCode, includeGapPill, layoutDensity });
     return {
       pagesHtml: res.pagesHtml,
       pageCount: res.pageCount,
@@ -172,12 +173,34 @@ export function buildPaginatedCardsFromRawHtml(fullHtml, { qpCode = '', includeG
 }
 
 /**
+ * Waits for every <img> inside a DOM root to finish loading (with a 4s safety timeout)
+ * so pagination & PDF preview measurements reflect exact rendered figure dimensions.
+ */
+export function waitForImagesInContainer(container, timeoutMs = 4000) {
+  if (!container || typeof window === 'undefined') return Promise.resolve();
+  const imgs = Array.from(container.querySelectorAll('img')).filter((img) => !img.complete);
+  if (imgs.length === 0) return Promise.resolve();
+  return Promise.race([
+    Promise.all(
+      imgs.map(
+        (img) =>
+          new Promise((resolve) => {
+            img.addEventListener('load', resolve, { once: true });
+            img.addEventListener('error', resolve, { once: true });
+          })
+      )
+    ),
+    new Promise((resolve) => setTimeout(resolve, timeoutMs)),
+  ]);
+}
+
+/**
  * Extracts read-only `.nx-paper-page` cards directly from the live Step 3 editor stage,
  * cloning exactly what the faculty sees (with LaTeX rendered and editor controls stripped).
  */
-export function getPaginatedPageCardsFromEditorStage(stageEl, { qpCode = '', includeGapPill = true } = {}) {
+export function getPaginatedPageCardsFromEditorStage(stageEl, { qpCode = '', includeGapPill = true, layoutDensity = null } = {}) {
   if (!stageEl) return { pagesHtml: [], pageCount: 1, pagination: null };
-  const { pagesHtml, pageCount, pagination } = extractPaginatedPageCardsHtml(stageEl, { qpCode, includeGapPill });
+  const { pagesHtml, pageCount, pagination } = extractPaginatedPageCardsHtml(stageEl, { qpCode, includeGapPill, layoutDensity });
   return {
     pagesHtml: pagesHtml.map((pHtml) => renderLatexInHtml(pHtml)),
     pageCount,
@@ -298,30 +321,30 @@ export function exportPaginatedPagesToPdf(pagesHtml, title = 'Question Paper', o
 /**
  * Unified export from a live Step 3 Editor DOM stage (used by Download PDF & Complete & Save).
  */
-export function downloadExamPdfFromStage(stageEl, title = 'Question Paper', { qpCode = '', approvalFooter = '', confidentialHeader = '' } = {}) {
+export function downloadExamPdfFromStage(stageEl, title = 'Question Paper', { qpCode = '', approvalFooter = '', confidentialHeader = '', layoutDensity = null } = {}) {
   if (!stageEl) return false;
-  const { pagesHtml } = getPaginatedPageCardsFromEditorStage(stageEl, { qpCode, includeGapPill: false });
+  const { pagesHtml } = getPaginatedPageCardsFromEditorStage(stageEl, { qpCode, includeGapPill: false, layoutDensity });
   return exportPaginatedPagesToPdf(pagesHtml, title, { approvalFooter, confidentialHeader });
 }
 
 /**
  * Unified export from saved HTML (e.g., FacultyDashboard timeline cards).
  */
-export function downloadExamPdf(fullHtml, title = 'Question Paper', { qpCode = '', approvalFooter = '', confidentialHeader = '' } = {}) {
+export function downloadExamPdf(fullHtml, title = 'Question Paper', { qpCode = '', approvalFooter = '', confidentialHeader = '', layoutDensity = 'NORMAL' } = {}) {
   if (!fullHtml) return false;
-  const { pagesHtml } = buildPaginatedCardsFromRawHtml(fullHtml, { qpCode, includeGapPill: false });
+  const { pagesHtml } = buildPaginatedCardsFromRawHtml(fullHtml, { qpCode, includeGapPill: false, layoutDensity });
   if (pagesHtml.length > 0) {
     return exportPaginatedPagesToPdf(pagesHtml, title, { approvalFooter, confidentialHeader });
   }
   return exportPaginatedPagesToPdf(
-    [`<div class="nx-paper-page"><div class="nx-paper-page-inner">${renderLatexInHtml(fullHtml)}</div></div>`],
+    [`<div class="nx-paper-page" data-layout-density="${layoutDensity || 'NORMAL'}"><div class="nx-paper-page-inner">${renderLatexInHtml(fullHtml)}</div></div>`],
     title,
     { approvalFooter, confidentialHeader }
   );
 }
 
-export function buildExamPdfDocumentHtml(fullHtml, title = 'Question Paper', { autoPrint = false, qpCode = '', approvalFooter = '' } = {}) {
-  const { pagesHtml } = buildPaginatedCardsFromRawHtml(fullHtml, { qpCode, includeGapPill: !autoPrint });
+export function buildExamPdfDocumentHtml(fullHtml, title = 'Question Paper', { autoPrint = false, qpCode = '', approvalFooter = '', layoutDensity = 'NORMAL' } = {}) {
+  const { pagesHtml } = buildPaginatedCardsFromRawHtml(fullHtml, { qpCode, includeGapPill: !autoPrint, layoutDensity });
   return buildExamPdfDocumentHtmlFromPages(pagesHtml, title, { autoPrint, approvalFooter });
 }
 

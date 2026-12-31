@@ -18,6 +18,7 @@ import {
   exportPaginatedPagesToPdf,
   buildPaginatedCardsFromRawHtml,
   downloadAnswerKeyPdf,
+  waitForImagesInContainer,
 } from '../../utils/examPdf';
 import {
   SlotTableRow,
@@ -27,6 +28,7 @@ import {
   InlineMath,
   SlotDataTable,
   McqBlock,
+  FigureBlock,
   prepareExamHtmlForEditor,
   createPaperPaginationExtension,
 } from '../../components/exam/tiptapSlotExtensions';
@@ -37,11 +39,17 @@ import {
   computeLiveCompliance,
   resolveRowSlotId,
   formatSlotChipLabel,
+  insertFigureIntoSlot,
+  removeFigureFromSlot,
+  countFiguresInEditor,
+  listEditorQuestionSlots,
 } from '../../components/exam/slotHelpers';
-import { measureMmGeometry, PAGE_GAP_PX } from '../../components/exam/paperPagination';
+import { measureMmGeometry, PAGE_GAP_PX, findLayoutDensityForTargetPages, computeLivePagination } from '../../components/exam/paperPagination';
 import ExamChatPanel from '../../components/exam/ExamChatPanel';
 import ExamCompliancePanel from '../../components/exam/ExamCompliancePanel';
 import ExamRepeatRadarPanel from '../../components/exam/ExamRepeatRadarPanel';
+import InsertFigureDrawer from '../../components/exam/InsertFigureDrawer';
+import DrawioModal from '../../components/exam/DrawioModal';
 import {
   VaultSealConfirmModal,
   VaultLockedModal,
@@ -238,7 +246,7 @@ const AuroraOrb = ({ part, percent = 0 }) => {
 };
 
 /* ── TipTap Toolbar ── */
-const MenuBar = ({ editor }) => {
+const MenuBar = ({ editor, onOpenFigureDrawer }) => {
   if (!editor) return null;
 
   return (
@@ -252,6 +260,22 @@ const MenuBar = ({ editor }) => {
       <div style={{ width: '1px', height: '20px', background: '#DCE2EC', margin: '0 2px' }} />
 
       <button type="button" onClick={() => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} className="neo-button btn-sm">Insert Table</button>
+      {onOpenFigureDrawer && (
+        <button
+          type="button"
+          onClick={() => onOpenFigureDrawer('library')}
+          className="neo-button btn-sm"
+          style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+          title="Insert diagram or image into selected question"
+        >
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+            <circle cx="8.5" cy="8.5" r="1.5" />
+            <polyline points="21 15 16 10 5 21" />
+          </svg>
+          <span>Insert figure</span>
+        </button>
+      )}
       <button type="button" onClick={() => editor.chain().focus().addColumnBefore().run()} disabled={!editor.can().addColumnBefore()} className="neo-button btn-sm">Add Col Before</button>
       <button type="button" onClick={() => editor.chain().focus().addColumnAfter().run()} disabled={!editor.can().addColumnAfter()} className="neo-button btn-sm">Add Col After</button>
       <button type="button" onClick={() => editor.chain().focus().deleteColumn().run()} disabled={!editor.can().deleteColumn()} className="neo-button btn-sm">Delete Col</button>
@@ -303,6 +327,14 @@ function renderSlotContentToCellHtml(content, slotId = '', paperLanguage = 'EN')
         out += `<p class="nx-ta-line" lang="ta">${escHtml(content.stemTa)}</p>`;
       }
     }
+  }
+  if (content.figure && content.figure.figureId) {
+    const fId = String(content.figure.figureId);
+    const fCap = content.figure.caption || '';
+    const fSize = content.figure.widthSize || 'M';
+    const fPct = content.figure.widthPercent || 65;
+    const fAlign = content.figure.alignment || 'center';
+    out += `<figure class="nx-figure-block" data-type="figure-block" data-figure-id="${escHtml(fId)}" data-src="/api/figures/${escHtml(fId)}/image" data-caption="${escHtml(fCap)}" data-width-size="${escHtml(fSize)}" data-width-percent="${fPct}" data-alignment="${escHtml(fAlign)}" data-facts-confirmed="true" style="text-align:${escHtml(fAlign)};"><img class="nx-figure-img" src="http://localhost:8080/api/figures/${escHtml(fId)}/image" alt="${escHtml(fCap || 'Figure')}" style="width:${fPct}%;max-width:100%;height:auto;" /><figcaption class="nx-figure-caption">Fig. 1${fCap ? ` — ${escHtml(fCap)}` : ''}</figcaption></figure>`;
   }
   if (hasSubparts) {
     const romans = ['i', 'ii', 'iii'];
@@ -449,6 +481,44 @@ function cleanDisplayStr(val) {
   return s;
 }
 
+// Unique per browser tab in memory (sent via X-Client-Session on every exam request)
+const TAB_CLIENT_SESSION_ID = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+  ? crypto.randomUUID()
+  : `tab_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+
+const conflictBackupKey = (examId) => `nx_conflict_backup_${examId}`;
+
+function saveConflictBackupToSession(examId, payload) {
+  if (!examId) return;
+  try {
+    sessionStorage.setItem(conflictBackupKey(examId), JSON.stringify({
+      ...payload,
+      backedUpAt: new Date().toISOString(),
+    }));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function loadConflictBackupFromSession(examId) {
+  if (!examId) return null;
+  try {
+    const raw = sessionStorage.getItem(conflictBackupKey(examId));
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function clearConflictBackupFromSession(examId) {
+  if (!examId) return;
+  try {
+    sessionStorage.removeItem(conflictBackupKey(examId));
+  } catch {
+    // ignore
+  }
+}
+
 function formatTimeHhMm(val) {
   if (!val) return '';
   const dt = val instanceof Date ? val : new Date(val);
@@ -477,6 +547,10 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
   const [bankCandidates, setBankCandidates] = useState([]);
   const [bankLoading, setBankLoading] = useState(false);
   const [showCoolingSwap, setShowCoolingSwap] = useState(false);
+  const [figureDrawerOpen, setFigureDrawerOpen] = useState(false);
+  const [figureDrawerTab, setFigureDrawerTab] = useState('library');
+  const [writingFromFigure, setWritingFromFigure] = useState(false);
+  const [courseFigurePolicy, setCourseFigurePolicy] = useState({ policy: 'ALLOW', cap: 4 });
   const [answerKeyItems, setAnswerKeyItems] = useState([]);
   const [answerKeyIsQuiz, setAnswerKeyIsQuiz] = useState(false);
   const [compactQuizKey, setCompactQuizKey] = useState('');
@@ -496,6 +570,9 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
   const [vaultChallenge, setVaultChallenge] = useState(null);
   const [tamilVerifiedMap, setTamilVerifiedMap] = useState({});
   const [downloadingWord, setDownloadingWord] = useState(false);
+  const [layoutDensity, setLayoutDensity] = useState('NORMAL');
+  const [fitPagesInput, setFitPagesInput] = useState('');
+  const [fitStatusNote, setFitStatusNote] = useState('');
   const [examVersion, setExamVersion] = useState(0);
   const examVersionRef = useRef(0);
   const syncExamVersion = useCallback((v) => {
@@ -506,12 +583,18 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
   }, []);
   const [partGenPercent, setPartGenPercent] = useState(0);
   const [lastAutosaveAt, setLastAutosaveAt] = useState(null);
-  const [autosaveStatus, setAutosaveStatus] = useState('idle'); // idle | saving | saved | conflict | error
+  const [autosaveStatus, setAutosaveStatus] = useState('idle'); // idle | saving | saved | retrying | conflict | error
   const [versionConflict, setVersionConflict] = useState(false);
-  const [lockState, setLockState] = useState({ acquired: false, readOnly: false, lockedByName: '' });
+  const [conflictDetails, setConflictDetails] = useState(null); // { currentVersion, lastSavedBy }
+  const [pendingRestoreBackup, setPendingRestoreBackup] = useState(null);
+  const [lockState, setLockState] = useState({ acquired: false, readOnly: false, sameUserOtherTab: false, lockedByName: '' });
   const [initialLoadedExamDate, setInitialLoadedExamDate] = useState(null);
   const [savingStatus, setSavingStatus] = useState(null);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const hasUnsavedRef = useRef(false);
+  const autosaveInFlightRef = useRef(false);
+  const pendingAutosaveRef = useRef(false);
+  const retryingAutosaveTimerRef = useRef(null);
 
   const todayLocalStr = formatLocalYyyyMmDd(new Date());
 
@@ -526,7 +609,7 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
   })();
 
   const authHeaders = useMemo(() => {
-    const h = {};
+    const h = { 'X-Client-Session': TAB_CLIENT_SESSION_ID };
     if (resolvedTeacherId) h['X-User-Id'] = String(resolvedTeacherId);
     if (currentUser?.facultyId) h['X-Faculty-Id'] = currentUser.facultyId;
     if (currentUser?.role) h['X-User-Role'] = currentUser.role;
@@ -630,6 +713,7 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
   const [chatMessages, setChatMessages] = useState([]);
   const [chatSending, setChatSending] = useState(false);
   const [chatAttemptText, setChatAttemptText] = useState('');
+  const [prefillDiagramIdea, setPrefillDiagramIdea] = useState(null);
 
   // Paginated A4 stage & ResizeObserver scaling
   const leftDeskRef = useRef(null);
@@ -736,6 +820,7 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
       InlineMath,
       SlotDataTable,
       McqBlock,
+      FigureBlock,
       paginationExtension,
     ],
     content: '',
@@ -743,7 +828,11 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
       if (suppressDirtyRef.current) {
         suppressDirtyRef.current = false;
       } else {
+        hasUnsavedRef.current = true;
         setHasUnsavedChanges(true);
+        if (autosaveInFlightRef.current) {
+          pendingAutosaveRef.current = true;
+        }
       }
       if (complianceTimerRef.current) clearTimeout(complianceTimerRef.current);
       complianceTimerRef.current = setTimeout(() => {
@@ -840,49 +929,52 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
     }
   }, [editor, lockState.readOnly]);
 
-  // Acquire & heartbeat 90s edit lock every 30s in Step 3 Review; release on exit
+  // Acquire & heartbeat review edit lock every 30s in Step 3 Review; release on exit
+  const sendLockHeartbeat = useCallback(async (forceTakeover = false) => {
+    if (wizardStep !== 3 || !savedExamId) return;
+    try {
+      const res = await fetch(`http://localhost:8080/api/exams/${savedExamId}/lock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify({
+          userId: resolvedTeacherId,
+          userName: currentUser?.fullName || '',
+          clientSessionId: TAB_CLIENT_SESSION_ID,
+          forceTakeover: Boolean(forceTakeover),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 423 || data.readOnly) {
+        setLockState({
+          acquired: false,
+          readOnly: true,
+          sameUserOtherTab: Boolean(data.sameUserOtherTab),
+          lockedByName: data.lockedByName || 'another user',
+        });
+      } else if (res.ok) {
+        if (!autosaveInFlightRef.current && typeof data.version === 'number') {
+          syncExamVersion(data.version);
+        }
+        setLockState({
+          acquired: true,
+          readOnly: false,
+          sameUserOtherTab: false,
+          lockedByName: data.lockedByName || '',
+        });
+      }
+    } catch {
+      // Ignore transient heartbeat errors
+    }
+  }, [wizardStep, savedExamId, resolvedTeacherId, currentUser?.fullName, authHeaders, syncExamVersion]);
+
   useEffect(() => {
     if (wizardStep !== 3 || !savedExamId) {
-      setLockState({ acquired: false, readOnly: false, lockedByName: '' });
+      setLockState({ acquired: false, readOnly: false, sameUserOtherTab: false, lockedByName: '' });
       return;
     }
-    let active = true;
-    const sendHeartbeat = async () => {
-      try {
-        const res = await fetch(`http://localhost:8080/api/exams/${savedExamId}/lock`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...authHeaders },
-          body: JSON.stringify({
-            userId: resolvedTeacherId,
-            userName: currentUser?.fullName || '',
-          }),
-        });
-        if (!active) return;
-        const data = await res.json().catch(() => ({}));
-        if (res.status === 423 || data.readOnly) {
-          setLockState({
-            acquired: false,
-            readOnly: true,
-            lockedByName: data.lockedByName || 'another user',
-          });
-        } else if (res.ok) {
-          if (typeof data.version === 'number') {
-            syncExamVersion(data.version);
-          }
-          setLockState({
-            acquired: true,
-            readOnly: false,
-            lockedByName: data.lockedByName || '',
-          });
-        }
-      } catch {
-        // Ignore transient heartbeat errors
-      }
-    };
-    sendHeartbeat();
-    const hbTimer = setInterval(sendHeartbeat, 30000);
+    sendLockHeartbeat(false);
+    const hbTimer = setInterval(() => sendLockHeartbeat(false), 30000);
     return () => {
-      active = false;
       clearInterval(hbTimer);
       fetch(`http://localhost:8080/api/exams/${savedExamId}/lock?userId=${resolvedTeacherId}`, {
         method: 'DELETE',
@@ -890,7 +982,12 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
         keepalive: true,
       }).catch(() => {});
     };
-  }, [wizardStep, savedExamId, resolvedTeacherId, currentUser?.fullName, authHeaders]);
+  }, [wizardStep, savedExamId, resolvedTeacherId, authHeaders, sendLockHeartbeat]);
+
+  const handleTakeOverLock = useCallback(async () => {
+    await sendLockHeartbeat(true);
+    toast?.('Took over editing lock in this tab.', 'info');
+  }, [sendLockHeartbeat, toast]);
 
   // Helper to build full HTML inside effects/handlers
   const buildFullPaperHtmlString = useCallback(() => {
@@ -898,57 +995,126 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
     return buildHeaderHtml(settings, config) + editor.getHTML();
   }, [editor, settings, config]);
 
-  // 30-second autosave when dirty in Step 3 Review
+  // Serialized autosave: max 1 in-flight request; queues one follow-up save if edits happen meanwhile;
+  // silently adopts currentVersion on same-tab 409; backs up & shows conflict banner only on foreign 409.
+  const runSerializedAutosave = useCallback(async () => {
+    if (wizardStep !== 3 || !savedExamId || lockState.readOnly || versionConflict || !editor) {
+      return;
+    }
+    if (autosaveInFlightRef.current) {
+      pendingAutosaveRef.current = true;
+      return;
+    }
+    autosaveInFlightRef.current = true;
+    pendingAutosaveRef.current = false;
+    setAutosaveStatus('saving');
+    if (retryingAutosaveTimerRef.current) {
+      clearTimeout(retryingAutosaveTimerRef.current);
+      retryingAutosaveTimerRef.current = null;
+    }
+
+    let rerunNeeded = false;
+    try {
+      const sendPut = async (verToSend) => fetch(`http://localhost:8080/api/exams/${savedExamId}/autosave`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify({
+          version: verToSend,
+          htmlContent: buildFullPaperHtmlString(),
+          title: `${config.examType} - ${config.subject || 'Untitled'}`,
+          stage: 'REVIEW',
+          layoutDensity,
+          planJson: examPlan ? JSON.stringify(examPlan) : null,
+          generationReportJson: liveCompliance ? JSON.stringify(liveCompliance) : null,
+          needsReview: Boolean(liveCompliance?.overallNeedsReview),
+          userId: resolvedTeacherId,
+        }),
+      });
+
+      let res = await sendPut(examVersionRef.current);
+      if (res.status === 409) {
+        const d409 = await res.json().catch(() => ({}));
+        const sameTab = d409?.lastSavedBy?.clientSessionId
+          && d409.lastSavedBy.clientSessionId === TAB_CLIENT_SESSION_ID;
+        if (sameTab && typeof d409.currentVersion === 'number') {
+          syncExamVersion(d409.currentVersion);
+          res = await sendPut(d409.currentVersion);
+        } else {
+          saveConflictBackupToSession(savedExamId, {
+            htmlContent: buildFullPaperHtmlString(),
+            planJson: examPlan ? JSON.stringify(examPlan) : null,
+            title: `${config.examType} - ${config.subject || 'Untitled'}`,
+            paperCode: config.paperCode || '',
+            currentVersion: d409?.currentVersion ?? null,
+            lastSavedBy: d409?.lastSavedBy || null,
+          });
+          setConflictDetails({
+            currentVersion: d409?.currentVersion ?? null,
+            lastSavedBy: d409?.lastSavedBy || null,
+          });
+          setVersionConflict(true);
+          setAutosaveStatus('conflict');
+          pendingAutosaveRef.current = false;
+          toast?.('This draft was changed in another window.', 'warning');
+          return;
+        }
+      }
+
+      if (res.status === 423) {
+        const d423 = await res.json().catch(() => ({}));
+        setLockState({
+          acquired: false,
+          readOnly: true,
+          sameUserOtherTab: Boolean(d423.sameUserOtherTab),
+          lockedByName: d423.lockedByName || 'another user',
+        });
+        setAutosaveStatus('error');
+        return;
+      }
+
+      if (!res.ok) {
+        throw new Error('Autosave failed');
+      }
+
+      const saved = await res.json();
+      if (typeof saved.version === 'number') syncExamVersion(saved.version);
+      setLastAutosaveAt(saved.lastAutosaveAt || new Date().toISOString());
+      clearConflictBackupFromSession(savedExamId);
+      setPendingRestoreBackup(null);
+      if (!pendingAutosaveRef.current) {
+        hasUnsavedRef.current = false;
+        setHasUnsavedChanges(false);
+        setAutosaveStatus('saved');
+      } else {
+        rerunNeeded = true;
+      }
+    } catch {
+      setAutosaveStatus('retrying');
+      retryingAutosaveTimerRef.current = setTimeout(() => {
+        if (hasUnsavedRef.current) runSerializedAutosave();
+      }, 5000);
+    } finally {
+      autosaveInFlightRef.current = false;
+      if (rerunNeeded || (pendingAutosaveRef.current && !lockState.readOnly)) {
+        setTimeout(() => { runSerializedAutosave(); }, 0);
+      }
+    }
+  }, [
+    wizardStep, savedExamId, lockState.readOnly, versionConflict, editor,
+    buildFullPaperHtmlString, config.examType, config.subject, config.paperCode,
+    examPlan, liveCompliance, resolvedTeacherId, authHeaders, syncExamVersion, toast,
+  ]);
+
+  // 30-second interval triggers serialized autosave when dirty in Step 3 Review
   useEffect(() => {
     if (wizardStep !== 3 || !savedExamId || !hasUnsavedChanges || lockState.readOnly || versionConflict) {
       return;
     }
-    const timer = setInterval(async () => {
-      if (!editor) return;
-      setAutosaveStatus('saving');
-      try {
-        const res = await fetch(`http://localhost:8080/api/exams/${savedExamId}/autosave`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json', ...authHeaders },
-          body: JSON.stringify({
-            version: examVersionRef.current,
-            htmlContent: buildFullPaperHtmlString(),
-            title: `${config.examType} - ${config.subject || 'Untitled'}`,
-            stage: 'REVIEW',
-            planJson: examPlan ? JSON.stringify(examPlan) : null,
-            generationReportJson: liveCompliance ? JSON.stringify(liveCompliance) : null,
-            needsReview: Boolean(liveCompliance?.overallNeedsReview),
-            userId: resolvedTeacherId,
-          }),
-        });
-        if (res.status === 409) {
-          setVersionConflict(true);
-          setAutosaveStatus('conflict');
-          toast?.('This draft was changed in another window.', 'warning');
-          return;
-        }
-        if (res.status === 423) {
-          const d = await res.json().catch(() => ({}));
-          setLockState({ acquired: false, readOnly: true, lockedByName: d.lockedByName || 'another user' });
-          setAutosaveStatus('error');
-          return;
-        }
-        if (!res.ok) throw new Error('Autosave failed');
-        const saved = await res.json();
-        if (typeof saved.version === 'number') syncExamVersion(saved.version);
-        setLastAutosaveAt(saved.lastAutosaveAt || new Date().toISOString());
-        setHasUnsavedChanges(false);
-        setAutosaveStatus('saved');
-      } catch {
-        setAutosaveStatus('error');
-      }
+    const timer = setInterval(() => {
+      runSerializedAutosave();
     }, 30000);
     return () => clearInterval(timer);
-  }, [
-    wizardStep, savedExamId, hasUnsavedChanges, lockState.readOnly, versionConflict,
-    editor, examVersion, buildFullPaperHtmlString, config.examType, config.subject,
-    examPlan, liveCompliance, resolvedTeacherId, authHeaders, toast,
-  ]);
+  }, [wizardStep, savedExamId, hasUnsavedChanges, lockState.readOnly, versionConflict, runSerializedAutosave]);
 
   // Leave warning: beforeunload (tab close / reload) + popstate back guard in Step 3
   useEffect(() => {
@@ -1013,7 +1179,9 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
     syncExamVersion(typeof exam.version === 'number' ? exam.version : 0);
     setLastAutosaveAt(exam.lastAutosaveAt || exam.updatedAt || null);
     setVersionConflict(false);
+    setConflictDetails(null);
     setAutosaveStatus(exam.lastAutosaveAt ? 'saved' : 'idle');
+    setPendingRestoreBackup(loadConflictBackupFromSession(exam.id));
     setInitialLoadedExamDate(exam.examDate || null);
 
     const titleStr = exam.title || '';
@@ -1041,6 +1209,8 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
       paperLanguage: exam.paperLanguage || parsedPlan?.paperLanguage || 'EN',
       paperCode: exam.paperCode || '',
     }));
+    setLayoutDensity(exam.layoutDensity || 'NORMAL');
+    setFitStatusNote('');
     if (exam.paperRequestId || exam.requestBanner) {
       setLoadedRequestCtx({
         paperRequestId: exam.paperRequestId,
@@ -1072,6 +1242,8 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
             maxSimilarity: sl.maxSimilarity,
             matchedDuplicate: sl.matchedDuplicate,
             violations: sl.violations || [],
+            warningCodes: sl.warningCodes || [],
+            warnings: sl.warnings || [],
           };
           if (sl.translationVerified) vMap[sl.slotId] = true;
         });
@@ -1094,6 +1266,7 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
         setPartAHtml(tableHtml);
       }
     }
+    hasUnsavedRef.current = false;
     setHasUnsavedChanges(false);
 
     const targetStage = (exam.stage || '').toUpperCase();
@@ -1125,6 +1298,7 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
   useEffect(() => () => {
     if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
     if (complianceTimerRef.current) clearTimeout(complianceTimerRef.current);
+    if (retryingAutosaveTimerRef.current) clearTimeout(retryingAutosaveTimerRef.current);
   }, []);
 
   // Dropdown outside click
@@ -1669,17 +1843,23 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
               setBackendCompliance(jd.complianceReport);
               setLiveCompliance(jd.complianceReport);
             }
+            if (typeof jd.version === 'number') {
+              syncExamVersion(jd.version);
+            }
             if (jd.examId) {
               fetch(`http://localhost:8080/api/exams/${jd.examId}`, { headers: authHeaders })
                 .then((r) => r.ok ? r.json() : null)
                 .then((ex) => {
-                  if (ex && typeof ex.version === 'number') setExamVersion(ex.version);
+                  if (ex && typeof ex.version === 'number') syncExamVersion(ex.version);
                   if (ex?.stage) setExamStage(ex.stage);
                 })
                 .catch(() => {});
             }
             setGeneratingPart(null);
+            hasUnsavedRef.current = false;
             setHasUnsavedChanges(false);
+            setLastAutosaveAt(new Date().toISOString());
+            setAutosaveStatus('saved');
             toast?.('Full question paper generated! Opening Review Studio.', 'success');
             setWizardStep(3);
             return;
@@ -1709,12 +1889,14 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
     return buildHeaderHtml(settings, config) + editor.getHTML();
   };
 
-  const handleSwitchViewMode = useCallback((nextMode) => {
+  const handleSwitchViewMode = useCallback(async (nextMode) => {
     if (nextMode === 'preview') {
       if (stageRef.current) {
+        await waitForImagesInContainer(stageRef.current);
         const { pagesHtml } = getPaginatedPageCardsFromEditorStage(stageRef.current, {
           qpCode: activeQpCode,
           includeGapPill: true,
+          layoutDensity,
         });
         setPreviewPagesHtml(pagesHtml);
       } else {
@@ -1722,6 +1904,7 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
         const { pagesHtml } = buildPaginatedCardsFromRawHtml(raw, {
           qpCode: activeQpCode,
           includeGapPill: true,
+          layoutDensity,
         });
         setPreviewPagesHtml(pagesHtml);
       }
@@ -1765,6 +1948,64 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
     return Boolean(proceed);
   }, [isTamilMode, unverifiedTamilSlots, confirm]);
 
+  const handleChangeLayoutDensity = useCallback((nextDensity, { fromFit = false } = {}) => {
+    const norm = ['NORMAL', 'COMPACT', 'TIGHT'].includes(String(nextDensity).toUpperCase())
+      ? String(nextDensity).toUpperCase()
+      : 'NORMAL';
+    setLayoutDensity(norm);
+    if (!fromFit) setFitStatusNote('');
+    hasUnsavedRef.current = true;
+    setHasUnsavedChanges(true);
+
+    setTimeout(() => {
+      if (viewMode === 'preview') {
+        const raw = buildFullPaperHtml();
+        const { pagesHtml, pageCount } = buildPaginatedCardsFromRawHtml(raw, {
+          qpCode: activeQpCode,
+          includeGapPill: true,
+          layoutDensity: norm,
+        });
+        setPreviewPagesHtml(pagesHtml);
+        setPaginationInfo((prev) => ({ ...(prev || {}), pageCount }));
+      } else if (stageRef.current) {
+        const res = computeLivePagination(stageRef.current, { layoutDensity: norm });
+        setPaginationInfo(res);
+      }
+    }, 50);
+  }, [viewMode, activeQpCode, buildFullPaperHtml]);
+
+  const handleTightenLayout = useCallback(() => {
+    const next = layoutDensity === 'NORMAL' ? 'COMPACT' : 'TIGHT';
+    handleChangeLayoutDensity(next);
+  }, [layoutDensity, handleChangeLayoutDensity]);
+
+  const handleFitToTargetPages = useCallback(() => {
+    const target = parseInt(fitPagesInput, 10);
+    if (Number.isNaN(target) || target < 1) {
+      toast?.('Enter a valid target page count (1 or more).', 'warning');
+      return;
+    }
+    let result;
+    if (stageRef.current && viewMode === 'editor') {
+      result = findLayoutDensityForTargetPages(stageRef.current, target);
+    } else {
+      const levels = ['NORMAL', 'COMPACT', 'TIGHT'];
+      const raw = buildFullPaperHtml();
+      result = { density: 'TIGHT', pageCount: 1, reached: false };
+      for (const lvl of levels) {
+        const r = buildPaginatedCardsFromRawHtml(raw, { qpCode: activeQpCode, includeGapPill: false, layoutDensity: lvl });
+        result = { density: lvl, pageCount: r.pageCount, reached: r.pageCount <= target };
+        if (result.reached) break;
+      }
+    }
+    handleChangeLayoutDensity(result.density, { fromFit: true });
+    if (result.reached) {
+      setFitStatusNote(`Fitted into ${result.pageCount} page(s) using ${result.density.toLowerCase()} layout.`);
+    } else {
+      setFitStatusNote(`Needs ${result.pageCount} pages even at Tight layout`);
+    }
+  }, [fitPagesInput, viewMode, activeQpCode, buildFullPaperHtml, handleChangeLayoutDensity, toast]);
+
   const handleDownloadPdf = async () => {
     const okProceed = await confirmIfUnverifiedTamil('PDF export');
     if (!okProceed) return;
@@ -1774,10 +2015,12 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
     const confOpt = sealedConfidentialHeader || '';
     let opened = false;
     if (viewMode === 'editor' && stageRef.current) {
+      await waitForImagesInContainer(stageRef.current);
       opened = downloadExamPdfFromStage(stageRef.current, pdfFilenameTitle, {
         qpCode: activeQpCode,
         approvalFooter: footerOpt,
         confidentialHeader: confOpt,
+        layoutDensity,
       });
     } else if (viewMode === 'preview' && previewPagesHtml.length > 0) {
       opened = exportPaginatedPagesToPdf(previewPagesHtml, pdfFilenameTitle, {
@@ -1794,6 +2037,7 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
         qpCode: activeQpCode,
         approvalFooter: footerOpt,
         confidentialHeader: confOpt,
+        layoutDensity,
       });
     }
     if (!opened) {
@@ -1928,8 +2172,16 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
       if (data.planJson) {
         try { setExamPlan(JSON.parse(data.planJson)); } catch {}
       }
+      if (data.layoutDensity) setLayoutDensity(data.layoutDensity);
+      if (typeof data.version === 'number') syncExamVersion(data.version);
+      if (data.lastAutosaveAt) setLastAutosaveAt(data.lastAutosaveAt);
       setVersionsList(Array.isArray(data.versions) ? data.versions : []);
+      hasUnsavedRef.current = false;
       setHasUnsavedChanges(false);
+      setVersionConflict(false);
+      setConflictDetails(null);
+      setAutosaveStatus('saved');
+      clearConflictBackupFromSession(savedExamId);
       toast?.(`Restored version v${versionNo}.`, 'success');
     } catch (err) {
       toast?.(err.message || 'Restore failed.', 'error');
@@ -1947,10 +2199,12 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
     }).catch(() => {});
   }, [savedExamId, resolvedTeacherId, authHeaders]);
 
-  const handleSave = async (status, { asCopy = false, exitAfter = false, moveToFinish = false } = {}) => {
+  const handleSave = async (status, { asCopy = false, exitAfter = false, moveToFinish = false, forceOverwrite = false } = {}) => {
     if (!editor) return false;
     if (lockState.readOnly) {
-      toast?.(`Draft is locked by ${lockState.lockedByName || 'another user'}.`, 'warning');
+      toast?.(lockState.sameUserOtherTab
+        ? 'Open in another tab — click Take over here first.'
+        : `Draft is locked by ${lockState.lockedByName || 'another user'}.`, 'warning');
       return false;
     }
     if (status === 'COMPLETED' && !asCopy) {
@@ -1971,18 +2225,21 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
     } : null;
     setSavingStatus(asCopy ? 'COPY' : status);
     try {
-      const res = await fetch('http://localhost:8080/api/exams/add', {
+      const sendAdd = async (verToSend, overwriteFlag) => fetch('http://localhost:8080/api/exams/add', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           examId: asCopy ? null : savedExamId,
           saveAsCopy: asCopy,
+          version: asCopy ? null : verToSend,
+          forceOverwrite: Boolean(overwriteFlag),
           teacherId: resolvedTeacherId,
           courseId: config.courseId || '',
           examType: config.examType,
           examDate: config.date,
           session: config.session,
           paperLanguage: config.paperLanguage || 'EN',
+          layoutDensity,
           htmlContent: content,
           title,
           status: asCopy ? 'DRAFT' : status,
@@ -1992,9 +2249,48 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
           needsReview: Boolean(liveCompliance?.overallNeedsReview),
         }),
       });
+
+      let res = await sendAdd(examVersionRef.current, forceOverwrite);
+      if (res.status === 409) {
+        const d409 = await res.json().catch(() => ({}));
+        const sameTab = d409?.lastSavedBy?.clientSessionId
+          && d409.lastSavedBy.clientSessionId === TAB_CLIENT_SESSION_ID;
+        if (sameTab && typeof d409.currentVersion === 'number') {
+          syncExamVersion(d409.currentVersion);
+          res = await sendAdd(d409.currentVersion, false);
+        } else {
+          const who = d409?.lastSavedBy?.userName || 'another user';
+          const whenStr = formatTimeHhMm(d409?.lastSavedBy?.savedAt) || 'just now';
+          saveConflictBackupToSession(savedExamId, {
+            htmlContent: content,
+            planJson: examPlan ? JSON.stringify(examPlan) : null,
+            title,
+            paperCode: config.paperCode || '',
+            currentVersion: d409?.currentVersion ?? null,
+            lastSavedBy: d409?.lastSavedBy || null,
+          });
+          setConflictDetails({
+            currentVersion: d409?.currentVersion ?? null,
+            lastSavedBy: d409?.lastSavedBy || null,
+          });
+          setVersionConflict(true);
+          setAutosaveStatus('conflict');
+          if (typeof d409.currentVersion === 'number') {
+            syncExamVersion(d409.currentVersion);
+          }
+          const okOverwrite = confirm ? await confirm({
+            title: 'Overwrite Newer Changes?',
+            message: `This draft was saved by ${who} at ${whenStr}. Keep yours and overwrite their changes?`,
+          }) : false;
+          if (!okOverwrite) {
+            return false;
+          }
+          res = await sendAdd(d409?.currentVersion ?? examVersionRef.current, true);
+        }
+      }
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.error || 'Failed to save exam.');
+        throw new Error(errData.message || errData.error || 'Failed to save exam.');
       }
       const saved = await res.json();
       const nextCode = saved?.paperCode || activeQpCode;
@@ -2011,8 +2307,12 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
         date: saved?.examDate || prev.date,
         session: saved?.session || prev.session,
       }));
+      hasUnsavedRef.current = false;
       setHasUnsavedChanges(false);
       setVersionConflict(false);
+      setConflictDetails(null);
+      setPendingRestoreBackup(null);
+      clearConflictBackupFromSession(saved?.id || savedExamId);
       setAutosaveStatus('saved');
 
       if (asCopy) {
@@ -2105,6 +2405,7 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
     if (savedExamId) {
       await releaseLockNow(savedExamId);
     }
+    hasUnsavedRef.current = false;
     setHasUnsavedChanges(false);
     setReviewFocusMode?.(false);
     if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
@@ -2113,14 +2414,64 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
     else setWizardStep(1);
   };
 
-  const handleReloadDraft = async () => {
+  const handleReloadDraft = async ({ keepBackup = false } = {}) => {
     if (!savedExamId) return;
+    if (keepBackup && editor) {
+      saveConflictBackupToSession(savedExamId, {
+        htmlContent: buildFullPaperHtml(),
+        planJson: examPlan ? JSON.stringify(examPlan) : null,
+        title: `${config.examType} - ${config.subject || 'Untitled'}`,
+        paperCode: config.paperCode || '',
+        currentVersion: conflictDetails?.currentVersion ?? examVersionRef.current,
+        lastSavedBy: conflictDetails?.lastSavedBy || null,
+      });
+    }
     try {
       await loadSavedExamById(savedExamId);
+      await sendLockHeartbeat(false);
       toast?.('Reloaded latest saved version from server.', 'info');
     } catch (err) {
       toast?.(err.message || 'Could not reload draft.', 'error');
     }
+  };
+
+  const handleKeepMineConflict = async () => {
+    if (!savedExamId) return;
+    const who = conflictDetails?.lastSavedBy?.userName || 'another user';
+    const whenStr = formatTimeHhMm(conflictDetails?.lastSavedBy?.savedAt) || 'recently';
+    const okOverwrite = confirm ? await confirm({
+      title: 'Keep My Edits & Overwrite?',
+      message: `Saved by ${who} at ${whenStr}. Overwrite their changes with your current edits?`,
+    }) : true;
+    if (!okOverwrite) return;
+    if (typeof conflictDetails?.currentVersion === 'number') {
+      syncExamVersion(conflictDetails.currentVersion);
+    }
+    await handleSave('DRAFT', { forceOverwrite: true });
+  };
+
+  const handleRestoreBackedUpEdits = async () => {
+    if (!pendingRestoreBackup || !editor) return;
+    const rawHtml = pendingRestoreBackup.htmlContent || '';
+    const tableMatch = rawHtml.match(/<table[\s\S]*<\/table>/i);
+    const tableHtml = tableMatch ? tableMatch[0] : rawHtml;
+    if (tableHtml) {
+      suppressDirtyRef.current = false;
+      editor.commands.setContent(prepareExamHtmlForEditor(tableHtml));
+    }
+    if (pendingRestoreBackup.planJson) {
+      try { setExamPlan(JSON.parse(pendingRestoreBackup.planJson)); } catch {}
+    }
+    hasUnsavedRef.current = true;
+    setHasUnsavedChanges(true);
+    setPendingRestoreBackup(null);
+    clearConflictBackupFromSession(savedExamId);
+    toast?.('Restored your backed-up unsaved edits.', 'success');
+  };
+
+  const handleDiscardBackup = () => {
+    setPendingRestoreBackup(null);
+    clearConflictBackupFromSession(savedExamId);
   };
 
   const handleClearChat = useCallback(async () => {
@@ -2164,6 +2515,137 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
     if (!selectedSlotId || !editor) return null;
     return extractSlotFromEditor(editor, selectedSlotId, examPlan);
   }, [selectedSlotId, editor, examPlan, liveCompliance]);
+
+  const editorSlotsList = useMemo(() => {
+    if (!editor || wizardStep !== 3) return [];
+    return listEditorQuestionSlots(editor);
+  }, [editor, wizardStep, liveCompliance]);
+
+  const paperFigureCount = useMemo(() => {
+    if (!editor || wizardStep !== 3) return 0;
+    return countFiguresInEditor(editor);
+  }, [editor, wizardStep, liveCompliance]);
+
+  useEffect(() => {
+    if (wizardStep !== 3 || !config.courseId) return;
+    fetch(`http://localhost:8080/api/figures/course/${encodeURIComponent(config.courseId)}`, { headers: authHeaders })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d) {
+          setCourseFigurePolicy({
+            policy: d.figurePolicy || 'ALLOW',
+            cap: d.courseCap || 4,
+          });
+        }
+      })
+      .catch(() => {});
+  }, [wizardStep, config.courseId, authHeaders]);
+
+  const openFigureDrawer = useCallback((tabName = 'library', overrideSlotForDrawer = null, diagramIdea = null) => {
+    if (overrideSlotForDrawer) {
+      setSelectedSlotId(overrideSlotForDrawer);
+    }
+    setPrefillDiagramIdea(diagramIdea || null);
+    setFigureDrawerTab(tabName);
+    setFigureDrawerOpen(true);
+  }, []);
+
+  const handleInsertFigureIntoSlot = useCallback((slotId, figAttrs) => {
+    if (!editor || !slotId) {
+      toast?.('Select a question on the paper first.', 'warning');
+      return;
+    }
+    const ok = insertFigureIntoSlot(editor, slotId, figAttrs);
+    if (ok) {
+      setSelectedSlotId(slotId);
+      setHasUnsavedChanges(true);
+    } else {
+      toast?.('Could not insert figure into the selected question row.', 'error');
+    }
+  }, [editor, toast]);
+
+  const handleRemoveFigureFromSelected = useCallback(() => {
+    if (!editor || !selectedSlotId) return;
+    const ok = removeFigureFromSlot(editor, selectedSlotId);
+    if (ok) {
+      setHasUnsavedChanges(true);
+      toast?.(`Removed figure from ${formatSlotChipLabel(selectedSlotId)}.`, 'info');
+    }
+  }, [editor, selectedSlotId, toast]);
+
+  const handleWriteQuestionFromFigure = useCallback(async () => {
+    if (!selectedSlotInfo?.slotId) {
+      toast?.('Select a question on the paper first.', 'warning');
+      return;
+    }
+    const attachedFig = selectedSlotInfo?.currentSlot?.figure;
+    if (!attachedFig?.figureId) {
+      toast?.('Attach or draw a figure for this question first.', 'info');
+      openFigureDrawer('library');
+      return;
+    }
+    if (!attachedFig.factsConfirmed) {
+      toast?.('Facts not confirmed - AI cannot use this yet. Confirm facts in the Figures library first.', 'warning');
+      return;
+    }
+
+    setWritingFromFigure(true);
+    setRailCollapsed(false);
+    setRightTab('chat');
+    try {
+      const res = await fetch(`http://localhost:8080/api/figures/${attachedFig.figureId}/generate-question`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify({
+          examId: savedExamId,
+          slotId: selectedSlotInfo.slotId,
+          courseId: config.courseId,
+          co: selectedSlotInfo.co,
+          bloomLevel: selectedSlotInfo.bloomLevel,
+          marks: selectedSlotInfo.marks,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.message || data.error || 'Could not generate question from figure.');
+      }
+
+      const prop = {
+        slotId: selectedSlotInfo.slotId,
+        status: 'PENDING',
+        beforeSlot: selectedSlotInfo.currentSlot,
+        proposal: data.proposal,
+        renderedHtml: data.renderedHtml,
+        valid: Boolean(data.valid),
+        violations: Array.isArray(data.violations) ? data.violations : [],
+        targetBloom: selectedSlotInfo.bloomLevel,
+        effectiveMarks: selectedSlotInfo.marks,
+        changedChips: ['From figure'],
+        attemptCount: 1,
+      };
+      const labelStr = formatSlotChipLabel(selectedSlotInfo.slotId);
+      persistMessages([
+        ...chatMessages,
+        {
+          id: `msg_${Date.now()}_fu`,
+          role: 'user',
+          slotLabel: labelStr,
+          text: `Write question for attached figure (${attachedFig.title || `#${attachedFig.figureId}`})`,
+        },
+        {
+          id: `msg_${Date.now()}_fa`,
+          role: 'assistant',
+          slotLabel: labelStr,
+          text: 'Prepared question proposal using verified diagram facts:',
+          proposals: [prop],
+        },
+      ]);
+    } catch (err) {
+      toast?.(err.message || 'Could not generate question from figure.', 'error');
+    } finally {
+      setWritingFromFigure(false);
+    }
+  }, [selectedSlotInfo, authHeaders, savedExamId, config.courseId, chatMessages, persistMessages, openFigureDrawer, toast]);
 
   // Paper-wide Repeat Radar scan (POST /api/exams/{id}/repeat-scan, capped at 40 slots)
   const runRepeatScan = useCallback(async () => {
@@ -2229,13 +2711,41 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
     };
   }, [wizardStep, savedExamId, selectedSlotId, selectedSlotRadarText, authHeaders]);
 
-  // Send single-slot, multi-slot, or clarifying chat edit request to POST /api/exam/slot/edit
+  const [chatDrawioTarget, setChatDrawioTarget] = useState(null);
+
+  useEffect(() => {
+    const onVerifyFigure = (ev) => {
+      const fid = ev?.detail?.figureId;
+      const verified = Boolean(ev?.detail?.verified);
+      if (!fid) return;
+      fetch(`http://localhost:8080/api/figures/${fid}/verify`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify({ verified }),
+      })
+        .then((r) => {
+          if (r.ok) {
+            setHasUnsavedChanges(true);
+            toast?.(verified ? 'Diagram marked verified.' : 'Verification cleared.', 'success');
+          }
+        })
+        .catch(() => {});
+    };
+    window.addEventListener('nx-verify-figure', onVerifyFigure);
+    return () => window.removeEventListener('nx-verify-figure', onVerifyFigure);
+  }, [authHeaders, toast]);
+
+  // Send single-slot, multi-slot, figure, or clarifying chat edit request to POST /api/exam/slot/edit
   const sendSlotEdit = useCallback(async ({
     instruction,
     isPair = false,
     isCheckOnly = false,
     overrideSlotId = null,
     variationSeed = null,
+    selectedFigureId = null,
+    diagramType = null,
+    diagramTemplateId = null,
+    diagramDifficulty = null,
     extraAvoidProposals = [],
   }) => {
     if (!editor) return;
@@ -2359,7 +2869,7 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
     try {
       const res = await fetch('http://localhost:8080/api/exam/slot/edit', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           examId: savedExamId,
           plan: activePlan,
@@ -2370,17 +2880,77 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
           otherSlotTexts: slotSnapshot?.otherSlotTexts || Object.values(paperSlotTexts),
           checkOnly: Boolean(isCheckOnly),
           variationSeed,
+          selectedFigureId: selectedFigureId || null,
+          diagramType: diagramType || null,
+          diagramTemplateId: diagramTemplateId || null,
+          diagramDifficulty: diagramDifficulty || null,
           explicitTargetSlots: explicitTargetSlots.length > 0 ? explicitTargetSlots : null,
           slotContentsById,
           paperSlotTexts,
           avoidProposalsBySlot,
         }),
       });
+      if (res.status === 422) {
+        const err422 = await res.json().catch(() => ({}));
+        if (err422.code === 'TARGET_REQUIRED') {
+          persistMessages([...nextWithUser, {
+            id: `msg_${Date.now()}_tr`,
+            role: 'assistant',
+            kind: 'TARGET_REQUIRED',
+            slotLabel: 'Paper',
+            text: err422.message || 'Which question?',
+            originalInstruction: instruction,
+            availableSlots: Array.isArray(err422.availableSlots) ? err422.availableSlots : [],
+            proposals: [],
+          }]);
+          setSelectedText('');
+          setSelectionBubble(null);
+          return;
+        }
+        if (err422.code === 'TYPE_REQUIRED') {
+          persistMessages([...nextWithUser, {
+            id: `msg_${Date.now()}_ty`,
+            role: 'assistant',
+            kind: 'TYPE_REQUIRED',
+            slotId: err422.slotId || targetId || null,
+            slotLabel: (err422.slotId || targetId) ? formatSlotChipLabel(err422.slotId || targetId) : 'Paper',
+            text: err422.message || 'Pick a diagram type to generate:',
+            originalInstruction: err422.originalInstruction || instruction,
+            choices: Array.isArray(err422.choices) ? err422.choices : ['CIRCUIT', 'FLOWCHART', 'TREE'],
+            proposals: [],
+          }]);
+          setSelectedText('');
+          setSelectionBubble(null);
+          return;
+        }
+        throw new Error(err422.message || err422.error || 'Chat edit could not run.');
+      }
       if (!res.ok) {
         const errObj = await res.json().catch(() => ({}));
-        throw new Error(errObj.error || 'Chat edit request failed.');
+        throw new Error(errObj.message || errObj.error || 'Chat edit request failed.');
       }
       const data = await res.json();
+
+      if (data.status === 'FIGURE_OPTIONS' || data.status === 'NO_FIGURE_MATCH' || data.status === 'PAPER_FIGURE_SCAN') {
+        const richMsg = {
+          id: `msg_${Date.now()}_fig`,
+          role: 'assistant',
+          kind: data.status,
+          action: data.action || null,
+          slotId: data.slotId || targetId || null,
+          slotLabel: data.slotId ? formatSlotChipLabel(data.slotId) : 'Paper',
+          slotMeta: data.slotMeta || null,
+          originalInstruction: data.originalInstruction || instruction,
+          figures: Array.isArray(data.figures) ? data.figures : [],
+          matchingSlots: Array.isArray(data.matchingSlots) ? data.matchingSlots : [],
+          text: data.message || '',
+          proposals: [],
+        };
+        persistMessages([...nextWithUser, richMsg]);
+        setSelectedText('');
+        setSelectionBubble(null);
+        return;
+      }
 
       if (data.clarify || data.status === 'CLARIFY') {
         const clarifyText = data.clarifyingQuestion || 'Which question or change would you like?';
@@ -2423,6 +2993,7 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
           slotId: p.slotId,
           status: failed ? 'FAILED' : 'PENDING',
           honestMessage: p.honestMessage || null,
+          secondOpinionNote: p.secondOpinionNote || null,
           beforeSlot: p.beforeSlot || slotContentsById[p.slotId] || slotSnapshot?.currentSlot || null,
           proposal: p.proposal || null,
           renderedHtml: p.renderedHtml || '',
@@ -2430,6 +3001,8 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
           needsReview: Boolean(p.needsReview),
           reviewReason: p.reviewReason || null,
           violations: p.violations || [],
+          warningCodes: Array.isArray(p.warningCodes) ? p.warningCodes : [],
+          warnings: Array.isArray(p.warnings) ? p.warnings : [],
           checks: Array.isArray(p.checks) ? p.checks : [],
           failedCheckCodes: Array.isArray(p.failedCheckCodes) ? p.failedCheckCodes : [],
           changedChips: Array.isArray(p.changedChips) ? p.changedChips : [],
@@ -2449,6 +3022,13 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
           updatedSlot: p.updatedSlot || null,
           instructionSummary: p.instructionSummary || null,
           action: p.action || data.action || null,
+          generated: Boolean(p.generated || p.action === 'GENERATE_DIAGRAM'),
+          figureId: p.figureId || p.proposal?.figure?.figureId || null,
+          generatorType: p.generatorType || null,
+          verifiedByFaculty: Boolean(p.verifiedByFaculty),
+          drawioXml: p.drawioXml || null,
+          computed: p.computed || null,
+          answerText: p.answerText || null,
           quickActions: Array.isArray(p.quickActions) ? p.quickActions : [],
           isCheckOnly: Boolean(isCheckOnly || p.isCheckOnly),
         };
@@ -2521,6 +3101,190 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
     }
   }, [selectedSlotId, editor, examPlan, config, savedExamId, selectedText, chatMessages, persistMessages, toast, authHeaders, resolvedTeacherId]);
 
+  const handlePickTargetSlot = useCallback((msg, chosenSlotId) => {
+    if (!chosenSlotId) return;
+    setSelectedSlotId(chosenSlotId);
+    sendSlotEdit({
+      instruction: msg.originalInstruction || 'Replace this question',
+      overrideSlotId: chosenSlotId,
+    });
+  }, [sendSlotEdit]);
+
+  const handleSelectChatFigure = useCallback((msg, fig) => {
+    const sid = msg.slotId || selectedSlotId;
+    if (!sid || !fig?.id) return;
+    setSelectedSlotId(sid);
+    sendSlotEdit({
+      instruction: msg.originalInstruction || (msg.action === 'ADD_FIGURE' ? 'Attach this figure to the question' : 'Write a question from this diagram'),
+      overrideSlotId: sid,
+      selectedFigureId: fig.id,
+    });
+  }, [selectedSlotId, sendSlotEdit]);
+
+  const handlePickDiagramType = useCallback((msg, chosenType) => {
+    const sid = msg?.slotId || selectedSlotId;
+    if (!sid || !chosenType) return;
+    setSelectedSlotId(sid);
+    sendSlotEdit({
+      instruction: msg.originalInstruction || `Generate a ${chosenType.toLowerCase()} diagram question`,
+      overrideSlotId: sid,
+      diagramType: chosenType,
+    });
+  }, [selectedSlotId, sendSlotEdit]);
+
+  const handleRegenerateDiagram = useCallback(async (msgId, propIdx, prop) => {
+    const fid = prop?.figureId || prop?.proposal?.figure?.figureId;
+    if (!fid) return;
+    setChatSending(true);
+    setChatAttemptText('Generating new diagram values…');
+    try {
+      const res = await fetch(`http://localhost:8080/api/figures/${fid}/regenerate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify({ examId: savedExamId || null, slotId: prop.slotId || null }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || data.error || 'Could not regenerate diagram.');
+      const updatedMsgs = chatMessages.map((m) => {
+        if (m.id !== msgId) return m;
+        return {
+          ...m,
+          proposals: (m.proposals || []).map((p, i) => i === propIdx ? {
+            ...p,
+            proposal: data.proposal || p.proposal,
+            renderedHtml: data.renderedHtml || p.renderedHtml,
+            valid: Boolean(data.valid),
+            checks: Array.isArray(data.checks) ? data.checks : p.checks,
+            violations: Array.isArray(data.violations) ? data.violations : [],
+            seed: data.seed || p.seed,
+            figureId: data.figureId || p.figureId,
+            drawioXml: data.drawioXml || p.drawioXml,
+            computed: data.computed || p.computed,
+            answerText: data.answerText || p.answerText,
+          } : p),
+        };
+      });
+      persistMessages(updatedMsgs);
+      toast?.('Generated new diagram values and recomputed answers.', 'success');
+    } catch (err) {
+      toast?.(err.message || 'Regeneration failed.', 'error');
+    } finally {
+      setChatSending(false);
+      setChatAttemptText('');
+    }
+  }, [authHeaders, savedExamId, chatMessages, persistMessages, toast]);
+
+  const handleOpenGeneratedInDrawio = useCallback(async (msgId, propIdx, prop) => {
+    const fid = prop?.figureId || prop?.proposal?.figure?.figureId;
+    if (!fid) return;
+    try {
+      const res = await fetch(`http://localhost:8080/api/figures/${fid}/drawio`, { headers: authHeaders });
+      const data = await res.json().catch(() => ({}));
+      setChatDrawioTarget({
+        msgId,
+        propIdx,
+        figureId: fid,
+        xml: data.drawioXml || prop.drawioXml || '',
+        title: data.title || prop.proposal?.figure?.caption || 'Generated Diagram',
+        generatorType: prop.generatorType || data.generatorType || 'FLOWCHART',
+      });
+    } catch {
+      toast?.('Could not load diagram XML for Draw.io.', 'error');
+    }
+  }, [authHeaders, toast]);
+
+  const handleSaveChatDrawio = useCallback(async ({ xml, pngBase64 }) => {
+    if (!chatDrawioTarget) return;
+    const { figureId, title, generatorType } = chatDrawioTarget;
+    setChatDrawioTarget(null);
+    try {
+      const res = await fetch(`http://localhost:8080/api/figures/${figureId}/drawio`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify({
+          title,
+          caption: title,
+          figureType: generatorType === 'TREE' ? 'DATA_STRUCTURE' : (generatorType || 'FLOWCHART'),
+          pngBase64,
+          drawioXml: xml,
+        }),
+      });
+      if (!res.ok) throw new Error('Could not update diagram.');
+      toast?.('Diagram changed - recheck the facts', 'warning');
+    } catch (err) {
+      toast?.(err.message || 'Failed to save diagram edits.', 'error');
+    }
+  }, [chatDrawioTarget, authHeaders, toast]);
+
+  const handleSuggestDiagramIdea = useCallback(async (msg) => {
+    const sid = msg?.slotId || selectedSlotId;
+    const slotInfo = sid && editor ? extractSlotFromEditor(editor, sid, examPlan) : selectedSlotInfo;
+    setChatSending(true);
+    setChatAttemptText('Designing diagram idea…');
+    try {
+      const res = await fetch('http://localhost:8080/api/figures/suggest-idea', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify({
+          courseId: config.courseId,
+          slotId: sid || null,
+          unit: msg?.slotMeta?.unit || slotInfo?.unit || 1,
+          topic: msg?.slotMeta?.topic || slotInfo?.topic || config.subject,
+          co: msg?.slotMeta?.co || slotInfo?.co || 'CO1',
+          bloomLevel: msg?.slotMeta?.bloomLevel || slotInfo?.bloomLevel || 'K3',
+          marks: msg?.slotMeta?.marks || slotInfo?.marks || 13,
+          instruction: msg?.originalInstruction || '',
+        }),
+      });
+      const idea = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(idea.message || idea.error || 'Could not suggest a diagram idea.');
+      }
+      persistMessages([
+        ...chatMessages,
+        {
+          id: `msg_${Date.now()}_idea`,
+          role: 'assistant',
+          kind: 'DIAGRAM_IDEA',
+          slotId: sid,
+          slotLabel: sid ? formatSlotChipLabel(sid) : 'Paper',
+          slotMeta: msg?.slotMeta || null,
+          text: 'Here is a suggested diagram you can draw and confirm facts for:',
+          diagramIdea: {
+            ...idea,
+            slotId: sid,
+            unit: msg?.slotMeta?.unit || slotInfo?.unit || 1,
+            co: msg?.slotMeta?.co || slotInfo?.co || 'CO1',
+            bloomLevel: msg?.slotMeta?.bloomLevel || slotInfo?.bloomLevel || 'K3',
+          },
+          proposals: [],
+        },
+      ]);
+    } catch (err) {
+      toast?.(err.message || 'Could not suggest a diagram idea.', 'error');
+    } finally {
+      setChatSending(false);
+      setChatAttemptText('');
+    }
+  }, [selectedSlotId, editor, examPlan, selectedSlotInfo, authHeaders, config.courseId, config.subject, chatMessages, persistMessages, toast]);
+
+  const handleFixWithFigure = useCallback((slotId) => {
+    if (!slotId) return;
+    handleSelectSlot(slotId, { scroll: true });
+    openFigureDrawer('library', slotId);
+  }, [handleSelectSlot, openFigureDrawer]);
+
+  const handleRegenerateWithData = useCallback((slotId) => {
+    if (!slotId) return;
+    handleSelectSlot(slotId, { scroll: true });
+    setRailCollapsed(false);
+    setRightTab('chat');
+    sendSlotEdit({
+      instruction: 'Regenerate this calculation question with all required numerical values and units (or a concrete data table) needed to solve it.',
+      overrideSlotId: slotId,
+    });
+  }, [handleSelectSlot, sendSlotEdit]);
+
   const handleAcceptProposal = useCallback(async (msgId, propIdx, applyToSibling = true) => {
     if (!editor) return;
     const msg = chatMessages.find((m) => m.id === msgId);
@@ -2572,6 +3336,8 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
         maxSimilarity: prop.similarity || 0,
         matchedDuplicate: prop.matchedDuplicate || null,
         violations: prop.valid ? [] : (prop.violations || []),
+        warningCodes: prop.warningCodes || [],
+        warnings: prop.warnings || [],
       },
     };
 
@@ -2591,7 +3357,7 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
               : `Split into ${(prop.effectiveSubMarks || [8, 8]).join('+')} (${prop.effectiveMarks || siblingSnap.marks} marks) subparts`;
             const sRes = await fetch('http://localhost:8080/api/exam/slot/edit', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: { 'Content-Type': 'application/json', ...authHeaders },
               body: JSON.stringify({
                 examId: savedExamId,
                 plan: nextPlan,
@@ -2686,7 +3452,12 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
           attemptCount: prop.attemptCount || 1,
           failedCheckCodes: prop.failedCheckCodes || [],
         }),
-      }).catch(() => {});
+      })
+        .then((r) => r.ok ? r.json() : null)
+        .then((d) => {
+          if (d && typeof d.version === 'number') syncExamVersion(d.version);
+        })
+        .catch(() => {});
     }
 
     // Refresh live compliance immediately
@@ -3696,7 +4467,7 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
             overflow: 'hidden',
           }}
         >
-          {/* Read-Only Foreign Lock Banner */}
+          {/* Read-Only Foreign / Same-User Other-Tab Lock Banner */}
           {lockState.readOnly && (
             <div style={{
               background: 'var(--warning-bg, #FFF0C2)',
@@ -3709,16 +4480,29 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
+              gap: '10px',
+              flexWrap: 'wrap',
               flexShrink: 0,
             }}>
-              <span>Being edited by {lockState.lockedByName} — opened in read-only mode.</span>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={handleReloadDraft}>
-                Refresh Lock Status
-              </button>
+              <span>
+                {lockState.sameUserOtherTab
+                  ? 'Open in another tab — read-only here until you take over editing.'
+                  : `Being edited by ${lockState.lockedByName} — opened in read-only mode.`}
+              </span>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                {lockState.sameUserOtherTab && (
+                  <button type="button" className="btn btn-primary btn-sm" onClick={handleTakeOverLock}>
+                    Take over here
+                  </button>
+                )}
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleReloadDraft({ keepBackup: false })}>
+                  Refresh Lock Status
+                </button>
+              </div>
             </div>
           )}
 
-          {/* Optimistic Version Conflict Banner (409) */}
+          {/* Optimistic Version Conflict Banner (409) with 3 actions */}
           {versionConflict && (
             <div style={{
               background: '#FDECEB',
@@ -3731,12 +4515,68 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
+              gap: '10px',
+              flexWrap: 'wrap',
               flexShrink: 0,
             }}>
-              <span>This draft was changed in another window.</span>
-              <button type="button" className="btn btn-primary btn-sm" onClick={handleReloadDraft}>
-                Reload
-              </button>
+              <span>
+                This draft was changed in another window
+                {conflictDetails?.lastSavedBy?.userName
+                  ? ` by ${conflictDetails.lastSavedBy.userName}${conflictDetails.lastSavedBy.savedAt ? ` at ${formatTimeHhMm(conflictDetails.lastSavedBy.savedAt)}` : ''}.`
+                  : '.'}
+              </span>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => handleReloadDraft({ keepBackup: true })}
+                >
+                  Reload
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={handleKeepMineConflict}
+                >
+                  Keep mine
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={handleDownloadPdf}
+                >
+                  Download my copy
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Post-Reload / Post-Refresh Local Conflict Backup Restore Offer */}
+          {pendingRestoreBackup && !versionConflict && (
+            <div style={{
+              background: '#EEF4FF',
+              border: '1px solid #C2D3FA',
+              color: '#1D4ED8',
+              borderRadius: '12px',
+              padding: '8px 14px',
+              fontSize: '13px',
+              fontWeight: 600,
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '10px',
+              flexWrap: 'wrap',
+              flexShrink: 0,
+            }}>
+              <span>A local backup of your unsaved edits was preserved before reload.</span>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <button type="button" className="btn btn-primary btn-sm" onClick={handleRestoreBackedUpEdits}>
+                  Restore backed-up copy
+                </button>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={handleDiscardBackup}>
+                  Dismiss
+                </button>
+              </div>
             </div>
           )}
 
@@ -3766,12 +4606,18 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
                   {activeQpCode}
                 </span>
               )}
-              <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 600 }}>
+              <span style={{ fontSize: '12px', color: autosaveStatus === 'retrying' || autosaveStatus === 'error' ? '#B42318' : 'var(--text-muted)', fontWeight: 600 }}>
                 {autosaveStatus === 'saving'
-                  ? 'Autosaving…'
-                  : (lastAutosaveAt
-                    ? `Draft autosaved at ${formatTimeHhMm(lastAutosaveAt)}`
-                    : (hasUnsavedChanges ? 'Unsaved changes · Autosave every 30s' : 'Draft ready · Autosave active'))}
+                  ? 'Saving…'
+                  : autosaveStatus === 'retrying' || autosaveStatus === 'error'
+                    ? 'Not saved - retrying'
+                    : autosaveStatus === 'conflict'
+                      ? 'Version conflict — choose action'
+                      : hasUnsavedChanges
+                        ? 'Unsaved changes · Autosave every 30s'
+                        : lastAutosaveAt
+                          ? `Saved at ${formatTimeHhMm(lastAutosaveAt)}`
+                          : 'Saved'}
               </span>
             </div>
 
@@ -3808,6 +4654,69 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
               >
                 Answer key
               </button>
+            </div>
+
+            {/* Paper Layout Density & Fit-to-N-Pages Controls */}
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--text-muted)' }}>Layout:</span>
+              <div style={{
+                display: 'inline-flex',
+                background: 'var(--canvas)',
+                border: '1px solid var(--border)',
+                borderRadius: '9999px',
+                padding: '2px',
+                gap: '2px',
+              }}>
+                {[
+                  { id: 'NORMAL', label: 'Normal' },
+                  { id: 'COMPACT', label: 'Compact' },
+                  { id: 'TIGHT', label: 'Tight' },
+                ].map((lvl) => (
+                  <button
+                    key={lvl.id}
+                    type="button"
+                    aria-label={`Layout density ${lvl.label}`}
+                    onClick={() => handleChangeLayoutDensity(lvl.id)}
+                    className={layoutDensity === lvl.id ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'}
+                    style={{ borderRadius: '9999px', padding: '3px 9px', fontSize: '11px', border: 'none', boxShadow: layoutDensity === lvl.id ? undefined : 'none' }}
+                  >
+                    {lvl.label}
+                  </button>
+                ))}
+              </div>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                <input
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={fitPagesInput}
+                  onChange={(e) => setFitPagesInput(e.target.value)}
+                  placeholder="N"
+                  aria-label="Target page count"
+                  className="form-input"
+                  style={{ width: '48px', padding: '3px 6px', fontSize: '11.5px', height: '28px', textAlign: 'center' }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  style={{ padding: '3px 9px', fontSize: '11px' }}
+                  onClick={handleFitToTargetPages}
+                >
+                  Fit to N pages
+                </button>
+              </div>
+              {fitStatusNote && (
+                <span style={{
+                  fontSize: '11px',
+                  fontWeight: 600,
+                  color: fitStatusNote.startsWith('Needs') ? '#6A4600' : '#2F6B35',
+                  background: fitStatusNote.startsWith('Needs') ? '#FFF0C2' : '#EDF5EE',
+                  padding: '2px 8px',
+                  borderRadius: '9999px',
+                }}>
+                  {fitStatusNote}
+                </span>
+              )}
             </div>
 
             {/* Locked Review Actions: History, Save & Exit, Complete & Finish, Discard */}
@@ -4018,8 +4927,103 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
                   padding: '8px 12px',
                   flexShrink: 0,
                   boxShadow: 'var(--shadow-1)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '6px',
                 }}>
-                  <MenuBar editor={editor} />
+                  <MenuBar editor={editor} onOpenFigureDrawer={lockState.readOnly ? null : openFigureDrawer} />
+                  {Array.isArray(paginationInfo?.scaledFigures) && paginationInfo.scaledFigures.length > 0 && (
+                    <div className="nx-editor-only" style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      alignSelf: 'flex-start',
+                      gap: '6px',
+                      padding: '2px 9px',
+                      borderRadius: '9999px',
+                      background: '#EEF4FF',
+                      border: '1px solid #C2D3FA',
+                      color: '#1D4ED8',
+                      fontSize: '11px',
+                      fontWeight: 600,
+                    }}>
+                      Figure scaled to fit ({paginationInfo.scaledFigures.map((sf) => `${sf.fromSize}→${sf.toSize}`).join(', ')})
+                    </div>
+                  )}
+                  {selectedSlotInfo && !lockState.readOnly && (
+                    <div style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      flexWrap: 'wrap',
+                      paddingTop: '6px',
+                      borderTop: '1px solid var(--border-subtle, #E2E8F2)',
+                      fontSize: '11.5px',
+                    }}>
+                      <span className="badge badge-blue" style={{ fontSize: '10.5px' }}>
+                        {formatSlotChipLabel(selectedSlotInfo.slotId)} Diagram
+                      </span>
+                      <button type="button" className="btn btn-secondary btn-sm" style={{ padding: '2px 9px', fontSize: '11px' }} onClick={() => openFigureDrawer('library')}>
+                        Attach figure
+                      </button>
+                      <button type="button" className="btn btn-secondary btn-sm" style={{ padding: '2px 9px', fontSize: '11px' }} onClick={() => openFigureDrawer('draw')}>
+                        Draw
+                      </button>
+                      <button type="button" className="btn btn-secondary btn-sm" style={{ padding: '2px 9px', fontSize: '11px' }} onClick={() => openFigureDrawer('upload')}>
+                        Upload
+                      </button>
+                      <button type="button" className="btn btn-primary btn-sm" style={{ padding: '2px 9px', fontSize: '11px' }} onClick={() => openFigureDrawer('generate')}>
+                        Generate diagram
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        style={{ padding: '2px 9px', fontSize: '11px', color: '#B42318' }}
+                        disabled={!selectedSlotInfo.currentSlot?.figure}
+                        onClick={handleRemoveFigureFromSelected}
+                      >
+                        Remove figure
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        style={{ padding: '2px 9px', fontSize: '11px' }}
+                        disabled={!selectedSlotInfo.currentSlot?.figure || !selectedSlotInfo.currentSlot?.figure?.factsConfirmed || writingFromFigure}
+                        onClick={handleWriteQuestionFromFigure}
+                        title={selectedSlotInfo.currentSlot?.figure && !selectedSlotInfo.currentSlot?.figure?.factsConfirmed ? 'Confirm diagram facts first' : 'Generate question from verified diagram facts'}
+                      >
+                        {writingFromFigure ? 'Writing…' : 'Write question for this figure'}
+                      </button>
+                      {selectedSlotInfo.currentSlot?.figure && !selectedSlotInfo.currentSlot?.figure?.factsConfirmed && (
+                        <span style={{
+                          padding: '2px 8px',
+                          borderRadius: '9999px',
+                          background: '#FFF0C2',
+                          border: '1px solid #E5CE85',
+                          color: '#6A4600',
+                          fontSize: '10.5px',
+                          fontWeight: 600,
+                        }}>
+                          Facts not confirmed - AI cannot use this yet
+                        </span>
+                      )}
+                      {(paperFigureCount > courseFigurePolicy.cap || courseFigurePolicy.policy === 'PREFER_NONE') && (
+                        <span style={{
+                          marginLeft: 'auto',
+                          padding: '2px 8px',
+                          borderRadius: '9999px',
+                          background: '#FFF8E1',
+                          border: '1px solid #F6D88C',
+                          color: '#6A4600',
+                          fontSize: '10.5px',
+                          fontWeight: 600,
+                        }}>
+                          {courseFigurePolicy.policy === 'PREFER_NONE'
+                            ? 'Policy note: figures optional/manual'
+                            : `Policy cap note: ${paperFigureCount}/${courseFigurePolicy.cap} figures`}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -4138,7 +5142,7 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
                             )}
 
                             {ak.validationError && (
-                              <div style={{ fontSize: '12px', color: '#B42318', fontWeight: 600 }}>
+                              <div style={{ fontSize: '12px', color: ak.generatedBy === 'SYSTEM_COMPUTED' ? '#6A4600' : '#B42318', fontWeight: 600 }}>
                                 {ak.validationError}
                               </div>
                             )}
@@ -4232,6 +5236,7 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
                     }}
                   >
                     <div
+                      data-layout-density={layoutDensity}
                       style={{
                         width: '210mm',
                         transform: `scale(${paperScale})`,
@@ -4252,6 +5257,7 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
                     <div
                       ref={stageRef}
                       className="nx-paper-pages-stage"
+                      data-layout-density={layoutDensity}
                       style={{
                         minHeight: `${totalStageHeightPx}px`,
                         transform: `scale(${paperScale})`,
@@ -4484,13 +5490,26 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
                         onRetryProposal={handleRetryProposal}
                         onTryDifferentTopic={handleTryDifferentTopic}
                         onEditManually={handleEditManually}
+                        onOpenFigureDrawer={openFigureDrawer}
+                        onQuestionFromFigure={handleWriteQuestionFromFigure}
+                        onPickTargetSlot={handlePickTargetSlot}
+                        onSelectChatFigure={handleSelectChatFigure}
+                        onSuggestDiagramIdea={handleSuggestDiagramIdea}
+                        onPickDiagramType={handlePickDiagramType}
+                        onRegenerateDiagram={handleRegenerateDiagram}
+                        onOpenGeneratedInDrawio={handleOpenGeneratedInDrawio}
                         inputRef={chatInputFocusRef}
                       />
                     ) : rightTab === 'compliance' ? (
                       <ExamCompliancePanel
                         compliance={liveCompliance}
+                        paginationInfo={paginationInfo}
+                        layoutDensity={layoutDensity}
+                        onTightenLayout={handleTightenLayout}
                         selectedSlotId={selectedSlotId}
                         onSelectSlot={handleSelectSlot}
+                        onFixWithFigure={handleFixWithFigure}
+                        onRegenerateWithData={handleRegenerateWithData}
                       />
                     ) : (
                       <ExamRepeatRadarPanel
@@ -4702,6 +5721,45 @@ const ExamWizard = ({ currentUser, resumeExamId, initialCourseId, requestContext
           )}
         </div>
       )}
+
+      <InsertFigureDrawer
+        open={figureDrawerOpen}
+        initialTab={figureDrawerTab}
+        examId={savedExamId}
+        courseId={config.courseId}
+        selectedSlotInfo={selectedSlotInfo}
+        availableSlots={editorSlotsList}
+        paperFigureCount={paperFigureCount}
+        prefillDiagramIdea={prefillDiagramIdea}
+        onPrefillConsumed={() => setPrefillDiagramIdea(null)}
+        authHeaders={authHeaders}
+        toast={toast}
+        onClose={() => { setFigureDrawerOpen(false); setPrefillDiagramIdea(null); }}
+        onInsertFigure={handleInsertFigureIntoSlot}
+        onApplyGeneratedProposal={(targetSlotId, genData) => {
+          if (!editor || !targetSlotId || !genData?.renderedHtml) return;
+          const ok = replaceSlotInEditor(
+            editor,
+            targetSlotId,
+            genData.renderedHtml,
+            genData.effectiveBloom || null,
+            genData.effectiveMarks || null,
+            null
+          );
+          if (ok) {
+            setHasUnsavedChanges(true);
+            toast?.('Inserted generated diagram & question (Answer Key pre-filled for verification).', 'success');
+          }
+        }}
+      />
+
+      <DrawioModal
+        open={Boolean(chatDrawioTarget)}
+        title={chatDrawioTarget?.title || 'Edit Generated Diagram'}
+        initialXml={chatDrawioTarget?.xml || ''}
+        onSave={handleSaveChatDrawio}
+        onClose={() => setChatDrawioTarget(null)}
+      />
 
       <VaultSealConfirmModal
         open={sealModalOpen}

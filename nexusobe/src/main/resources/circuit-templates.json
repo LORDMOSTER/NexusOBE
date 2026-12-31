@@ -1,0 +1,168 @@
+[
+  {
+    "id": "TWO_SERIES",
+    "title": "Two Resistors in Series",
+    "difficulty": 1,
+    "allowEqualParallelPairs": false,
+    "topology": {
+      "op": "SERIES",
+      "children": [
+        { "op": "LEAF", "label": "R1" },
+        { "op": "LEAF", "label": "R2" }
+      ]
+    },
+    "sourceOptions": [5, 10, 12, 20, 24],
+    "valueSets": [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20],
+    "asks": ["EQUIVALENT_RESISTANCE", "TOTAL_CURRENT", "VOLTAGE_ACROSS", "POWER_IN"]
+  },
+  {
+    "id": "TWO_PARALLEL",
+    "title": "Two Resistors in Parallel",
+    "difficulty": 1,
+    "allowEqualParallelPairs": true,
+    "topology": {
+      "op": "PARALLEL",
+      "children": [
+        { "op": "LEAF", "label": "R1" },
+        { "op": "LEAF", "label": "R2" }
+      ]
+    },
+    "sourceOptions": [6, 10, 12, 20, 24],
+    "valueSets": [2, 3, 4, 5, 6, 8, 10, 12, 15, 20],
+    "asks": ["EQUIVALENT_RESISTANCE", "TOTAL_CURRENT", "CURRENT_THROUGH", "POWER_IN"]
+  },
+  {
+    "id": "THREE_SERIES",
+    "title": "Three Resistors in Series",
+    "difficulty": 1,
+    "allowEqualParallelPairs": false,
+    "topology": {
+      "op": "SERIES",
+      "children": [
+        { "op": "LEAF", "label": "R1" },
+        { "op": "LEAF", "label": "R2" },
+        { "op": "LEAF", "label": "R3" }
+      ]
+    },
+    "sourceOptions": [10, 12, 20, 24],
+    "valueSets": [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20],
+    "asks": ["EQUIVALENT_RESISTANCE", "TOTAL_CURRENT", "VOLTAGE_ACROSS", "POWER_IN"]
+  },
+  {
+    "id": "THREE_PARALLEL",
+    "title": "Three Resistors in Parallel",
+    "difficulty": 2,
+    "allowEqualParallelPairs": true,
+    "topology": {
+      "op": "PARALLEL",
+      "children": [
+        { "op": "LEAF", "label": "R1" },
+        { "op": "LEAF", "label": "R2" },
+        { "op": "LEAF", "label": "R3" }
+      ]
+    },
+    "sourceOptions": [10, 12, 20, 24],
+    "valueSets": [2, 3, 4, 6, 8, 10, 12, 15, 20],
+    "asks": ["EQUIVALENT_RESISTANCE", "TOTAL_CURRENT", "CURRENT_THROUGH", "POWER_IN"]
+  },
+  {
+    "id": "SERIES_THEN_PARALLEL",
+    "title": "Series Resistor with Parallel Pair",
+    "difficulty": 2,
+    "allowEqualParallelPairs": true,
+    "topology": {
+      "op": "SERIES",
+      "children": [
+        { "op": "LEAF", "label": "R1" },
+        {
+          "op": "PARALLEL",
+          "children": [
+            { "op": "LEAF", "label": "R2" },
+            { "op": "LEAF", "label": "R3" }
+          ]
+        }
+      ]
+    },
+    "sourceOptions": [10, 12, 20, 24],
+    "valueSets": [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20],
+    "asks": ["EQUIVALENT_RESISTANCE", "TOTAL_CURRENT", "CURRENT_THROUGH", "VOLTAGE_ACROSS", "POWER_IN"]
+  },
+  {
+    "id": "PARALLEL_THEN_SERIES",
+    "title": "Parallel Pair in Series with Resistor",
+    "difficulty": 2,
+    "allowEqualParallelPairs": true,
+    "topology": {
+      "op": "SERIES",
+      "children": [
+        {
+          "op": "PARALLEL",
+          "children": [
+            { "op": "LEAF", "label": "R1" },
+            { "op": "LEAF", "label": "R2" }
+          ]
+        },
+        { "op": "LEAF", "label": "R3" }
+      ]
+    },
+    "sourceOptions": [10, 12, 20, 24],
+    "valueSets": [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20],
+    "asks": ["EQUIVALENT_RESISTANCE", "TOTAL_CURRENT", "CURRENT_THROUGH", "VOLTAGE_ACROSS", "POWER_IN"]
+  },
+  {
+    "id": "SERIES_BRANCH_PARALLEL",
+    "title": "Two Series Resistors in Parallel with Third",
+    "difficulty": 2,
+    "allowEqualParallelPairs": true,
+    "topology": {
+      "op": "PARALLEL",
+      "children": [
+        {
+          "op": "SERIES",
+          "children": [
+            { "op": "LEAF", "label": "R1" },
+            { "op": "LEAF", "label": "R2" }
+          ]
+        },
+        { "op": "LEAF", "label": "R3" }
+      ]
+    },
+    "sourceOptions": [10, 12, 20, 24],
+    "valueSets": [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20],
+    "asks": ["EQUIVALENT_RESISTANCE", "TOTAL_CURRENT", "CURRENT_THROUGH", "VOLTAGE_ACROSS", "POWER_IN"]
+  },
+  {
+    "id": "TWO_LEVEL_MIXED",
+    "title": "Two-Level Mixed Series-Parallel Network",
+    "difficulty": 3,
+    "allowEqualParallelPairs": true,
+    "topology": {
+      "op": "SERIES",
+      "children": [
+        { "op": "LEAF", "label": "R1" },
+        {
+          "op": "PARALLEL",
+          "children": [
+            {
+              "op": "SERIES",
+              "children": [
+                { "op": "LEAF", "label": "R2" },
+                { "op": "LEAF", "label": "R3" }
+              ]
+            },
+            {
+              "op": "SERIES",
+              "children": [
+                { "op": "LEAF", "label": "R4" },
+                { "op": "LEAF", "label": "R5" }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "sourceOptions": [12, 20, 24],
+    "valueSets": [2, 3, 4, 5, 6, 8, 10, 12, 15, 20],
+    "asks": ["EQUIVALENT_RESISTANCE", "TOTAL_CURRENT", "CURRENT_THROUGH", "VOLTAGE_ACROSS", "POWER_IN"]
+  }
+]

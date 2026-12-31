@@ -209,6 +209,55 @@ public class AnswerKeyService {
     }
 
     @Transactional
+    public void saveComputedAnswerKeyForSlot(Long examId,
+                                              String slotId,
+                                              String part,
+                                              int marks,
+                                              String answerText,
+                                              List<com.nandhatech.nexusobe.diagram.DiagramModels.AnswerSchemeEntry> entries,
+                                              Faculty actor) {
+        if (examId == null || slotId == null || slotId.isBlank() || answerText == null || answerText.isBlank()) {
+            return;
+        }
+        int safeMarks = Math.max(1, marks);
+        List<SchemePoint> scheme = new ArrayList<>();
+        if (entries != null && !entries.isEmpty()) {
+            int sum = 0;
+            for (com.nandhatech.nexusobe.diagram.DiagramModels.AnswerSchemeEntry e : entries) {
+                if (e == null || e.point == null || e.point.isBlank()) continue;
+                int m = Math.max(1, e.marks);
+                scheme.add(new SchemePoint(e.point.trim(), m));
+                sum += m;
+            }
+            if (!scheme.isEmpty() && sum != safeMarks) {
+                int diff = safeMarks - sum;
+                SchemePoint last = scheme.get(scheme.size() - 1);
+                last.marks = Math.max(1, last.marks + diff);
+            }
+        }
+        if (scheme.isEmpty()) {
+            scheme.add(new SchemePoint("Stepwise derivation and final values", safeMarks));
+        }
+
+        String actorId = actor != null && actor.getFacultyId() != null ? actor.getFacultyId() : "SYSTEM";
+        AnswerKeyItem item = answerKeyRepository.findByExamIdAndSlotId(examId, slotId)
+                .orElseGet(AnswerKeyItem::new);
+        item.setExamId(examId);
+        item.setSlotId(slotId);
+        item.setPart(part != null && !part.isBlank() ? part : "B");
+        item.setMarks(safeMarks);
+        item.setAnswerText(answerText.trim());
+        item.setSchemeJson(serializeScheme(scheme));
+        item.setVerified(false);
+        item.setNeedsManualEntry(false);
+        item.setValidationError("computed by the system, faculty to verify");
+        item.setGeneratedBy("SYSTEM_COMPUTED");
+        item.setUpdatedBy(actorId);
+        item.setUpdatedAt(OffsetDateTime.now(ZoneOffset.UTC));
+        answerKeyRepository.save(item);
+    }
+
+    @Transactional
     public AnswerKeyItemDto updateSlotAnswerKey(Long examId,
                                                 String slotId,
                                                 UpdateAnswerKeyRequest req,

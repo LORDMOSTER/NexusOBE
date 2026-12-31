@@ -197,9 +197,13 @@ public class InstructionSatisfactionChecker {
                     noTblOk ? null : "Table removal requested, but table is still present.");
         }
         if (Boolean.TRUE.equals(c.figureRequired)) {
-            // Figure feature not installed in this codebase; warn cleanly if no figure data exists
-            addCheck(report, "FIGURE", "Figure attached", false,
-                    "No READY figure is attached for this unit in the Figure Library.");
+            boolean hasFig = sanitized.figure != null && sanitized.figure.figureId != null;
+            addCheck(report, "FIGURE", "Figure attached", hasFig,
+                    hasFig ? null : "A figure/diagram is required for this request — attach or draw a diagram for this slot.");
+        }
+        if (validatorService.hasNumericDataMissingWarning(sanitized)) {
+            report.warningCodes.add("NUMERIC_DATA_MISSING");
+            report.warnings.add("Calculation question has fewer than two values with units and no attached figure.");
         }
 
         // 6. LENGTH

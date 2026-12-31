@@ -11,7 +11,16 @@ const CO_COLORS = {
 
 const BLOOM_KEYS = ['K1', 'K2', 'K3', 'K4', 'K5', 'K6'];
 
-const ExamCompliancePanel = ({ compliance, selectedSlotId, onSelectSlot }) => {
+const ExamCompliancePanel = ({
+  compliance,
+  paginationInfo = null,
+  layoutDensity = 'NORMAL',
+  onTightenLayout = null,
+  selectedSlotId,
+  onSelectSlot,
+  onFixWithFigure,
+  onRegenerateWithData,
+}) => {
   const [showAllSlots, setShowAllSlots] = useState(false);
 
   if (!compliance) {
@@ -23,13 +32,23 @@ const ExamCompliancePanel = ({ compliance, selectedSlotId, onSelectSlot }) => {
   }
 
   const slots = Array.isArray(compliance.slotLogs) ? compliance.slotLogs : [];
-  const flaggedSlots = slots.filter((s) => s.needsReview || (s.violations && s.violations.length > 0));
+  const flaggedSlots = slots.filter(
+    (s) => s.needsReview
+      || (s.violations && s.violations.length > 0)
+      || (s.warnings && s.warnings.length > 0)
+  );
   const displayedSlots = showAllSlots ? slots : flaggedSlots;
 
   const k12Pct = Number(compliance.actualK1K2Percent || 0);
   const k3Pct = Number(compliance.actualK3PlusPercent || 0);
   const maxRule = Number(compliance.maxK1K2PercentRule || 40);
   const minRule = Number(compliance.minK3PlusPercentRule || 60);
+
+  const pageFills = Array.isArray(paginationInfo?.pageFill) ? paginationInfo.pageFill : [];
+  const totalPagesCount = paginationInfo?.pageCount || pageFills.length || 1;
+  const lowFillPages = pageFills.filter((pf) => pf.lowFill);
+  const scaledFigs = Array.isArray(paginationInfo?.scaledFigures) ? paginationInfo.scaledFigures : [];
+  const canTightenFurther = layoutDensity !== 'TIGHT';
 
   return (
     <div style={{ padding: '14px', overflowY: 'auto', height: '100%', display: 'flex', flexDirection: 'column', gap: '14px' }}>
@@ -93,6 +112,82 @@ const ExamCompliancePanel = ({ compliance, selectedSlotId, onSelectSlot }) => {
           </div>
         )}
       </div>
+
+      {/* Page Fill Meter */}
+      {pageFills.length > 0 && (
+        <div style={{ background: '#FFFFFF', border: '1px solid var(--border)', borderRadius: '12px', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '7px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+            <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text)' }}>Page fill</span>
+            <span className="badge badge-blue" style={{ fontSize: '10.5px' }}>
+              {totalPagesCount} {totalPagesCount === 1 ? 'page' : 'pages'}
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+            {pageFills.map((pf) => {
+              const isLast = pf.pageNumber === totalPagesCount;
+              const isWarn = Boolean(pf.lowFill && !isLast);
+              return (
+                <div key={pf.pageNumber} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11px' }}>
+                  <span style={{ width: '48px', fontWeight: 600, color: 'var(--text-muted)', flexShrink: 0 }}>
+                    Page {pf.pageNumber}
+                  </span>
+                  <div style={{ flex: 1, height: '8px', borderRadius: '9999px', background: 'var(--canvas)', border: '1px solid var(--border)', overflow: 'hidden' }}>
+                    <div
+                      style={{
+                        width: `${Math.max(4, Math.min(100, pf.fillPercent))}%`,
+                        height: '100%',
+                        background: isWarn ? '#D97706' : '#1D4ED8',
+                        transition: 'width 180ms ease',
+                      }}
+                    />
+                  </div>
+                  <span style={{ width: '38px', textAlign: 'right', fontWeight: 700, fontFamily: 'var(--font-mono)', color: isWarn ? '#92600A' : 'var(--text)' }}>
+                    {pf.fillPercent}%
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+
+          {lowFillPages.length > 0 && (
+            <div style={{
+              marginTop: '2px',
+              background: '#FFF8E1',
+              border: '1px solid #F6D88C',
+              borderRadius: '8px',
+              padding: '6px 9px',
+              fontSize: '11px',
+              color: '#6A4600',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '8px',
+              flexWrap: 'wrap',
+            }}>
+              <span>
+                Page {lowFillPages.map((p) => p.pageNumber).join(', ')} under 60% full.
+              </span>
+              {canTightenFurther && onTightenLayout && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  style={{ fontSize: '10.5px', padding: '3px 9px' }}
+                  onClick={onTightenLayout}
+                >
+                  Tighten layout
+                </button>
+              )}
+            </div>
+          )}
+
+          {scaledFigs.length > 0 && (
+            <div style={{ fontSize: '10.5px', color: '#1D4ED8', fontWeight: 600 }}>
+              Figure scaled to fit cleanly in {layoutDensity} layout.
+            </div>
+          )}
+        </div>
+      )}
 
       {compliance.isEgPattern && (
         <div style={{ background: '#FFFFFF', border: '1px solid var(--border)', borderRadius: '12px', padding: '10px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
@@ -186,21 +281,30 @@ const ExamCompliancePanel = ({ compliance, selectedSlotId, onSelectSlot }) => {
           <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
             {displayedSlots.map((sl) => {
               const active = selectedSlotId === sl.slotId;
+              const hasSoftWarning = Array.isArray(sl.warnings) && sl.warnings.length > 0;
+              const hasNumericWarning = Array.isArray(sl.warningCodes) && sl.warningCodes.includes('NUMERIC_DATA_MISSING');
               return (
-                <button
+                <div
                   key={sl.slotId}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   onClick={() => onSelectSlot(sl.slotId, { scroll: true })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onSelectSlot(sl.slotId, { scroll: true });
+                    }
+                  }}
                   style={{
                     textAlign: 'left',
                     padding: '8px 10px',
                     borderRadius: '10px',
-                    border: `1.5px solid ${active ? 'var(--primary)' : sl.needsReview ? '#E5CE85' : 'var(--border)'}`,
-                    background: active ? '#E8EDF7' : sl.needsReview ? '#FFF9E6' : 'var(--canvas)',
+                    border: `1.5px solid ${active ? 'var(--primary)' : (sl.needsReview || hasSoftWarning) ? '#E5CE85' : 'var(--border)'}`,
+                    background: active ? '#E8EDF7' : (sl.needsReview || hasSoftWarning) ? '#FFF9E6' : 'var(--canvas)',
                     cursor: 'pointer',
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: '3px',
+                    gap: '4px',
                   }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11.5px', fontWeight: 700, color: 'var(--text)' }}>
@@ -219,7 +323,40 @@ const ExamCompliancePanel = ({ compliance, selectedSlotId, onSelectSlot }) => {
                       {sl.violations.join(' · ')}
                     </div>
                   )}
-                </button>
+                  {hasSoftWarning && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', marginTop: '2px' }}>
+                      <div style={{ fontSize: '10.5px', color: '#92600A', fontWeight: 600 }}>
+                        ⚠ {sl.warnings.join(' · ')}
+                      </div>
+                      {hasNumericWarning && (
+                        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            style={{ fontSize: '10.5px', padding: '3px 8px', background: '#FFFFFF' }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onFixWithFigure?.(sl.slotId);
+                            }}
+                          >
+                            Fix with a figure
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            style={{ fontSize: '10.5px', padding: '3px 8px' }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onRegenerateWithData?.(sl.slotId);
+                            }}
+                          >
+                            Regenerate with data
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
               );
             })}
           </div>

@@ -21,13 +21,23 @@
 }
 
 .nx-paper-pages-stage {
+  --nx-font-size: 12pt;
+  --nx-line-height: 1.35;
+  --nx-cell-pad-y: 5px;
+  --nx-cell-pad-x: 6px;
+  --nx-part-pad-y: 5px;
+  --nx-or-pad-y: 3px;
+  --nx-para-gap: 3px;
+  --nx-subpart-gap: 3px;
+  --nx-fig-margin-y: 6px;
+  --nx-subtable-margin-y: 6px;
   position: relative;
   width: 210mm;
   margin: 0 auto;
   color: #000000;
   font-family: 'Times New Roman', Times, serif;
-  font-size: 12pt;
-  line-height: 1.35;
+  font-size: var(--nx-font-size);
+  line-height: var(--nx-line-height);
 }
 
 .nx-paper-pages-stage *,
@@ -71,6 +81,16 @@
 
 /* Standalone read-only / printable A4 Page Card */
 .nx-paper-page {
+  --nx-font-size: 12pt;
+  --nx-line-height: 1.35;
+  --nx-cell-pad-y: 5px;
+  --nx-cell-pad-x: 6px;
+  --nx-part-pad-y: 5px;
+  --nx-or-pad-y: 3px;
+  --nx-para-gap: 3px;
+  --nx-subpart-gap: 3px;
+  --nx-fig-margin-y: 6px;
+  --nx-subtable-margin-y: 6px;
   position: relative;
   width: 210mm;
   height: 297mm;
@@ -80,12 +100,42 @@
   background: #FFFFFF;
   color: #000000;
   font-family: 'Times New Roman', Times, serif;
-  font-size: 12pt;
-  line-height: 1.35;
+  font-size: var(--nx-font-size);
+  line-height: var(--nx-line-height);
   border: 1px solid #CBD5E1;
   box-shadow: 0 8px 26px rgba(15, 23, 42, 0.14);
   overflow: hidden;
   text-align: left;
+}
+
+.nx-paper-pages-stage[data-layout-density="COMPACT"],
+.nx-paper-page[data-layout-density="COMPACT"],
+[data-layout-density="COMPACT"] .nx-paper-page {
+  --nx-font-size: 11.5pt;
+  --nx-line-height: 1.24;
+  --nx-cell-pad-y: 4px;
+  --nx-cell-pad-x: 6px;
+  --nx-part-pad-y: 4px;
+  --nx-or-pad-y: 2px;
+  --nx-para-gap: 2px;
+  --nx-subpart-gap: 2px;
+  --nx-fig-margin-y: 4px;
+  --nx-subtable-margin-y: 4px;
+}
+
+.nx-paper-pages-stage[data-layout-density="TIGHT"],
+.nx-paper-page[data-layout-density="TIGHT"],
+[data-layout-density="TIGHT"] .nx-paper-page {
+  --nx-font-size: 11pt;
+  --nx-line-height: 1.15;
+  --nx-cell-pad-y: 3px;
+  --nx-cell-pad-x: 5px;
+  --nx-part-pad-y: 3px;
+  --nx-or-pad-y: 2px;
+  --nx-para-gap: 1.5px;
+  --nx-subpart-gap: 1.5px;
+  --nx-fig-margin-y: 3px;
+  --nx-subtable-margin-y: 3px;
 }
 
 .nx-paper-page:last-child {
@@ -324,8 +374,8 @@
   outline: none;
   min-height: 120px;
   font-family: 'Times New Roman', Times, serif;
-  font-size: 12pt;
-  line-height: 1.35;
+  font-size: var(--nx-font-size, 12pt);
+  line-height: var(--nx-line-height, 1.35);
   color: #000000;
   background: transparent;
 }
@@ -338,8 +388,8 @@
   table-layout: fixed !important;
   margin: 0 !important;
   font-family: 'Times New Roman', Times, serif !important;
-  font-size: 12pt !important;
-  line-height: 1.35 !important;
+  font-size: var(--nx-font-size, 12pt) !important;
+  line-height: var(--nx-line-height, 1.35) !important;
   color: #000000 !important;
   overflow: visible !important;
 }
@@ -400,7 +450,7 @@
 .nx-paper-page table:not(.nx-slot-subtable) th,
 .nx-paper-page table:not(.nx-slot-subtable) td {
   border: 1px solid #000000;
-  padding: 5px 6px;
+  padding: var(--nx-cell-pad-y, 5px) var(--nx-cell-pad-x, 6px);
   vertical-align: top;
   word-wrap: break-word;
   overflow-wrap: break-word;
@@ -426,7 +476,7 @@
   width: 100% !important;
   text-align: center !important;
   font-weight: bold;
-  padding: 5px 6px;
+  padding: var(--nx-part-pad-y, 5px) var(--nx-cell-pad-x, 6px);
 }
 
 .nx-paper-pages-stage table:not(.nx-slot-subtable) td[rowspan],
@@ -444,8 +494,8 @@
 .nx-paper-page td.nx-or-cell {
   border-top: 1px solid #000000 !important;
   border-bottom: 1px solid #000000 !important;
-  padding-top: 3px !important;
-  padding-bottom: 3px !important;
+  padding-top: var(--nx-or-pad-y, 3px) !important;
+  padding-bottom: var(--nx-or-pad-y, 3px) !important;
   font-weight: normal !important;
   text-align: center !important;
   background: transparent !important;
@@ -457,7 +507,7 @@
 .nx-paper-page td p,
 .nx-paper-pages-stage th p,
 .nx-paper-page th p {
-  margin: 0 0 3px 0;
+  margin: 0 0 var(--nx-para-gap, 3px) 0;
   text-align: inherit;
 }
 
@@ -474,7 +524,7 @@
   display: flex;
   align-items: baseline;
   gap: 8px;
-  margin: 0 0 3px 0;
+  margin: 0 0 var(--nx-subpart-gap, 3px) 0;
   text-align: left;
   width: 100%;
 }
@@ -530,7 +580,7 @@
 .nx-paper-pages-stage td table,
 .nx-paper-page td table {
   width: 96% !important;
-  margin: 6px 0 !important;
+  margin: var(--nx-subtable-margin-y, 6px) 0 !important;
   table-layout: auto !important;
   border-collapse: collapse !important;
   font-size: 11pt !important;
@@ -762,6 +812,117 @@
   font-weight: bold;
   white-space: nowrap;
   text-align: right;
+  user-select: none;
+}
+
+/* ── Embedded Figures inside Question Cells (Editor, Preview, and PDF Export) ── */
+.nx-paper-pages-stage figure.nx-figure-block,
+.nx-paper-page figure.nx-figure-block,
+.nx-proposal-paper-preview figure.nx-figure-block,
+figure.nx-figure-block {
+  position: relative;
+  margin: var(--nx-fig-margin-y, 6px) 0 !important;
+  padding: 0 !important;
+  max-width: 100% !important;
+  background: transparent !important;
+  break-inside: avoid;
+  page-break-inside: avoid;
+  display: block;
+}
+
+.nx-paper-pages-stage figure.nx-figure-block img.nx-figure-img,
+.nx-paper-page figure.nx-figure-block img.nx-figure-img,
+.nx-proposal-paper-preview figure.nx-figure-block img.nx-figure-img,
+img.nx-figure-img {
+  display: block;
+  max-width: 100% !important;
+  max-height: 89mm !important;
+  width: auto;
+  height: auto !important;
+  object-fit: contain;
+  margin-left: auto;
+  margin-right: auto;
+  background: transparent !important;
+}
+
+.nx-figure-select-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border: 2px solid #1D4ED8;
+  border-radius: 3px;
+  background: transparent !important;
+}
+
+.nx-continued-marker {
+  font-family: 'Times New Roman', Times, serif !important;
+  font-style: italic;
+  font-size: 10pt;
+  margin: 0 0 2px 0;
+  color: #000000;
+}
+
+.nx-editor-only.nx-pm-cell-break-line {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 6px 0;
+  border-top: 1.5px dashed #94A3B8;
+  font-family: system-ui, -apple-system, sans-serif !important;
+  font-size: 10px;
+  font-weight: 700;
+  color: #475569;
+  user-select: none;
+}
+
+.nx-paper-pages-stage figure.nx-figure-block[data-alignment="left"] img.nx-figure-img,
+.nx-paper-page figure.nx-figure-block[data-alignment="left"] img.nx-figure-img {
+  margin-left: 0;
+  margin-right: auto;
+}
+
+.nx-paper-pages-stage figure.nx-figure-block[data-alignment="right"] img.nx-figure-img,
+.nx-paper-page figure.nx-figure-block[data-alignment="right"] img.nx-figure-img {
+  margin-left: auto;
+  margin-right: 0;
+}
+
+.nx-paper-pages-stage figure.nx-figure-block figcaption.nx-figure-caption,
+.nx-paper-page figure.nx-figure-block figcaption.nx-figure-caption,
+.nx-proposal-paper-preview figure.nx-figure-block figcaption.nx-figure-caption,
+figcaption.nx-figure-caption {
+  font-family: 'Times New Roman', Times, serif !important;
+  font-size: 10.5pt !important;
+  font-style: italic;
+  color: #000000 !important;
+  margin-top: 3px;
+  line-height: 1.25;
+}
+
+.nx-editor-only.nx-figure-warn-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 4px;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: #FFF0C2;
+  border: 1px solid #E5CE85;
+  color: #6A4600;
+  font-family: system-ui, -apple-system, sans-serif !important;
+  font-size: 10.5px;
+  font-weight: 600;
+  user-select: none;
+}
+
+.nx-editor-only.nx-figure-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-bottom: 4px;
+  flex-wrap: wrap;
+  font-family: system-ui, -apple-system, sans-serif !important;
   user-select: none;
 }
 

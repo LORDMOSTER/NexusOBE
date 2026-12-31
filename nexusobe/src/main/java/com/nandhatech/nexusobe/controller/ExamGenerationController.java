@@ -2,6 +2,7 @@ package com.nandhatech.nexusobe.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nandhatech.nexusobe.dto.exam.ExamPlanModels.*;
+import com.nandhatech.nexusobe.dto.figure.FigureDtos.FigureSummaryDto;
 import com.nandhatech.nexusobe.model.Course;
 import com.nandhatech.nexusobe.model.Exam;
 import com.nandhatech.nexusobe.model.Faculty;
@@ -110,6 +111,9 @@ public class ExamGenerationController {
     private com.nandhatech.nexusobe.service.ActivityLogger activityLogger;
 
     @Autowired(required = false)
+    private FigureService figureService;
+
+    @Autowired(required = false)
     private com.nandhatech.nexusobe.service.QuestionBankService questionBankService;
 
     @Autowired(required = false)
@@ -117,6 +121,12 @@ public class ExamGenerationController {
 
     @Autowired(required = false)
     private VaultService vaultService;
+
+    @Autowired(required = false)
+    private DiagramGenerationService diagramGenerationService;
+
+    @Autowired(required = false)
+    private com.nandhatech.nexusobe.diagram.DiagramGeneratorRegistry diagramGeneratorRegistry;
 
     @Value("${exam.duplicate.threshold:0.82}")
     private double duplicateThreshold;
@@ -168,10 +178,14 @@ public class ExamGenerationController {
         public String model;
         public boolean checkOnly;
         public Long variationSeed;
+        public Long selectedFigureId;
         public List<String> explicitTargetSlots;
         public Map<String, SlotContent> slotContentsById;
         public Map<String, String> paperSlotTexts;
         public Map<String, List<String>> avoidProposalsBySlot;
+        public String diagramType;
+        public String diagramTemplateId;
+        public Integer diagramDifficulty;
     }
 
     public static class SlotApplyRequest {
@@ -234,7 +248,8 @@ public class ExamGenerationController {
     public ResponseEntity<?> generateExam(@Valid @RequestBody ExamGenerationRequest request,
                                           @RequestHeader(value = "X-User-Id", required = false) Long headerUserId,
                                           @RequestHeader(value = "X-Faculty-Id", required = false) String headerFacultyId,
-                                          @RequestHeader(value = "X-User-Role", required = false) String userRole) {
+                                          @RequestHeader(value = "X-User-Role", required = false) String userRole,
+                                          @RequestHeader(value = "X-Client-Session", required = false) String clientSessionId) {
         requireAllowedRole(userRole);
         int requestedPattern = "EG_5x20_EITHER_OR".equalsIgnoreCase(request.patternCode) ? 3 : request.pattern;
         ValidationOutcome cfg = examConfigValidator.validate(
@@ -299,6 +314,7 @@ public class ExamGenerationController {
                 targetExam.setCreatedAt(LocalDateTime.now());
             }
             targetExam.setUpdatedAt(LocalDateTime.now());
+            targetExam.recordSavedBy(faculty.getId(), faculty.getFullName(), clientSessionId, LocalDateTime.now());
             Exam saved = examCodeService.saveExamWithCodePolicy(
                     targetExam, previousStatus, course.getCourseId(), examType, cfg.examDate, false);
             resolvedExamId = saved.getId();
@@ -358,7 +374,8 @@ public class ExamGenerationController {
     public ResponseEntity<?> generatePaperAsync(@Valid @RequestBody GeneratePaperRequest request,
                                                 @RequestHeader(value = "X-User-Id", required = false) Long headerUserId,
                                                 @RequestHeader(value = "X-Faculty-Id", required = false) String headerFacultyId,
-                                                @RequestHeader(value = "X-User-Role", required = false) String userRole) {
+                                                @RequestHeader(value = "X-User-Role", required = false) String userRole,
+                                                @RequestHeader(value = "X-Client-Session", required = false) String clientSessionId) {
         requireAllowedRole(userRole);
         if (request == null) {
             return ResponseEntity.badRequest().body(Map.of("error", "Request body is required."));
@@ -440,6 +457,7 @@ public class ExamGenerationController {
             targetExam.setCreatedAt(LocalDateTime.now());
         }
         targetExam.setUpdatedAt(LocalDateTime.now());
+        targetExam.recordSavedBy(faculty.getId(), faculty.getFullName(), clientSessionId, LocalDateTime.now());
 
         Exam persistedExam = examCodeService.saveExamWithCodePolicy(
                 targetExam,
@@ -511,6 +529,9 @@ public class ExamGenerationController {
         out.put("html", job.html);
         out.put("complianceReport", job.complianceReport);
         out.put("error", job.error);
+        if (job.examId != null && "COMPLETED".equals(job.status)) {
+            examRepository.findById(job.examId).ifPresent(ex -> out.put("version", ex.getVersion()));
+        }
         return ResponseEntity.ok(out);
     }
 
@@ -534,17 +555,20 @@ public class ExamGenerationController {
      * Re-generates or edits a single slot without touching any other slot in the paper.
      */
     @PostMapping("/slot/edit")
-    public ResponseEntity<?> editSingleSlot(@RequestBody SlotEditRequest request) {
-        if (request == null || request.slotId == null || request.slotId.isBlank()) {
-            return ResponseEntity.badRequest().body(Map.of("error", "slotId is required."));
+    public ResponseEntity<?> editSingleSlot(@RequestBody SlotEditRequest request,
+                                            @RequestHeader(value = "X-User-Id", required = false) Long callerUserId,
+                                            @RequestHeader(value = "X-Faculty-Id", required = false) String callerFacultyId) {
+        if (request == null) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Request body is required."));
         }
 
+        Exam loadedExam = null;
         ExamPlan plan = request.plan;
-        if (plan == null && request.examId != null) {
-            Exam exam = examRepository.findById(request.examId).orElse(null);
-            if (exam != null && exam.getPlanJson() != null && !exam.getPlanJson().isBlank()) {
+        if (request.examId != null) {
+            loadedExam = examRepository.findById(request.examId).orElse(null);
+            if (plan == null && loadedExam != null && loadedExam.getPlanJson() != null && !loadedExam.getPlanJson().isBlank()) {
                 try {
-                    plan = objectMapper.readValue(exam.getPlanJson(), ExamPlan.class);
+                    plan = objectMapper.readValue(loadedExam.getPlanJson(), ExamPlan.class);
                 } catch (Exception e) {
                     logger.warn("Could not parse planJson on exam {}: {}", request.examId, e.getMessage());
                 }
@@ -554,7 +578,7 @@ public class ExamGenerationController {
             return ResponseEntity.badRequest().body(Map.of("error", "Valid examId with saved plan or inline plan is required."));
         }
 
-        // Parse EditIntent deterministically (plain Java, no AI)
+        // Parse EditIntent deterministically BEFORE checking slotId so named slots & paper-wide requests work cleanly
         EditIntent intent = instructionParser.parseIntent(request.instruction, request.slotId, plan);
         if (!request.checkOnly && intent.action == EditAction.UNKNOWN) {
             Map<String, Object> clarifyOut = new LinkedHashMap<>();
@@ -563,7 +587,7 @@ public class ExamGenerationController {
             clarifyOut.put("action", "UNKNOWN");
             clarifyOut.put("clarifyingQuestion", intent.clarifyingQuestion != null
                     ? intent.clarifyingQuestion
-                    : "How should I edit this question (for example: replace it, shorten it, change the verb, or switch topic)?");
+                    : "How should I edit this question (for example: replace it, shorten it, change the verb, or add a diagram)?");
             clarifyOut.put("proposals", Collections.emptyList());
             return ResponseEntity.ok(clarifyOut);
         }
@@ -575,6 +599,42 @@ public class ExamGenerationController {
             keepOut.put("clarifyingQuestion", "You asked to keep this question as is — no change was generated. What would you like me to change instead?");
             keepOut.put("proposals", Collections.emptyList());
             return ResponseEntity.ok(keepOut);
+        }
+
+        // Paper-wide figure scan (e.g., "add figures to this paper", "diagram for any possible question")
+        if (!request.checkOnly && intent.paperWideFigure && figureService != null) {
+            boolean requireFacts = intent.action == EditAction.FIGURE_QUESTION;
+            List<Map<String, Object>> matchingSlots = new ArrayList<>();
+            for (PlannedSlot ps : plan.slots) {
+                if (ps == null || ps.id == null) continue;
+                List<FigureSummaryDto> cands = figureService.findCandidateFiguresForSlot(plan.courseId, ps, requireFacts, 2);
+                if (!cands.isEmpty()) {
+                    FigureSummaryDto top = cands.get(0);
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("slotId", ps.id);
+                    row.put("qNo", ps.qNo);
+                    row.put("unit", ps.unit);
+                    row.put("co", ps.co);
+                    row.put("bloomLevel", ps.bloomLevel);
+                    row.put("marks", ps.marks);
+                    row.put("reason", top.matchReason != null && !top.matchReason.isBlank()
+                            ? top.matchReason
+                            : ("Unit " + ps.unit + " · " + ps.co + " match"));
+                    row.put("figures", cands);
+                    matchingSlots.add(row);
+                }
+            }
+            Map<String, Object> scanOut = new LinkedHashMap<>();
+            scanOut.put("status", "PAPER_FIGURE_SCAN");
+            scanOut.put("action", intent.action.name());
+            scanOut.put("paperWideFigure", true);
+            scanOut.put("originalInstruction", request.instruction);
+            scanOut.put("matchingSlots", matchingSlots);
+            scanOut.put("message", matchingSlots.isEmpty()
+                    ? "There is no matching figure for any question in this course yet."
+                    : "Found matching usable figures for " + matchingSlots.size() + " question slot(s). Pick one to use:");
+            scanOut.put("proposals", Collections.emptyList());
+            return ResponseEntity.ok(scanOut);
         }
 
         List<String> targetSlotIds = new ArrayList<>();
@@ -591,13 +651,123 @@ public class ExamGenerationController {
         }
 
         if (targetSlotIds.isEmpty()) {
-            return ResponseEntity.ok(Map.of(
-                    "status", "CLARIFY",
-                    "clarify", true,
-                    "action", "UNKNOWN",
-                    "clarifyingQuestion", "Which question slot should I edit (click a question on the paper or name e.g. Q11a)?",
-                    "proposals", Collections.emptyList()
-            ));
+            List<Map<String, Object>> availableSlots = new ArrayList<>();
+            for (PlannedSlot ps : plan.slots) {
+                if (ps == null || ps.id == null) continue;
+                Map<String, Object> sMeta = new LinkedHashMap<>();
+                sMeta.put("slotId", ps.id);
+                sMeta.put("qNo", ps.qNo);
+                sMeta.put("part", ps.part);
+                sMeta.put("unit", ps.unit);
+                sMeta.put("co", ps.co);
+                sMeta.put("bloomLevel", ps.bloomLevel);
+                sMeta.put("marks", ps.marks);
+                availableSlots.add(sMeta);
+            }
+            Map<String, Object> targetErr = new LinkedHashMap<>();
+            targetErr.put("code", "TARGET_REQUIRED");
+            targetErr.put("message", "Which question?");
+            targetErr.put("availableSlots", availableSlots);
+            targetErr.put("proposals", Collections.emptyList());
+            return ResponseEntity.status(422).body(targetErr);
+        }
+
+        // Generate a fresh validated diagram + question when asked in chat
+        if (!request.checkOnly
+                && request.selectedFigureId == null
+                && intent.action == EditAction.GENERATE_DIAGRAM
+                && diagramGenerationService != null
+                && request.examId != null) {
+            String firstTargetId = targetSlotIds.get(0);
+            PlannedSlot firstSlot = plan.slots.stream()
+                    .filter(s -> firstTargetId.equalsIgnoreCase(s.id))
+                    .findFirst()
+                    .orElse(null);
+            String resolvedType = (request.diagramType != null && !request.diagramType.isBlank())
+                    ? request.diagramType.trim().toUpperCase(Locale.ROOT)
+                    : null;
+            if (resolvedType == null && diagramGeneratorRegistry != null) {
+                String hintCorpus = String.join(" ",
+                        request.instruction != null ? request.instruction : "",
+                        firstSlot != null && firstSlot.topic != null ? firstSlot.topic : "",
+                        firstSlot != null && firstSlot.unitTitle != null ? firstSlot.unitTitle : "",
+                        plan.courseName != null ? plan.courseName : ""
+                ).trim();
+                resolvedType = diagramGeneratorRegistry.inferTypeFromText(hintCorpus)
+                        .map(Enum::name)
+                        .orElse(null);
+            }
+            if (resolvedType == null) {
+                Map<String, Object> typeErr = new LinkedHashMap<>();
+                typeErr.put("code", "TYPE_REQUIRED");
+                typeErr.put("message", "Which diagram type should I generate for " + firstTargetId + "?");
+                typeErr.put("slotId", firstTargetId);
+                typeErr.put("choices", List.of("CIRCUIT", "FLOWCHART", "TREE"));
+                typeErr.put("originalInstruction", request.instruction);
+                typeErr.put("proposals", Collections.emptyList());
+                return ResponseEntity.status(422).body(typeErr);
+            }
+
+            String effFacultyId = (callerFacultyId != null && !callerFacultyId.isBlank())
+                    ? callerFacultyId
+                    : (loadedExam != null && loadedExam.getFaculty() != null ? loadedExam.getFaculty().getFacultyId() : null);
+            var genReq = new com.nandhatech.nexusobe.dto.figure.FigureDtos.GenerateDiagramRequest();
+            genReq.type = resolvedType;
+            genReq.templateId = request.diagramTemplateId;
+            genReq.difficulty = request.diagramDifficulty;
+            genReq.seed = request.variationSeed;
+            genReq.topicHint = request.instruction;
+            Map<String, Object> genOut = diagramGenerationService.generateForExamSlot(
+                    request.examId, firstTargetId, genReq, callerUserId, effFacultyId);
+            Map<String, Object> propItem = new LinkedHashMap<>(genOut);
+            propItem.putIfAbsent("instructionSummary", "Generated " + resolvedType + " diagram & question");
+            Map<String, Object> resp = new LinkedHashMap<>(genOut);
+            resp.put("action", "GENERATE_DIAGRAM");
+            resp.put("proposals", List.of(propItem));
+            return ResponseEntity.ok(resp);
+        }
+
+        // Handle figure search BEFORE running text generation when slot(s) are known and no figure is chosen yet
+        if (!request.checkOnly
+                && request.selectedFigureId == null
+                && figureService != null
+                && (intent.action == EditAction.ADD_FIGURE || intent.action == EditAction.FIGURE_QUESTION)) {
+            String firstTargetId = targetSlotIds.get(0);
+            PlannedSlot firstSlot = plan.slots.stream()
+                    .filter(s -> firstTargetId.equalsIgnoreCase(s.id))
+                    .findFirst()
+                    .orElse(null);
+            if (firstSlot != null) {
+                boolean requireFacts = intent.action == EditAction.FIGURE_QUESTION;
+                List<FigureSummaryDto> cands = figureService.findCandidateFiguresForSlot(plan.courseId, firstSlot, requireFacts, 3);
+                Map<String, Object> slotMeta = new LinkedHashMap<>();
+                slotMeta.put("slotId", firstSlot.id);
+                slotMeta.put("unit", firstSlot.unit);
+                slotMeta.put("co", firstSlot.co);
+                slotMeta.put("bloomLevel", firstSlot.bloomLevel);
+                slotMeta.put("marks", firstSlot.marks);
+                slotMeta.put("topic", firstSlot.topic);
+
+                Map<String, Object> figResp = new LinkedHashMap<>();
+                figResp.put("action", intent.action.name());
+                figResp.put("slotId", firstSlot.id);
+                figResp.put("targetSlotIds", targetSlotIds);
+                figResp.put("slotMeta", slotMeta);
+                figResp.put("originalInstruction", request.instruction);
+                figResp.put("proposals", Collections.emptyList());
+                if (!cands.isEmpty()) {
+                    figResp.put("status", "FIGURE_OPTIONS");
+                    figResp.put("figures", cands);
+                    figResp.put("message", requireFacts
+                            ? "Pick a confirmed figure to write this question from its facts:"
+                            : "Pick a matching figure to attach to this question:");
+                } else {
+                    figResp.put("status", "NO_FIGURE_MATCH");
+                    figResp.put("figures", Collections.emptyList());
+                    figResp.put("message", "There is no matching figure for this question yet.");
+                }
+                return ResponseEntity.ok(figResp);
+            }
         }
 
         Course course = (plan.courseId != null && !plan.courseId.isBlank())
@@ -721,21 +891,32 @@ public class ExamGenerationController {
                 continue;
             }
 
-            GeneratedSlotResult res = slotGeneratorService.generateChatEditWithGuards(
-                    plan.courseName,
-                    targetSlot,
-                    intent,
-                    directive,
-                    archive,
-                    otherTexts,
-                    usedSubTopicsSamePart,
-                    unitTopics,
-                    avoidProposals,
-                    beforeContent,
-                    request.selectedText,
-                    request.model,
-                    request.variationSeed
-            );
+            GeneratedSlotResult res;
+            if (request.selectedFigureId != null && figureService != null) {
+                if (intent.action == EditAction.ADD_FIGURE) {
+                    res = figureService.proposeAttachmentForSlot(
+                            request.selectedFigureId, targetSlot, beforeContent, request.instruction);
+                } else {
+                    res = figureService.generateChatQuestionFromFigure(
+                            plan.courseName, request.selectedFigureId, targetSlot, request.instruction);
+                }
+            } else {
+                res = slotGeneratorService.generateChatEditWithGuards(
+                        plan.courseName,
+                        targetSlot,
+                        intent,
+                        directive,
+                        archive,
+                        otherTexts,
+                        usedSubTopicsSamePart,
+                        unitTopics,
+                        avoidProposals,
+                        beforeContent,
+                        request.selectedText,
+                        request.model,
+                        request.variationSeed
+                );
+            }
 
             PlannedSlot effectiveSlot = res.slot != null ? res.slot : targetSlot;
             if (reqLang != com.nandhatech.nexusobe.model.PaperLanguage.EN && tamilTranslationService != null && res.content != null) {
@@ -745,20 +926,34 @@ public class ExamGenerationController {
             String beforeSub = liveSubTopicBySlot.getOrDefault(targetSlot.id, targetSlot.topic);
             String afterSub = effectiveSlot.subTopic != null ? effectiveSlot.subTopic : beforeSub;
             List<String> changedChips = (res.content != null && beforeContent != null)
-                    ? checker.computeChangedChips(targetSlot, beforeContent, effectiveSlot, res.content, beforeSub, afterSub)
-                    : Collections.emptyList();
+                    ? new ArrayList<>(checker.computeChangedChips(targetSlot, beforeContent, effectiveSlot, res.content, beforeSub, afterSub))
+                    : new ArrayList<>();
+            if (res.content != null && res.content.figure != null
+                    && (beforeContent == null || beforeContent.figure == null)
+                    && !changedChips.contains("Figure")) {
+                changedChips.add("Figure");
+            }
 
             CoverageImpact coverageImpact = lockGuard.computeCoverageImpact(
                     plan, targetSlot, effectiveSlot, res.maxSimilarity, duplicateThreshold, changedChips);
 
             boolean wasSplit = beforeContent != null && beforeContent.subparts != null && beforeContent.subparts.size() > 1;
             boolean isNowSplit = res.content != null && res.content.subparts != null && res.content.subparts.size() > 1;
-            boolean shapeChanged = !"KEEP".equals(directive.shape) || (beforeContent != null && wasSplit != isNowSplit);
+            boolean shapeChanged = request.selectedFigureId == null
+                    && (!"KEEP".equals(directive.shape) || (beforeContent != null && wasSplit != isNowSplit));
+
+            List<String> warningCodes = new ArrayList<>();
+            List<String> warnings = new ArrayList<>();
+            if (validatorService.hasNumericDataMissingWarning(res.content)) {
+                warningCodes.add("NUMERIC_DATA_MISSING");
+                warnings.add("Question uses a calculation verb without enough given numerical values, table, or attached figure.");
+            }
 
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("slotId", effectiveSlot.id);
             item.put("status", res.status != null ? res.status : (res.finalValid ? "VALID" : "FAILED"));
             item.put("honestMessage", res.honestMessage);
+            item.put("secondOpinionNote", res.secondOpinionNote);
             item.put("beforeSlot", beforeContent);
             item.put("proposal", res.content);
             item.put("renderedHtml", res.content != null
@@ -770,6 +965,8 @@ public class ExamGenerationController {
             item.put("needsReview", !res.finalValid || res.needsReview);
             item.put("reviewReason", res.finalValid ? null : (res.honestMessage != null ? res.honestMessage : res.reviewReason));
             item.put("violations", res.reviewReason != null && !res.finalValid ? List.of(res.reviewReason) : Collections.emptyList());
+            item.put("warningCodes", warningCodes);
+            item.put("warnings", warnings);
             item.put("checks", res.checks);
             item.put("failedCheckCodes", res.failedCheckCodes);
             item.put("changedChips", changedChips);
@@ -828,7 +1025,8 @@ public class ExamGenerationController {
     @PostMapping("/slot/apply")
     public ResponseEntity<?> recordSlotApply(@RequestBody SlotApplyRequest req,
                                              @RequestHeader(value = "X-User-Id", required = false) Long headerUserId,
-                                             @RequestHeader(value = "X-Faculty-Id", required = false) String headerFacultyId) {
+                                             @RequestHeader(value = "X-Faculty-Id", required = false) String headerFacultyId,
+                                             @RequestHeader(value = "X-Client-Session", required = false) String clientSessionId) {
         if (req == null || req.examId == null || req.slotId == null || req.slotId.isBlank()) {
             return ResponseEntity.badRequest().body(Map.of("error", "examId and slotId are required."));
         }
@@ -836,6 +1034,11 @@ public class ExamGenerationController {
         if (exam == null) {
             return ResponseEntity.notFound().build();
         }
+        Faculty actor = exam.getFaculty();
+        if (actor == null && headerUserId != null) actor = facultyRepository.findById(headerUserId).orElse(null);
+        if (actor == null && headerFacultyId != null) actor = facultyRepository.findByFacultyId(headerFacultyId.trim()).orElse(null);
+
+        Long updatedVersion = exam.getVersion();
         try {
             if (req.updatedSlot != null && exam.getPlanJson() != null && !exam.getPlanJson().isBlank()) {
                 ExamPlan plan = objectMapper.readValue(exam.getPlanJson(), ExamPlan.class);
@@ -848,7 +1051,10 @@ public class ExamGenerationController {
                         }
                     }
                     exam.setPlanJson(objectMapper.writeValueAsString(plan));
-                    examRepository.save(exam);
+                    exam.recordSavedBy(actor != null ? actor.getId() : headerUserId,
+                            actor != null ? actor.getFullName() : null, clientSessionId, LocalDateTime.now());
+                    Exam savedExam = examRepository.saveAndFlush(exam);
+                    updatedVersion = savedExam.getVersion();
                 }
             }
         } catch (Exception e) {
@@ -856,9 +1062,6 @@ public class ExamGenerationController {
         }
 
         if (activityLogger != null) {
-            Faculty actor = exam.getFaculty();
-            if (actor == null && headerUserId != null) actor = facultyRepository.findById(headerUserId).orElse(null);
-            if (actor == null && headerFacultyId != null) actor = facultyRepository.findByFacultyId(headerFacultyId.trim()).orElse(null);
             Map<String, Object> meta = new LinkedHashMap<>();
             meta.put("examId", req.examId);
             meta.put("slotId", req.slotId);
@@ -875,7 +1078,7 @@ public class ExamGenerationController {
                     meta
             );
         }
-        return ResponseEntity.ok(Map.of("applied", true));
+        return ResponseEntity.ok(Map.of("applied", true, "version", updatedVersion != null ? updatedVersion : 0L));
     }
 
     @GetMapping("/{id}/compliance")

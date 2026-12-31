@@ -9,6 +9,8 @@ const QUICK_ACTIONS = [
   { label: 'New topic (same unit)', prompt: 'Replace this question with a fresh question on a different concept within the same syllabus unit.' },
   { label: 'Add table', prompt: 'Rewrite this question to include a concrete data table in the table JSON field.' },
   { label: 'Add equation', prompt: 'Include a relevant mathematical formula or recurrence relation in LaTeX ($...$).' },
+  { label: 'Add figure', actionType: 'openFigureDrawer' },
+  { label: 'Question from figure', actionType: 'questionFromFigure' },
   { label: 'Regenerate pair', prompt: 'Regenerate both (a) and (b) options of this question pair consistently.', isPair: true },
   { label: 'Check this question', prompt: 'Validate this exact current question and report any Bloom, marks, uniqueness, or topic issues.', isCheckOnly: true },
 ];
@@ -30,6 +32,14 @@ const ExamChatPanel = ({
   onRetryProposal,
   onTryDifferentTopic,
   onEditManually,
+  onOpenFigureDrawer,
+  onQuestionFromFigure,
+  onPickTargetSlot,
+  onSelectChatFigure,
+  onSuggestDiagramIdea,
+  onPickDiagramType,
+  onRegenerateDiagram,
+  onOpenGeneratedInDrawio,
   inputRef,
 }) => {
   const [input, setInput] = useState('');
@@ -64,6 +74,17 @@ const ExamChatPanel = ({
     if (!hasSubparts && slotObj.stem) {
       parts.push(`<p>${escapeHtml(slotObj.stem)}</p>`);
     }
+    if (slotObj.figure && slotObj.figure.figureId) {
+      const fid = String(slotObj.figure.figureId);
+      const cap = escapeHtml(slotObj.figure.caption || '');
+      const pct = Number(slotObj.figure.widthPercent) || 65;
+      parts.push(
+        `<figure class="nx-figure-block" data-type="figure-block" data-figure-id="${fid}" style="text-align:center;">` +
+          `<img class="nx-figure-img" src="http://localhost:8080/api/figures/${fid}/image" alt="${cap || 'Figure'}" style="width:auto;max-width:${pct}%;max-height:89mm;height:auto;object-fit:contain;background:transparent;" />` +
+          `<figcaption class="nx-figure-caption">Fig. 1${cap ? ` — ${cap}` : ''}</figcaption>` +
+        `</figure>`
+      );
+    }
     if (hasSubparts) {
       const romans = ['i', 'ii', 'iii'];
       slotObj.subparts.forEach((sp, i) => {
@@ -94,7 +115,7 @@ const ExamChatPanel = ({
 
   // Both BEFORE and AFTER render with the shared paper sub-part & table layout (.nx-proposal-paper-preview)
   const renderSlotPreviewBox = (slotObj, renderedHtmlOverride = null) => {
-    const html = (slotObj && ((Array.isArray(slotObj.subparts) && slotObj.subparts.length > 0) || slotObj.stem || slotObj.table))
+    const html = (slotObj && ((Array.isArray(slotObj.subparts) && slotObj.subparts.length > 0) || slotObj.stem || slotObj.table || slotObj.figure))
       ? slotJsonToPaperHtml(slotObj)
       : (renderedHtmlOverride || '');
     if (!html) return <span style={{ color: 'var(--text-muted)' }}>Empty</span>;
@@ -212,7 +233,17 @@ const ExamChatPanel = ({
             key={qa.label}
             type="button"
             disabled={!selectedSlotInfo || sending || readOnly}
-            onClick={() => onSendPrompt({ instruction: qa.prompt, isPair: qa.isPair, isCheckOnly: qa.isCheckOnly })}
+            onClick={() => {
+              if (qa.actionType === 'openFigureDrawer') {
+                onOpenFigureDrawer?.('library');
+                return;
+              }
+              if (qa.actionType === 'questionFromFigure') {
+                onQuestionFromFigure?.();
+                return;
+              }
+              onSendPrompt({ instruction: qa.prompt, isPair: qa.isPair, isCheckOnly: qa.isCheckOnly });
+            }}
             className="btn btn-secondary btn-sm"
             style={{
               padding: '4px 9px',
@@ -267,6 +298,224 @@ const ExamChatPanel = ({
             )}
             {m.text && <div style={{ whiteSpace: 'pre-wrap' }}>{m.text}</div>}
 
+            {/* 422 TYPE_REQUIRED diagram type picker buttons */}
+            {m.kind === 'TYPE_REQUIRED' && Array.isArray(m.choices) && m.choices.length > 0 && (
+              <div style={{ marginTop: '8px', display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                {m.choices.map((ch) => (
+                  <button
+                    key={ch}
+                    type="button"
+                    disabled={sending || readOnly}
+                    onClick={() => onPickDiagramType?.(m, ch)}
+                    className="btn btn-primary btn-sm"
+                    style={{ fontSize: '11.5px', padding: '5px 12px', borderRadius: '9999px' }}
+                  >
+                    {ch === 'CIRCUIT' ? 'Circuit Diagram' : ch === 'FLOWCHART' ? 'Flowchart' : ch === 'TREE' ? 'Binary Tree / BST' : ch}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* 422 TARGET_REQUIRED slot picker buttons */}
+            {m.kind === 'TARGET_REQUIRED' && Array.isArray(m.availableSlots) && m.availableSlots.length > 0 && (
+              <div style={{ marginTop: '8px', display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+                {m.availableSlots.map((sl) => (
+                  <button
+                    key={sl.slotId}
+                    type="button"
+                    disabled={sending || readOnly}
+                    onClick={() => onPickTargetSlot?.(m, sl.slotId)}
+                    className="btn btn-secondary btn-sm"
+                    style={{ fontSize: '11px', padding: '4px 9px', borderRadius: '9999px', background: '#FFFFFF' }}
+                    title={`Unit ${sl.unit} · ${sl.co} · ${sl.bloomLevel} · ${sl.marks}m`}
+                  >
+                    {formatSlotChipLabel(sl.slotId)}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* FIGURE_OPTIONS: up to 3 matching figures with thumbnails & reasons */}
+            {m.kind === 'FIGURE_OPTIONS' && Array.isArray(m.figures) && m.figures.length > 0 && (
+              <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '7px' }}>
+                {m.figures.slice(0, 3).map((fig) => (
+                  <button
+                    key={fig.id}
+                    type="button"
+                    disabled={sending || readOnly}
+                    onClick={() => onSelectChatFigure?.(m, fig)}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '10px',
+                      padding: '8px',
+                      borderRadius: '10px',
+                      border: '1px solid var(--border-strong)',
+                      background: '#FFFFFF',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <img
+                      src={`http://localhost:8080${fig.imageUrl}`}
+                      alt={fig.title}
+                      style={{ width: '54px', height: '42px', objectFit: 'contain', borderRadius: '6px', background: '#F8FAFC', border: '1px solid var(--border)', flexShrink: 0 }}
+                    />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {fig.title}
+                      </div>
+                      <div style={{ fontSize: '10.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                        {fig.matchReason || `Unit ${fig.unit || '-'} · ${fig.figureType}`}
+                      </div>
+                    </div>
+                    <span className={fig.factsConfirmed ? 'badge badge-green' : 'badge badge-blue'} style={{ fontSize: '9.5px', flexShrink: 0 }}>
+                      {m.action === 'ADD_FIGURE' ? 'Attach' : (fig.factsConfirmed ? 'Use facts' : 'Manual')}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* NO_FIGURE_MATCH: honest reply + Draw / Upload / Library / Suggest diagram idea */}
+            {m.kind === 'NO_FIGURE_MATCH' && (
+              <div style={{ marginTop: '8px', display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                <button
+                  type="button"
+                  disabled={readOnly}
+                  onClick={() => onOpenFigureDrawer?.('draw', m.slotId)}
+                  className="btn btn-primary btn-sm"
+                  style={{ fontSize: '11px', padding: '5px 9px' }}
+                >
+                  Draw a diagram
+                </button>
+                <button
+                  type="button"
+                  disabled={readOnly}
+                  onClick={() => onOpenFigureDrawer?.('upload', m.slotId)}
+                  className="btn btn-secondary btn-sm"
+                  style={{ fontSize: '11px', padding: '5px 9px', background: '#FFFFFF' }}
+                >
+                  Upload an image
+                </button>
+                <button
+                  type="button"
+                  disabled={readOnly}
+                  onClick={() => onOpenFigureDrawer?.('library', m.slotId)}
+                  className="btn btn-secondary btn-sm"
+                  style={{ fontSize: '11px', padding: '5px 9px', background: '#FFFFFF' }}
+                >
+                  Open Figure library
+                </button>
+                <button
+                  type="button"
+                  disabled={sending || readOnly}
+                  onClick={() => onSuggestDiagramIdea?.(m)}
+                  className="btn btn-secondary btn-sm"
+                  style={{ fontSize: '11px', padding: '5px 9px', background: '#EEF4FF', borderColor: '#C2D3FA', color: '#1D4ED8' }}
+                >
+                  Suggest a diagram idea
+                </button>
+              </div>
+            )}
+
+            {/* PAPER_FIGURE_SCAN: per-slot usable figure matches */}
+            {m.kind === 'PAPER_FIGURE_SCAN' && (
+              <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '7px' }}>
+                {Array.isArray(m.matchingSlots) && m.matchingSlots.length > 0 ? (
+                  m.matchingSlots.map((item) => (
+                    <div
+                      key={item.slotId}
+                      style={{ background: '#FFFFFF', border: '1px solid var(--border)', borderRadius: '10px', padding: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11.5px', fontWeight: 700, color: 'var(--primary)' }}>
+                        <span>{formatSlotChipLabel(item.slotId)} · Unit {item.unit} · {item.co} · {item.marks}m</span>
+                        <span style={{ fontSize: '10.5px', fontWeight: 500, color: 'var(--text-muted)' }}>{item.reason}</span>
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                        {(item.figures || []).map((fig) => (
+                          <button
+                            key={fig.id}
+                            type="button"
+                            disabled={sending || readOnly}
+                            onClick={() => onSelectChatFigure?.({ ...m, slotId: item.slotId }, fig)}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '8px',
+                              padding: '6px 8px',
+                              borderRadius: '8px',
+                              border: '1px solid var(--border)',
+                              background: '#F8FAFC',
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                            }}
+                          >
+                            <img
+                              src={`http://localhost:8080${fig.imageUrl}`}
+                              alt={fig.title}
+                              style={{ width: '40px', height: '32px', objectFit: 'contain', borderRadius: '4px', background: '#FFFFFF', flexShrink: 0 }}
+                            />
+                            <span style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--text)', flex: 1 }}>{fig.title}</span>
+                            <span className="badge badge-blue" style={{ fontSize: '9.5px' }}>Use</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                    <button type="button" disabled={readOnly} onClick={() => onOpenFigureDrawer?.('draw', null)} className="btn btn-primary btn-sm" style={{ fontSize: '11px' }}>
+                      Draw a diagram
+                    </button>
+                    <button type="button" disabled={readOnly} onClick={() => onOpenFigureDrawer?.('upload', null)} className="btn btn-secondary btn-sm" style={{ fontSize: '11px', background: '#FFFFFF' }}>
+                      Upload an image
+                    </button>
+                    <button type="button" disabled={readOnly} onClick={() => onOpenFigureDrawer?.('library', null)} className="btn btn-secondary btn-sm" style={{ fontSize: '11px', background: '#FFFFFF' }}>
+                      Open Figure library
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* DIAGRAM_IDEA: structured Draw.io idea card with pre-fill action */}
+            {m.kind === 'DIAGRAM_IDEA' && m.diagramIdea && (
+              <div style={{ marginTop: '8px', background: '#FFFFFF', border: '1px solid #C2D3FA', borderRadius: '10px', padding: '10px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                  <strong style={{ fontSize: '12px', color: 'var(--primary)' }}>{m.diagramIdea.title}</strong>
+                  <span className="badge badge-blue" style={{ fontSize: '9.5px' }}>{(m.diagramIdea.figureType || 'OTHER').replace(/_/g, ' ')}</span>
+                </div>
+                {Array.isArray(m.diagramIdea.componentsOrNodes) && m.diagramIdea.componentsOrNodes.length > 0 && (
+                  <div style={{ fontSize: '11px', color: 'var(--text)' }}>
+                    <strong>Components / Nodes:</strong> {m.diagramIdea.componentsOrNodes.join(', ')}
+                  </div>
+                )}
+                {Array.isArray(m.diagramIdea.values) && m.diagramIdea.values.length > 0 && (
+                  <div style={{ fontSize: '11px', color: 'var(--text)' }}>
+                    <strong>Suggested Values:</strong>{' '}
+                    {m.diagramIdea.values.map((v) => `${v.name}=${v.value}${v.unit ? ` ${v.unit}` : ''}`).join(', ')}
+                  </div>
+                )}
+                {m.diagramIdea.whatToAsk && (
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                    <strong>What to ask:</strong> {m.diagramIdea.whatToAsk}
+                  </div>
+                )}
+                <div>
+                  <button
+                    type="button"
+                    disabled={readOnly}
+                    onClick={() => onOpenFigureDrawer?.('draw', m.slotId, m.diagramIdea)}
+                    className="btn btn-primary btn-sm"
+                    style={{ fontSize: '11px', padding: '5px 10px' }}
+                  >
+                    Draw this idea & pre-fill facts
+                  </button>
+                </div>
+              </div>
+            )}
+
             {m.proposals && m.proposals.map((prop, idx) => {
               const violations = Array.isArray(prop.violations) ? prop.violations : [];
               const hasVerbIssue = violations.some((v) => /verb|bloom|tier/i.test(v));
@@ -299,15 +548,37 @@ const ExamChatPanel = ({
                     gap: '8px',
                   }}
                 >
-                  <div style={{ fontSize: '11px', fontWeight: 700, color: isFailed ? '#B42318' : 'var(--primary)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: isFailed ? '#B42318' : 'var(--primary)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                     <span>
                       {formatSlotChipLabel(prop.slotId)} {isFailed ? 'Failed' : 'Proposal'}
-                      {prop.attemptCount ? ` · ${prop.attemptCount} try` : ''}
+                      {prop.attemptCount
+                        ? (isFailed
+                          ? ` · Failed after ${prop.attemptCount} ${prop.attemptCount === 1 ? 'try' : 'tries'}`
+                          : ` · Succeeded on try ${prop.attemptCount}`)
+                        : ''}
                     </span>
-                    <span className={isFailed ? 'badge badge-red' : (prop.valid ? 'badge badge-green' : 'badge badge-amber')}>
+                    <span className={isFailed ? 'badge badge-red' : (prop.valid ? 'badge badge-green' : 'badge badge-amber')} style={{ flexShrink: 0 }}>
                       {isFailed ? 'Failed' : (prop.valid ? 'Valid' : 'Rule Warning')}
                     </span>
                   </div>
+
+                  {/* Soft non-blocking AI second-opinion note when Java checks passed */}
+                  {prop.secondOpinionNote && !isFailed && (
+                    <div style={{
+                      background: '#FFF8E1',
+                      border: '1px solid #F2C96B',
+                      borderRadius: '8px',
+                      padding: '6px 9px',
+                      fontSize: '11px',
+                      color: '#7A4F01',
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: '5px',
+                    }}>
+                      <span style={{ fontWeight: 700, flexShrink: 0 }}>Note:</span>
+                      <span>{prop.secondOpinionNote}</span>
+                    </div>
+                  )}
 
                   {/* What changed chips */}
                   {changedChips.length > 0 && !isFailed && (
@@ -473,6 +744,28 @@ const ExamChatPanel = ({
                       >
                         Try again
                       </button>
+                      {(prop.generated || prop.action === 'GENERATE_DIAGRAM') && prop.proposal?.figure?.figureId && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={sending || readOnly}
+                            onClick={() => onRegenerateDiagram?.(m.id, idx, prop)}
+                            className="btn btn-secondary btn-sm"
+                            style={{ fontSize: '11px', padding: '5px 10px' }}
+                          >
+                            New values
+                          </button>
+                          <button
+                            type="button"
+                            disabled={sending || readOnly}
+                            onClick={() => onOpenGeneratedInDrawio?.(m.id, idx, prop)}
+                            className="btn btn-secondary btn-sm"
+                            style={{ fontSize: '11px', padding: '5px 10px' }}
+                          >
+                            Open in editor
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
                         disabled={readOnly}

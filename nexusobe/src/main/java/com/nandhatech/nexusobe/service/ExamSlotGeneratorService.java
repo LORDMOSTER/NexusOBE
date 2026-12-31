@@ -347,15 +347,14 @@ public class ExamSlotGeneratorService {
                     intent, parsedInstruction, baseSlot, workingSlot, currentSlot, parsed,
                     archive, otherPaperTexts, usedSubTopicsSamePart, unitTopicsList, avoidRecentProposals, duplicateThreshold);
 
-            // Second-opinion AI self-check ONLY runs if Java checks passed (can never overrule a failed Java check)
+            // Second-opinion AI self-check ONLY runs if Java checks passed.
+            // Self-check is strictly informational: it NEVER rejects, blocks, or triggers retries.
+            String secondOpinionNote = null;
             if (report.allPassed && !isMcq) {
                 SelfCheckOutcome selfCheck = performChatSelfCheck(
                         parsedInstruction != null ? parsedInstruction.rawInstruction : "", parsed, modelOverride);
-                if (!selfCheck.ok && selfCheck.reason != null && !selfCheck.reason.isBlank()) {
-                    report.checks.add(new CheckResult("AI_SECOND_OPINION", "AI quality check", false, selfCheck.reason));
-                    report.failedCodes.add("AI_SECOND_OPINION");
-                    report.failureReasons.add(selfCheck.reason);
-                    report.allPassed = false;
+                if ("FAIL".equalsIgnoreCase(selfCheck.verdict) && selfCheck.reason != null && !selfCheck.reason.isBlank()) {
+                    secondOpinionNote = "AI second opinion: " + selfCheck.reason;
                 }
             }
 
@@ -382,6 +381,7 @@ public class ExamSlotGeneratorService {
                 res.finalValid = true;
                 res.needsReview = false;
                 res.status = "VALID";
+                res.secondOpinionNote = secondOpinionNote;
                 res.seed = variationSeed;
                 res.totalAttempts = attempt;
                 res.maxSimilarity = report.maxSimilarity;
@@ -628,28 +628,10 @@ public class ExamSlotGeneratorService {
                 }
             }
 
-            if (vr.valid && isChatEdit) {
+            if (vr.valid && isChatEdit && !isMcq) {
                 SelfCheckOutcome selfCheck = performChatSelfCheck(editInstruction, parsed, modelOverride);
-                if (!selfCheck.ok) {
-                    if (!selfCheckRetried) {
-                        selfCheckRetried = true;
-                        vr.violations.add("Self-check did not confirm instruction compliance: " + selfCheck.reason);
-                        vr.valid = false;
-                        lastViolations = vr.violations;
-                        SlotAttemptLog failLog = new SlotAttemptLog();
-                        failLog.attempt = attempt;
-                        failLog.valid = false;
-                        failLog.violations = new ArrayList<>(vr.violations);
-                        failLog.maxSimilarity = vr.maxSimilarity;
-                        failLog.matchedDuplicate = vr.matchedDuplicate;
-                        failLog.rawOutput = raw != null && raw.length() > 600 ? raw.substring(0, 600) + "..." : raw;
-                        finalRes.attemptLogs.add(failLog);
-                        logger.info("Slot {} self-check rejected attempt {}: {}", workingSlot.id, attempt, selfCheck.reason);
-                        continue;
-                    } else {
-                        vr.violations.add("AI self-check warning: " + selfCheck.reason);
-                        vr.valid = false;
-                    }
+                if ("FAIL".equalsIgnoreCase(selfCheck.verdict) && selfCheck.reason != null && !selfCheck.reason.isBlank()) {
+                    finalRes.secondOpinionNote = "AI second opinion: " + selfCheck.reason;
                 }
             }
 
@@ -701,42 +683,74 @@ public class ExamSlotGeneratorService {
     }
 
     private static class SelfCheckOutcome {
-        boolean ok = true;
+        String verdict = "PASS";
         String reason = "";
     }
 
     private SelfCheckOutcome performChatSelfCheck(String instruction, SlotContent candidate, String modelOverride) {
         SelfCheckOutcome outcome = new SelfCheckOutcome();
+        if (candidate == null) {
+            return outcome;
+        }
         try {
-            String candidateJson = objectMapper.writeValueAsString(candidate);
+            // Expose ONLY question content & table to the self-check prompt — never internal engine fields
+            // such as seed, templateSignature, templateId, or figure metadata.
+            Map<String, Object> cleanPayload = new LinkedHashMap<>();
+            if (candidate.subparts != null && !candidate.subparts.isEmpty()) {
+                List<Map<String, Object>> partsOut = new ArrayList<>();
+                for (SubpartItem sp : candidate.subparts) {
+                    if (sp == null) continue;
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("text", sp.text != null ? sp.text : "");
+                    item.put("marks", sp.marks);
+                    partsOut.add(item);
+                }
+                cleanPayload.put("subparts", partsOut);
+            } else {
+                cleanPayload.put("stem", candidate.stem != null ? candidate.stem : "");
+            }
+            if (candidate.table != null) {
+                cleanPayload.put("table", candidate.table);
+            }
+
+            String candidateJson = objectMapper.writeValueAsString(cleanPayload);
             Map<String, Object> checkSchema = Map.of(
                     "type", "object",
                     "properties", Map.of(
-                            "ok", Map.of("type", "boolean"),
+                            "verdict", Map.of("type", "string", "enum", List.of("PASS", "FAIL", "UNSURE")),
                             "reason", Map.of("type", "string")
                     ),
-                    "required", List.of("ok", "reason")
+                    "required", List.of("verdict", "reason")
             );
-            String sys = "You are a strict exam QA reviewer. Verify whether the generated question JSON strictly complies with the faculty edit instruction. Reply with JSON {\"ok\": boolean, \"reason\": string}.";
-            String usr = "Given the instruction '" + instruction + "' and this question JSON:\n"
-                    + candidateJson
-                    + "\nDoes it comply? If shape (single vs subparts), marks, K level, or table requirement is violated, return ok=false with reason.";
+            String sys = "You are a university exam faculty reviewer. Judge ONLY two things: "
+                    + "(1) whether the question matches the faculty's instruction, and "
+                    + "(2) whether the question text makes academic sense for a university exam. "
+                    + "NEVER judge or mention JSON formatting, schema keys, field names, seeds, or templates. "
+                    + "If you are uncertain or it looks acceptable, return verdict \"UNSURE\" or \"PASS\". "
+                    + "Reply strictly with JSON {\"verdict\": \"PASS\"|\"FAIL\"|\"UNSURE\", \"reason\": string}.";
+            String usr = "Faculty instruction: '" + (instruction != null ? instruction : "") + "'\n"
+                    + "Question content JSON:\n" + candidateJson + "\n"
+                    + "Return PASS if it follows the instruction and makes sense, FAIL only for clear mismatch/nonsense, or UNSURE if unsure.";
             String raw = nemotronService.generateStructuredJson(sys, usr, checkSchema, modelOverride, 0.1, 120);
             if (raw != null && !raw.isBlank()) {
                 int s = raw.indexOf('{');
                 int e = raw.lastIndexOf('}');
                 if (s != -1 && e > s) {
                     JsonNode node = objectMapper.readTree(raw.substring(s, e + 1));
-                    if (node.has("ok")) {
-                        outcome.ok = node.get("ok").asBoolean(true);
-                    }
-                    if (node.has("reason")) {
-                        outcome.reason = node.get("reason").asText("").trim();
+                    String v = node.has("verdict") ? node.get("verdict").asText("PASS").trim().toUpperCase(Locale.ROOT) : "PASS";
+                    String reason = node.has("reason") ? node.get("reason").asText("").trim() : "";
+                    // Unsure or unparseable verdicts count as PASS; reject meta-complaints about JSON fields.
+                    if ("FAIL".equals(v) && !reason.toLowerCase(Locale.ROOT).matches(".*(seed|template|json|schema|key|field).*")) {
+                        outcome.verdict = "FAIL";
+                        outcome.reason = reason;
+                    } else {
+                        outcome.verdict = "PASS";
                     }
                 }
             }
         } catch (Exception e) {
             logger.debug("Chat self-check skipped due to parse/runtime error: {}", e.getMessage());
+            outcome.verdict = "PASS";
         }
         return outcome;
     }

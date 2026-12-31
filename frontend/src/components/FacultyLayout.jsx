@@ -9,6 +9,7 @@ import QuestionBankPage from '../pages/faculty/QuestionBankPage';
 import ApprovalsQueuePage from '../pages/faculty/ApprovalsQueuePage';
 import AttainmentPage from '../pages/faculty/AttainmentPage';
 import CourseFilePage from '../pages/faculty/CourseFilePage';
+import FigureLibraryPage from '../pages/faculty/FigureLibraryPage';
 import CourseBuilder from '../pages/CourseBuilder';
 import ActivityTimelinePage from '../pages/ActivityTimelinePage';
 import VaultAccessLogPage from '../pages/VaultAccessLogPage';
@@ -40,6 +41,8 @@ const Icon = ({ type, size = 16 }) => {
       return <svg {...s} viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10" {...p}/><line x1="12" y1="20" x2="12" y2="4" {...p}/><line x1="6" y1="20" x2="6" y2="14" {...p}/></svg>;
     case 'courseFile':
       return <svg {...s} viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" {...p}/></svg>;
+    case 'figures':
+      return <svg {...s} viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" ry="2" {...p}/><circle cx="8.5" cy="8.5" r="1.5" {...p}/><polyline points="21 15 16 10 5 21" {...p}/></svg>;
     case 'switch':
       return <svg {...s} viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9" {...p}/><polyline points="9 21 3 21 3 15" {...p}/><line x1="21" y1="3" x2="14" y2="10" {...p}/><line x1="3" y1="21" x2="10" y2="14" {...p}/></svg>;
     default: return null;
@@ -51,6 +54,7 @@ const NAV = [
   { id: 'questions',   label: 'Question Bank', icon: <Icon type="questions" />, description: 'Institutional question repository' },
   { id: 'generate',    label: 'Generate Exam', icon: <Icon type="generate" />,  description: 'Draft OBE-aligned examination papers' },
   { id: 'courses',     label: 'My Courses',    icon: <Icon type="courses" />,    description: 'Assigned semester courses and units' },
+  { id: 'figures',     label: 'Figures',       icon: <Icon type="figures" />,    description: 'Course diagrams, uploaded images & Draw.io studio' },
   { id: 'attainment',  label: 'Attainment',    icon: <Icon type="attainment" />, description: 'CO-PO mapping matrix, marks CSV and NBA attainment' },
   { id: 'courseFile',  label: 'Course File',   icon: <Icon type="courseFile" />, description: 'NBA/NAAC course file checklist and merged PDF' },
   { id: 'requests',    label: 'Requests',      icon: <Icon type="requests" />,   description: 'HOD paper requests and review queue' },
@@ -75,6 +79,7 @@ const FacultyLayout = ({ onLogout, currentUser }) => {
     NAV.filter((item) => {
       if (item.id === 'questions') return Boolean(featureFlags?.questionBank);
       if (item.id === 'courses') return Boolean(featureFlags?.courseAllocation);
+      if (item.id === 'figures') return featureFlags?.figures !== false;
       if (item.id === 'allocations') return isHod && Boolean(featureFlags?.courseAllocation);
       if (item.id === 'approvals' || item.id === 'vaultLogs') return isHodOrAdmin;
       return true;
@@ -92,7 +97,7 @@ const FacultyLayout = ({ onLogout, currentUser }) => {
         setResumeExamId(Number(examIdParam));
         setActiveTab('generate');
         window.history.replaceState({}, '', '/faculty');
-      } else if (['requests', 'courses', 'activity', 'allocations', 'approvals', 'questions', 'attainment', 'coursefile', 'vaultlogs'].includes(tabParam)) {
+      } else if (['requests', 'courses', 'figures', 'activity', 'allocations', 'approvals', 'questions', 'attainment', 'coursefile', 'vaultlogs'].includes(tabParam)) {
         const mappedTab = tabParam === 'coursefile' ? 'courseFile' : (tabParam === 'vaultlogs' ? 'vaultLogs' : tabParam);
         if (!(mappedTab === 'courses' && !featureFlags?.courseAllocation)
             && !(mappedTab === 'questions' && !featureFlags?.questionBank)) {
@@ -178,6 +183,8 @@ const FacultyLayout = ({ onLogout, currentUser }) => {
             onGenerateForCourse={handleGenerateForCourse}
           />
         );
+      case 'figures':
+        return <FigureLibraryPage currentUser={currentUser} />;
       case 'requests':
         return (
           <PaperRequestsPage

@@ -2,6 +2,7 @@ package com.nandhatech.nexusobe.model;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.persistence.*;
+import org.hibernate.annotations.OptimisticLock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
@@ -56,15 +57,31 @@ public class Exam {
     @Column(name = "stage", length = 24)
     private String stage = "CONFIGURE"; // CONFIGURE | GENERATING | REVIEW | FINISHED
 
+    @OptimisticLock(excluded = true)
     @Column(name = "last_autosave_at")
     private LocalDateTime lastAutosaveAt;
 
+    @OptimisticLock(excluded = true)
+    @Column(name = "last_saved_by_user_id")
+    private Long lastSavedByUserId;
+
+    @OptimisticLock(excluded = true)
+    @Column(name = "last_saved_by_name", length = 150)
+    private String lastSavedByName;
+
+    @OptimisticLock(excluded = true)
+    @Column(name = "last_saved_client_session_id", length = 80)
+    private String lastSavedClientSessionId;
+
+    @OptimisticLock(excluded = true)
     @Column(name = "locked_by_user_id")
     private Long lockedByUserId;
 
+    @OptimisticLock(excluded = true)
     @Column(name = "locked_by_name", length = 150)
     private String lockedByName;
 
+    @OptimisticLock(excluded = true)
     @Column(name = "lock_expires_at")
     private LocalDateTime lockExpiresAt;
 
@@ -75,6 +92,7 @@ public class Exam {
     @Column(name = "created_at")
     private LocalDateTime createdAt;
 
+    @OptimisticLock(excluded = true)
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
 
@@ -86,22 +104,28 @@ public class Exam {
     @Column(name = "created_by", length = 80)
     private String createdBy;
 
+    @OptimisticLock(excluded = true)
     @Enumerated(EnumType.STRING)
     @Column(name = "approval_status", length = 30)
     private ApprovalStatus approvalStatus = ApprovalStatus.NOT_SUBMITTED;
 
+    @OptimisticLock(excluded = true)
     @Column(name = "approved_by_id", length = 40)
     private String approvedById;
 
+    @OptimisticLock(excluded = true)
     @Column(name = "approved_by_name", length = 120)
     private String approvedByName;
 
+    @OptimisticLock(excluded = true)
     @Column(name = "approved_by_designation", length = 80)
     private String approvedByDesignation;
 
+    @OptimisticLock(excluded = true)
     @Column(name = "approved_at")
     private OffsetDateTime approvedAt;
 
+    @OptimisticLock(excluded = true)
     @Column(name = "content_hash", length = 64)
     private String contentHash;
 
@@ -109,31 +133,43 @@ public class Exam {
     @Column(name = "paper_language", length = 16)
     private PaperLanguage paperLanguage = PaperLanguage.EN;
 
+    @Column(name = "layout_density", length = 16)
+    private String layoutDensity = "NORMAL";
+
+    @OptimisticLock(excluded = true)
     @Enumerated(EnumType.STRING)
     @Column(name = "vault_state", length = 16)
     private VaultState vaultState = VaultState.OPEN;
 
+    @OptimisticLock(excluded = true)
     @Column(name = "release_at")
     private OffsetDateTime releaseAt;
 
+    @OptimisticLock(excluded = true)
     @Column(name = "encrypted_html_content", columnDefinition = "TEXT")
     private String encryptedHtmlContent;
 
+    @OptimisticLock(excluded = true)
     @Column(name = "encrypted_plan_json", columnDefinition = "TEXT")
     private String encryptedPlanJson;
 
+    @OptimisticLock(excluded = true)
     @Column(name = "encryption_iv", length = 64)
     private String encryptionIv;
 
+    @OptimisticLock(excluded = true)
     @Column(name = "key_version", length = 32)
     private String keyVersion;
 
+    @OptimisticLock(excluded = true)
     @Column(name = "content_sha256", length = 64)
     private String contentSha256;
 
+    @OptimisticLock(excluded = true)
     @Column(name = "sealed_by", length = 80)
     private String sealedBy;
 
+    @OptimisticLock(excluded = true)
     @Column(name = "sealed_at")
     private OffsetDateTime sealedAt;
 
@@ -198,6 +234,21 @@ public class Exam {
     public void setStage(String stage) { this.stage = stage; }
     public LocalDateTime getLastAutosaveAt() { return lastAutosaveAt; }
     public void setLastAutosaveAt(LocalDateTime lastAutosaveAt) { this.lastAutosaveAt = lastAutosaveAt; }
+    public Long getLastSavedByUserId() { return lastSavedByUserId; }
+    public void setLastSavedByUserId(Long lastSavedByUserId) { this.lastSavedByUserId = lastSavedByUserId; }
+    public String getLastSavedByName() { return lastSavedByName; }
+    public void setLastSavedByName(String lastSavedByName) { this.lastSavedByName = lastSavedByName; }
+    public String getLastSavedClientSessionId() { return lastSavedClientSessionId; }
+    public void setLastSavedClientSessionId(String lastSavedClientSessionId) { this.lastSavedClientSessionId = lastSavedClientSessionId; }
+    public void recordSavedBy(Long userId, String userName, String clientSessionId, LocalDateTime savedAt) {
+        if (userId != null) this.lastSavedByUserId = userId;
+        if (userName != null && !userName.isBlank()) this.lastSavedByName = userName.trim();
+        if (clientSessionId != null && !clientSessionId.isBlank()) {
+            String t = clientSessionId.trim();
+            this.lastSavedClientSessionId = t.length() > 80 ? t.substring(0, 80) : t;
+        }
+        if (savedAt != null) this.lastAutosaveAt = savedAt;
+    }
     public Long getLockedByUserId() { return lockedByUserId; }
     public void setLockedByUserId(Long lockedByUserId) { this.lockedByUserId = lockedByUserId; }
     public String getLockedByName() { return lockedByName; }
@@ -245,6 +296,19 @@ public class Exam {
     }
     public void setPaperLanguage(PaperLanguage paperLanguage) {
         this.paperLanguage = paperLanguage != null ? paperLanguage : PaperLanguage.EN;
+    }
+
+    public String getLayoutDensity() {
+        return normalizeLayoutDensity(layoutDensity);
+    }
+    public void setLayoutDensity(String layoutDensity) {
+        this.layoutDensity = normalizeLayoutDensity(layoutDensity);
+    }
+    public static String normalizeLayoutDensity(String raw) {
+        if (raw == null || raw.isBlank()) return "NORMAL";
+        String up = raw.trim().toUpperCase(java.util.Locale.ROOT);
+        if ("COMPACT".equals(up) || "TIGHT".equals(up)) return up;
+        return "NORMAL";
     }
 
     public VaultState getVaultState() {

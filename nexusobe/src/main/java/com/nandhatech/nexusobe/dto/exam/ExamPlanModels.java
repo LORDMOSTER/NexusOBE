@@ -178,11 +178,23 @@ public class ExamPlanModels {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
+    public static class SlotFigureRef {
+        public Long figureId;
+        public String caption;
+        public String widthSize = "M"; // S | M | L
+        public Integer widthPercent = 65;
+        public String alignment = "center"; // left | center | right
+        public boolean generated;
+        public boolean verifiedByFaculty;
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public static class SlotContent {
         public String stem;
         public String stemTa;
         public List<SubpartItem> subparts = new ArrayList<>();
         public SlotTable table;
+        public SlotFigureRef figure;
         public List<McqOption> options = new ArrayList<>();
         public String correctLabel;
         public String explanation;
@@ -203,6 +215,8 @@ public class ExamPlanModels {
         public int attempt;
         public boolean valid;
         public List<String> violations = new ArrayList<>();
+        public List<String> warnings = new ArrayList<>();
+        public List<String> warningCodes = new ArrayList<>();
         public double maxSimilarity;
         public String matchedDuplicate;
         public String rawOutput;
@@ -228,6 +242,7 @@ public class ExamPlanModels {
         public long seed;
         public String status; // VALID | RULE_WARNING | FAILED | CLARIFY
         public String honestMessage;
+        public String secondOpinionNote;
         public List<CheckResult> checks = new ArrayList<>();
         public List<String> failedCheckCodes = new ArrayList<>();
         public List<SlotAttemptLog> attemptLogs = new ArrayList<>();
@@ -251,6 +266,8 @@ public class ExamPlanModels {
         public boolean translationVerified;
         public String translationReason;
         public List<String> violations = new ArrayList<>();
+        public List<String> warnings = new ArrayList<>();
+        public List<String> warningCodes = new ArrayList<>();
         public double maxSimilarity;
         public String matchedDuplicate;
         public int wordCount;
@@ -267,6 +284,8 @@ public class ExamPlanModels {
         ADD_TABLE,
         REMOVE_TABLE,
         ADD_FIGURE,
+        FIGURE_QUESTION,
+        GENERATE_DIAGRAM,
         SPLIT,
         MERGE,
         KEEP,
@@ -294,6 +313,7 @@ public class ExamPlanModels {
         public EditConstraints constraints = new EditConstraints();
         public String clarifyingQuestion;
         public boolean requestedMoreThanCap;
+        public boolean paperWideFigure;
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -319,6 +339,8 @@ public class ExamPlanModels {
         public List<CheckResult> checks = new ArrayList<>();
         public List<String> failedCodes = new ArrayList<>();
         public List<String> failureReasons = new ArrayList<>();
+        public List<String> warnings = new ArrayList<>();
+        public List<String> warningCodes = new ArrayList<>();
         public String matchedSubTopic;
         public double maxSimilarity;
         public String matchedDuplicate;

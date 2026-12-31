@@ -22,6 +22,12 @@ public class Course {
     @Column(name = "part_a_max_bloom_level", length = 8)
     private String partAMaxBloomLevel = "K2";
 
+    @Column(name = "figure_policy", length = 32)
+    private String figurePolicy = "ALLOW";
+
+    @Column(name = "figure_max_per_paper")
+    private Integer figureMaxPerPaper;
+
     @OneToMany(mappedBy = "course", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
     @JsonIgnoreProperties("course")
     private List<SyllabusUnit> syllabusUnits;
@@ -48,4 +54,10 @@ public class Course {
 
     public String getPartAMaxBloomLevel() { return partAMaxBloomLevel != null ? partAMaxBloomLevel : "K2"; }
     public void setPartAMaxBloomLevel(String partAMaxBloomLevel) { this.partAMaxBloomLevel = partAMaxBloomLevel; }
+
+    public String getFigurePolicy() { return figurePolicy != null ? figurePolicy : "ALLOW"; }
+    public void setFigurePolicy(String figurePolicy) { this.figurePolicy = figurePolicy; }
+
+    public Integer getFigureMaxPerPaper() { return figureMaxPerPaper; }
+    public void setFigureMaxPerPaper(Integer figureMaxPerPaper) { this.figureMaxPerPaper = figureMaxPerPaper; }
 }

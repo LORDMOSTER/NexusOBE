@@ -15,6 +15,7 @@ public class ExamSessionDtos {
         public String planJson;
         public String generationReportJson;
         public Boolean needsReview;
+        public String layoutDensity;
         public Long userId;
     }
 
@@ -23,6 +24,8 @@ public class ExamSessionDtos {
         public Long userId;
 
         public String userName;
+        public String clientSessionId;
+        public Boolean forceTakeover;
     }
 
     public static class ChatPostRequest {
